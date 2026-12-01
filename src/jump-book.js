@@ -8,7 +8,7 @@ const KEY = 'citydriver-jumps';
 // A jump is worth a word from this far or this long in the air, or with a spin
 const WORTH = { distance: 18, air: .8 };
 // (and a big one from this long)
-const BIG_AIR = 1.6;
+const BIG_AIR = 1.3;
 const STAR = '★', NO_STAR = '☆';
 // Each star newly taken off a named jump pays into the fleet balance
 export const STAR_PAY = 100;
@@ -47,11 +47,14 @@ export class JumpBook {
   // How many of the city's named jumps have been landed
   get landed() { return this.sites.filter(site => this.best.has(site.id)).length; }
   // A landing: the word it is worth ({ text, amount, caption, gold, gained:
-  // the stars it newly took off a named jump }), or null
+  // the stars it newly took off a named jump, and for one its `name` and
+  // the `stars` this landing reached }), or null
   land(event) {
     if (event.landing === 'splash') return null;
     this.sync();
-    const distance = Math.round(event.distance), spun = event.landing === 'spun', site = event.jump?.stars ? event.jump : null;
+    // (off a named jump and down on a roof, it is a jump like any other:
+    // the cars past a loading ramp are there to be cleared)
+    const distance = Math.round(event.distance), spun = event.landing === 'spun', site = event.jump?.stars && !event.roof ? event.jump : null;
     const records = this.records, first = records.jumps === 0;
     records.jumps++;
     // (a spin out lands, but badly: no records from it)
@@ -68,7 +71,7 @@ export class JumpBook {
       const before = this.best.get(site.id), stars = this.stars(site, distance), had = this.stars(site);
       if (before === undefined || distance > before) this.best.set(site.id, distance);
       const better = before !== undefined && distance > before, name = site.kind === 'river' && !stars ? 'River jump · short' : site.name;
-      return { text: [name, `${distance} m`, starText(stars), trick, better ? 'Best here' : '', record].filter(Boolean).join(' · '), amount: `${distance} m`, caption: stars ? starText(stars) : 'SHORT', gold: stars > 0, gained: Math.max(0, stars - had) };
+      return { text: [name, `${distance} m`, starText(stars), trick, better ? 'Best here' : '', record].filter(Boolean).join(' · '), amount: `${distance} m`, caption: stars ? starText(stars) : 'SHORT', gold: stars > 0, gained: Math.max(0, stars - had), name: site.name, stars };
     }
     if (!trick && distance < WORTH.distance && event.air < WORTH.air) return null;
     if (spun) return { text: trick ? `${trick} · spun out` : 'Spun out', amount: 'SPUN', caption: '', gold: false };

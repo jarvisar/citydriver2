@@ -5,36 +5,60 @@ import { COLOURS } from './city-streets.js';
 // What the jumps look like (see city-jumps.js), built into a cell's bodies,
 // the one flat-shaded mesh its buildings are (see CityChunk), in the cell's
 // own coordinates: no draws of their own. Each is also its collider, the top
-// the shape the cars and everything else stand on.
+// the shape the cars and everything else stand on. They share one language,
+// so a jump reads as one from down the street: yellow chevrons pointing up
+// the deck, and black and yellow bars where it ends.
 
-// Loading ramp: a steel wedge on a level platform, grated deck between yellow
-// edges, hazard bars across the back where it drops away
-const STEEL = { deck: '#4f5559', rib: '#62696d', edge: '#d9a62c', side: '#c9982a', frame: '#3b4043', dark: '#25292b', tyre: '#2c2f30' };
-// River jump: a bridge deck poured as far as it got, on two columns in the
-// river, rebar standing out of its broken end
-const CONCRETE = { deck: '#6f7375', lane: '#d7d3c4', edge: '#bcb8ac', side: '#b2ad9f', under: '#8e8a7f', column: '#a9a497', steel: '#5b4c3f', rebar: '#8c5d3c', stripe: '#1f2224', hazard: '#e3b02c' };
-// (drawn a centimeter over the surface driven on, off the ground's plane at the foot)
-const LIFT = .01;
-
-export function buildJump(c, site, part = null) {
-  if (part === 'far') { farEnd(c, site); return; }
-  if (!c.distant) c.features.colliders.push({ logicalPolygon: site.outline.map(p => [p.x, p.y]), top: site.top, shape: site.shape, jump: site });
-  if (site.kind === 'mound') mound(c, site);
-  else ramp(c, site);
+// Loading ramp: a steel yard ramp on a pair of wheels, a grated deck between
+// yellow edges with chevrons up it, and chevrons painted on the bays behind it
+const STEEL = { deck: '#4a5054', rib: '#5f666a', edge: '#e0ad2c', plate: '#6d7579', frame: '#3b4043', dark: '#25292b', tyre: '#2c2f30', chevron: '#e7b62f', paint: '#d8b446' };
+// River jump: a bridge deck poured as far as it got, on columns in the river,
+// rebar standing out of its broken end
+const CONCRETE = { deck: '#5d6163', lane: '#d7d3c4', edge: '#bcb8ac', side: '#b2ad9f', under: '#8e8a7f', column: '#a9a497', steel: '#5b4c3f', rebar: '#8c5d3c', stripe: '#1f2224', hazard: '#e3b02c', chevron: '#e0b233' };
+// (drawn a centimeter over the surface driven on, off the ground's plane at
+// the foot, and what is painted on a deck that much again over it)
+const LIFT = .01, PAINT = .012, ROAD_PAINT = .032;
+// A site lamp on a ramp's edge: amber, and lit after dark as the windows are
+const LAMP = '#ffb648';
+function lamp(c, f, t, a, y, heading) {
+  if (c.distant) return;
+  const p = f.at(t, a);
+  c.box(p.x, y + .13, p.y, .2, .26, .2, LAMP, 'lit', -heading);
 }
 
-// A frame along the ramp: `t` meters up it from its foot, `a` across (right
-// positive), in the cell's own map coordinates, and the deck's height there
-function frame(c, site) {
-  const ju = Math.sin(site.heading), js = Math.cos(site.heading), ru = js, rs = -ju;
-  const u = site.u - c.east, s = site.s - c.start;
-  const shape = site.shape, world = { x: 0, z: 0 };
-  return {
-    at: (t, a) => ({ x: u + ju * t + ru * a, y: s + js * t + rs * a }),
-    // (the collider's own shape, so what is drawn is what is driven on)
-    height: t => { world.x = shape.x + shape.dx * t; world.z = shape.z + shape.dz * t; return shapeHeight(shape, world) + LIFT; },
-    ju, js, ru, rs,
+// `part` 'far' is a river jump's other half, in its own cell
+export function buildJump(c, site, part = null) {
+  const piece = part === 'far' ? site.far : site;
+  if (!c.distant) c.features.colliders.push({ logicalPolygon: piece.outline.map(p => [p.x, p.y]), top: piece.top, shape: piece.shape, jump: site });
+  if (site.kind === 'mound') mound(c, site);
+  else if (site.kind === 'river') bridgeHalf(c, piece);
+  else loadingRamp(c, site);
+}
+
+// A frame along a ramp: `t` meters up it from its foot, `a` across (right
+// positive), in the cell's own map coordinates, and the deck's height there.
+// The deck is drawn in flat lengths between `steps`: `deck(t)` is its height
+// as drawn, for what is painted on it.
+function frame(c, piece, steps) {
+  const ju = Math.sin(piece.heading), js = Math.cos(piece.heading), ru = js, rs = -ju;
+  const u = piece.u - c.east, s = piece.s - c.start;
+  const shape = piece.shape, world = { x: 0, z: 0 };
+  // (the collider's own shape, so what is drawn is what is driven on)
+  const height = t => { world.x = shape.x + shape.dx * t; world.z = shape.z + shape.dz * t; return shapeHeight(shape, world) + LIFT; };
+  const heights = steps.map(height);
+  const deck = t => {
+    if (t <= steps[0]) return heights[0];
+    for (let i = 1; i < steps.length; i++) if (t <= steps[i]) return heights[i - 1] + (heights[i] - heights[i - 1]) * (t - steps[i - 1]) / (steps[i] - steps[i - 1]);
+    return heights.at(-1);
   };
+  return { at: (t, a) => ({ x: u + ju * t + ru * a, y: s + js * t + rs * a }), height, deck, ju, js, ru, rs };
+}
+// The lengths a slope is drawn in, closer toward the lip where it curves most
+function lengths(run, count, flat = 0) {
+  const steps = [0];
+  for (let i = 1; i <= count; i++) steps.push(run * Math.sqrt(i / count));
+  if (flat > 0) steps.push(run + flat);
+  return steps;
 }
 // Two triangles of a quad p q r w (map points and heights), wound so the face
 // looks the way (nu, ns) points on the map
@@ -59,6 +83,17 @@ function deck(surface, f, t0, t1, a0, a1, colour, lift = 0) {
   surface.slope(f.at(t0, a0), h0, f.at(t1, a0), h1, f.at(t1, a1), h1, colour);
   surface.slope(f.at(t0, a0), h0, f.at(t1, a1), h1, f.at(t0, a1), h0, colour);
 }
+// A chevron painted on the deck, pointing up it: its tips at `t`, `w` either
+// side of the middle, its point `d` further on, each arm `thick` along the
+// ramp, `lift` over the deck
+function chevron(surface, f, t, w, d, thick, colour, lift = PAINT) {
+  const y = x => f.deck(x) + lift;
+  for (const way of [-1, 1]) {
+    const a = f.at(t, way * w), b = f.at(t + thick, way * w), cc = f.at(t + d + thick, 0), e = f.at(t + d, 0);
+    surface.slope(a, y(t), b, y(t + thick), cc, y(t + d + thick), colour);
+    surface.slope(a, y(t), cc, y(t + d + thick), e, y(t + d), colour);
+  }
+}
 // A triangle facing down (see Surface.slope, which faces up)
 function underside(surface, a, ha, b, hb, c, hc, colour) {
   const ux = b.x - a.x, uz = -(b.y - a.y), vx = c.x - a.x, vz = -(c.y - a.y);
@@ -75,113 +110,85 @@ function block(surface, f, t, a, w, d, y0, y1, colour) {
   surface.slope(corners[0], y1, corners[1], y1, corners[2], y1, colour);
   surface.slope(corners[0], y1, corners[2], y1, corners[3], y1, colour);
 }
-
-function ramp(c, site) {
-  const f = frame(c, site), size = site.size, half = size.width / 2, run = size.run, flat = size.flat ?? 0, end = run + flat;
-  const surface = c.bodies, river = site.kind === 'river', look = river ? CONCRETE : STEEL;
-  // (samples along the slope, closer toward the lip where it curves most)
-  const count = river ? 10 : 6, steps = [0];
-  for (let i = 1; i <= count; i++) steps.push(run * Math.sqrt(i / count));
-  if (flat > 0) steps.push(end);
-  const edge = river ? .45 : .28;
-  for (let i = 0; i < steps.length - 1; i++) {
-    const t0 = steps[i], t1 = steps[i + 1];
-    deck(surface, f, t0, t1, -half, -half + edge, look.edge);
-    deck(surface, f, t0, t1, half - edge, half, look.edge);
-    if (river) {
-      // (a carriageway's worth of asphalt with a broken lane line down it)
-      deck(surface, f, t0, t1, -half + edge, -.08, look.deck);
-      deck(surface, f, t0, t1, .08, half - edge, look.deck);
-      deck(surface, f, t0, t1, -.08, .08, i % 2 ? look.deck : look.lane);
-    } else {
-      deck(surface, f, t0, t1, -half + edge, half - edge, look.deck);
-      // (a grated deck's ribs across it)
-      for (let k = 1; k < 4; k++) { const t = t0 + (t1 - t0) * k / 4; deck(surface, f, t - .04, t + .04, -half + edge, half - edge, look.rib, .006); }
-    }
-  }
-  if (river) riverSides(c, site, f, steps, half, look);
-  else loadingSides(c, site, f, steps, half, look);
-}
-
-function loadingSides(c, site, f, steps, half, look) {
-  const surface = c.bodies, end = steps.at(-1), base = site.shape.base;
-  // Yellow sides down to the street, and the back where it drops away
-  for (let i = 0; i < steps.length - 1; i++) {
-    const t0 = steps[i], t1 = steps[i + 1], h0 = f.height(t0), h1 = f.height(t1);
-    side(surface, f.at(t0, -half), h0, f.at(t1, -half), h1, base, base, look.side, -f.ru, -f.rs);
-    side(surface, f.at(t0, half), h0, f.at(t1, half), h1, base, base, look.side, f.ru, f.rs);
-  }
-  // (black and yellow bars across its back)
-  const top = f.height(end), bars = 7;
+// Black and yellow bars across an end `t`, from `top` down `deep`, facing (nu, ns)
+function hazardBars(surface, f, t, half, top, deep, bars, yellow, black, nu, ns) {
   for (let k = 0; k < bars; k++) {
     const a0 = -half + 2 * half * k / bars, a1 = -half + 2 * half * (k + 1) / bars;
-    side(surface, f.at(end, a0), top, f.at(end, a1), top, base + .35, base + .35, k % 2 ? look.edge : look.dark, f.ju, f.js);
-  }
-  side(surface, f.at(end, -half), base + .35, f.at(end, half), base + .35, base, base, look.frame, f.ju, f.js);
-  // It stands on two wheels under its platform, and a pair of legs at its foot
-  for (const a of [-half + .35, half - .35]) {
-    block(surface, f, end - .5, a, .26, .6, base, base + .56, look.tyre);
-    block(surface, f, 1.2, a * .8, .14, .14, base, f.height(1.2) - .03, look.frame);
+    side(surface, f.at(t, a0), top, f.at(t, a1), top, top - deep, top - deep, k % 2 ? yellow : black, nu, ns);
   }
 }
 
-function riverSides(c, site, f, steps, half, look) {
-  const surface = c.bodies, end = steps.at(-1), shore = site.shore, slab = 1.1, base = site.shape.base;
-  // Over the promenade its sides come down to it. Out over the water it is a
-  // slab on its columns, its underside open
+function loadingRamp(c, site) {
+  const size = site.size, half = size.width / 2, run = size.run, end = run + (size.flat ?? 0), steps = lengths(run, 6, size.flat ?? 0);
+  const f = frame(c, site, steps), surface = c.bodies, look = STEEL, base = site.shape.base, edge = .26, band = .18;
   for (let i = 0; i < steps.length - 1; i++) {
     const t0 = steps[i], t1 = steps[i + 1], h0 = f.height(t0), h1 = f.height(t1);
+    deck(surface, f, t0, t1, -half, -half + edge, look.edge);
+    deck(surface, f, t0, t1, half - edge, half, look.edge);
+    deck(surface, f, t0, t1, -half + edge, half - edge, look.deck);
+    // Its sides: a yellow rail along the top of a steel plate, down to the street
+    const under = h => Math.max(base, h - band);
+    for (const way of [-1, 1]) {
+      const a = f.at(t0, way * half), b = f.at(t1, way * half);
+      side(surface, a, h0, b, h1, under(h0), under(h1), look.edge, f.ru * way, f.rs * way);
+      side(surface, a, under(h0), b, under(h1), base, base, look.plate, f.ru * way, f.rs * way);
+    }
+  }
+  // Chevrons up the deck, and three more painted on the bays behind it
+  for (const t of [.7, 2.5, 4.3]) chevron(surface, f, t, half - edge - .12, .85, .5, look.chevron);
+  // (clear of the gutter's gratings, and over the bays' own lines)
+  for (const t of [-15.5, -10.5, -5.5]) chevron(surface, f, t, half - .45, 1.1, .6, look.paint, ROAD_PAINT);
+  // A lamp on each corner of its high end, to find it by after dark
+  for (const way of [-1, 1]) lamp(c, f, end - .14, way * (half - .13), f.height(end), site.heading);
+  // Where it drops away: black and yellow bars over its frame
+  const top = f.height(end), bars = Math.min(.9, top - base - .3);
+  hazardBars(surface, f, end, half, top, bars, 7, look.edge, look.dark, f.ju, f.js);
+  side(surface, f.at(end, -half), top - bars, f.at(end, half), top - bars, base, base, look.frame, f.ju, f.js);
+  // It stands on two wheels under its high end, and a pair of legs at its foot
+  for (const a of [-half + .35, half - .35]) {
+    block(surface, f, end - .5, a, .26, .62, base, base + .58, look.tyre);
+    block(surface, f, 1.4, a * .8, .14, .14, base, f.height(1.4) - .03, look.frame);
+  }
+}
+
+// Half of the river jump's bridge (see riverJumps in city-jumps.js): two
+// lanes of deck from the promenade out over the water, kicked up to its
+// broken end, chevrons across its last stretch
+function bridgeHalf(c, piece) {
+  const size = piece.size, half = size.width / 2, run = size.run, shore = piece.shore, steps = lengths(run, 12);
+  const f = frame(c, piece, steps), surface = c.bodies, look = CONCRETE, base = piece.shape.base, slab = 1.1, edge = .5;
+  for (let i = 0; i < steps.length - 1; i++) {
+    const t0 = steps[i], t1 = steps[i + 1], h0 = f.height(t0), h1 = f.height(t1);
+    deck(surface, f, t0, t1, -half, -half + edge, look.edge);
+    deck(surface, f, t0, t1, half - edge, half, look.edge);
+    // (a carriageway's worth of asphalt with a broken line down its middle)
+    deck(surface, f, t0, t1, -half + edge, -.09, look.deck);
+    deck(surface, f, t0, t1, .09, half - edge, look.deck);
+    deck(surface, f, t0, t1, -.09, .09, i % 2 ? look.deck : look.lane);
+    // Over the promenade its sides come down to it. Out over the water it
+    // is a slab on its columns, its underside open
     const foot = t => t <= shore ? base : Math.max(base, f.height(t) - slab), f0 = foot(t0), f1 = foot(t1);
-    for (const sideOf of [-1, 1]) side(surface, f.at(t0, sideOf * half), h0, f.at(t1, sideOf * half), h1, f0, f1, look.side, f.ru * sideOf, f.rs * sideOf);
+    for (const way of [-1, 1]) side(surface, f.at(t0, way * half), h0, f.at(t1, way * half), h1, f0, f1, look.side, f.ru * way, f.rs * way);
     if (t1 > shore) {
       const a = f.at(t0, -half), b = f.at(t1, -half), cc = f.at(t1, half), d = f.at(t0, half);
       underside(surface, a, f0, b, f1, cc, f1, look.under);
       underside(surface, a, f0, cc, f1, d, f0, look.under);
     }
   }
+  for (const back of [15.5, 11.5, 7.5, 3.5]) chevron(surface, f, run - back, half - edge - .3, 1.7, .8, look.chevron);
   // Its broken end: hazard bars on a steel edge, and the rebar left standing out
-  const top = f.height(end), bottom = top - slab, bars = 9;
-  for (let k = 0; k < bars; k++) {
-    const a0 = -half + 2 * half * k / bars, a1 = -half + 2 * half * (k + 1) / bars;
-    side(surface, f.at(end, a0), top, f.at(end, a1), top, top - .35, top - .35, k % 2 ? look.hazard : look.stripe, f.ju, f.js);
+  const top = f.height(run), bottom = top - slab;
+  hazardBars(surface, f, run, half, top, .4, 11, look.hazard, look.stripe, f.ju, f.js);
+  side(surface, f.at(run, -half), top - .4, f.at(run, half), top - .4, bottom, bottom, look.steel, f.ju, f.js);
+  for (let k = 0; k < 9; k++) {
+    const a = -half + .5 + (2 * half - 1) * k / 8, out = .5 + ((k * 37) % 5) * .18, y = bottom + .25 + ((k * 53) % 3) * .28;
+    block(surface, f, run + out / 2, a, .06, out, y, y + .06, look.rebar);
   }
-  side(surface, f.at(end, -half), top - .35, f.at(end, half), top - .35, bottom, bottom, look.steel, f.ju, f.js);
-  for (let k = 0; k < 7; k++) {
-    const a = -half + .5 + (2 * half - 1) * k / 6, out = .5 + ((k * 37) % 5) * .18, y = bottom + .25 + ((k * 53) % 3) * .28;
-    block(surface, f, end + out / 2, a, .06, out, y, y + .06, look.rebar);
-  }
+  // Lamps along its edges, to find it by after dark
+  for (const t of [shore + (run - shore) * .45, run - .3]) for (const way of [-1, 1]) lamp(c, f, t, way * (half - .25), f.height(t), piece.heading);
   // Two pairs of columns in the river under the slab
-  for (const at of [shore + (end - shore) * .35, shore + (end - shore) * .75]) {
-    for (const a of [-half * .55, half * .55]) block(surface, f, at, a, .9, .9, WATER_LEVEL - .3, f.height(at) - slab, look.column);
-  }
-}
-
-// The far bank's end of the bridge (see farEnd in city-jumps.js): a slab out
-// from the quay wall, level with the promenade, with the same broken end as
-// the ramp's, its rebar reaching back toward it
-function farEnd(c, site) {
-  const end = site.abutment, look = CONCRETE, surface = c.bodies, top = end.top, bottom = top - end.depth;
-  const ju = Math.sin(site.heading), js = Math.cos(site.heading), ru = js, rs = -ju, u = end.u - c.east, s = end.s - c.start;
-  const f = { at: (t, a) => ({ x: u + ju * t + ru * a, y: s + js * t + rs * a }) };
-  // (a level plate, a shape so the cameras take it as ground, as the ramps are)
-  if (!c.distant) c.features.colliders.push({ logicalPolygon: end.outline.map(p => [p.x, p.y]), top, shape: { kind: 'ramp', x: end.u, z: -end.s, dx: ju, dz: -js, run: 1, rise: 0, curve: 0, flat: 0, base: top } });
-  const [bl, br, fr, fl] = end.outline.map(p => ({ x: p.x - c.east, y: p.y - c.start }));
-  surface.slope(bl, top, br, top, fr, top, look.side);
-  surface.slope(bl, top, fr, top, fl, top, look.side);
-  underside(surface, bl, bottom, br, bottom, fr, bottom, look.under);
-  underside(surface, bl, bottom, fr, bottom, fl, bottom, look.under);
-  side(surface, fl, top, bl, top, bottom, bottom, look.side, -ru, -rs);
-  side(surface, br, top, fr, top, bottom, bottom, look.side, ru, rs);
-  // Its end, facing the ramp across the water
-  const half = end.width / 2, bars = 9;
-  for (let k = 0; k < bars; k++) {
-    const a0 = -half + 2 * half * k / bars, a1 = -half + 2 * half * (k + 1) / bars;
-    side(surface, f.at(end.front, a0), top, f.at(end.front, a1), top, top - .35, top - .35, k % 2 ? look.hazard : look.stripe, -ju, -js);
-  }
-  side(surface, fl, top - .35, fr, top - .35, bottom, bottom, look.steel, -ju, -js);
-  for (let k = 0; k < 7; k++) {
-    const a = -half + .5 + (2 * half - 1) * k / 6, out = .5 + ((k * 41) % 5) * .18, y = bottom + .25 + ((k * 29) % 3) * .28;
-    block(surface, f, end.front - out / 2, a, .06, out, y, y + .06, look.rebar);
+  for (const at of [shore + (run - shore) * .38, shore + (run - shore) * .8]) {
+    for (const a of [-half * .6, half * .6]) block(surface, f, at, a, 1, 1, WATER_LEVEL - .3, f.height(at) - slab, look.column);
   }
 }
 

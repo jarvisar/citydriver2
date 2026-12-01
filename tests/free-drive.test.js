@@ -243,3 +243,19 @@ test('a test drive warns before its end, then waits for the car to stop or land 
   const ending = freeHudModel(chain, player(), { test: { label: 'Plane', clock: '0:00', left: 0, fraction: 0, over: true, landing: true, own: 'Taxi' } });
   assert.equal(ending.title, 'Landing…'); assert.equal(ending.party, 'Back to your Taxi', 'but not over the end of a test drive');
 });
+
+test('one of the city\'s named jumps goes in the chain by its name and stars, worth more a star', () => {
+  const stunts = new StuntChain(), event = { landing: 'clean', air: 1.1, turns: 0 };
+  const plain = stunts.jumped(event);
+  assert.equal(stunts.last.label, 'Air');
+  stunts.bank();
+  const named = stunts.jumped(event, null, { name: 'Loading ramp ★★☆', stars: 2 });
+  assert.equal(stunts.last.label, 'Loading ramp ★★☆');
+  assert.equal(named, plain + 2 * STUNTS.star);
+  stunts.bank();
+  // (a landing short of its first star is still a jump)
+  assert.equal(stunts.jumped(event, null, { name: 'Loading ramp ☆☆☆', stars: 0 }), plain);
+  assert.equal(stunts.jumped({ landing: 'clean', air: 1.4, turns: 0 }) > 0 && stunts.last.label, 'Big air');
+});
+
+

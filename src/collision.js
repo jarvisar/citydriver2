@@ -442,7 +442,9 @@ export function roofSurface(solid, p) {
 // `shape`. A ramp climbs `rise` over `run` from its foot (`x`, `z`, the middle
 // of its low edge, at `base`) the way (`dx`, `dz`) points, steepening toward
 // its lip by `curve` (0 a plain wedge, .5 twice as steep at the lip as at the
-// foot), with a level top `flat` long beyond. A mound is a smooth hump
+// foot), with a level top `flat` long beyond. With a `power` it climbs as
+// that power of the way along instead: nearly level at its foot and steep at
+// its lip, a long bridge deck kicked up at its end. A mound is a smooth hump
 // `height` high over an ellipse (`rx` along `angle`, `rz` across it).
 export function shapeHeight(shape, p) {
   const ex = p.x - shape.x, ez = p.z - shape.z;
@@ -454,6 +456,7 @@ export function shapeHeight(shape, p) {
   if (t <= 0) return shape.base;
   if (t >= shape.run) return shape.base + shape.rise;
   const f = t / shape.run;
+  if (shape.power) return shape.base + shape.rise * f ** shape.power;
   return shape.base + shape.rise * f * (1 + shape.curve * (f - 1));
 }
 // Which way and how steeply a shape climbs at p: the height's rise per meter
@@ -470,7 +473,7 @@ export function shapeSlope(shape, p, out = { x: 0, z: 0 }) {
   }
   const t = ex * shape.dx + ez * shape.dz;
   if (t <= 0 || t >= shape.run) return out;
-  const grade = shape.rise / shape.run * (1 - shape.curve + 2 * shape.curve * t / shape.run);
+  const grade = shape.rise / shape.run * (shape.power ? shape.power * (t / shape.run) ** (shape.power - 1) : 1 - shape.curve + 2 * shape.curve * t / shape.run);
   out.x = shape.dx * grade; out.z = shape.dz * grade;
   return out;
 }

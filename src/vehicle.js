@@ -18,7 +18,7 @@ import { steerCurve, steeringResponse, turnRate, corneringLoad, travelHeading } 
 import { carProfile, tailPipes } from './car-profile.js';
 import { RAINBOW_PAINT } from './car-paint.js';
 import { Actor, actorBody } from './actors.js';
-import { CarAir, GRAVITY } from './car-air.js';
+import { CarAir } from './car-air.js';
 import { Drift, DRIFT_MIN, BRAKE_SHARE, DRAG as DRIFT_DRAG, POWER as DRIFT_POWER, TURBOS } from './drift.js';
 
 const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: .74, flatShading: true, ...extra });
@@ -298,6 +298,9 @@ const LEAN = .105;
 const LEAD_REACH = .5;
 // The share of the game's air drag a car in the air feels
 const AIR_DRAG = .12;
+// What a slope takes from a car climbing it and gives one coming down (m/s²
+// for a wall: not the gravity it flies under, see CarAir)
+const CLIMB = 13;
 // What a pose carries besides where the car is and which way it faces
 const POSE_KEYS = ['bodyPitch', 'bodyRoll', 'bodyLift', 'wheelSpin', 'steer', 'slip'];
 
@@ -650,7 +653,7 @@ export class ActorMotion {
     if (drifting) acceleration -= Math.sign(this.speed) * DRIFT_DRAG;
     // Up a ramp takes speed, and down one gives it back
     const grade = aloft ? 0 : this.carAir?.grade(this.heading) ?? 0;
-    if (grade) acceleration -= GRAVITY * grade / Math.hypot(1, grade);
+    if (grade) acceleration -= CLIMB * grade / Math.hypot(1, grade);
     // (in the air only the air holds the car back, and the game's air drag is
     // there to cap top speed: a jump keeps nearly all its way)
     const drag = DRAG.rolling + DRAG.air * this.speed * this.speed + surface;

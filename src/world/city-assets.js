@@ -460,6 +460,29 @@ function bikeRack() {
   return p.finish();
 }
 
+// What marks a jump and gives way to a car taking it (see city-jumps.js): a
+// traffic cone, and a barrier across a river jump's deck, its board in the
+// jumps' black and yellow, standing across the way (along local x)
+function trafficCone() {
+  const p = new Parts(), orange = '#e2702e', band = '#efeadd';
+  p.box([0, .02, 0], [.36, .04, .36], '#2b2d2e');
+  turned(p, [[.135, .04], [.1, .27]], orange, 6);
+  turned(p, [[.1, .27], [.08, .4]], band, 6);
+  turned(p, [[.08, .4], [.04, .64], [0, .64]], orange, 6);
+  return p.finish();
+}
+function roadBarrier() {
+  const p = new Parts(), yellow = '#e3b02c', black = '#1f2224', bars = 6, width = 2.2;
+  for (let k = 0; k < bars; k++) p.box([-width / 2 + width * (k + .5) / bars, .98, 0], [width / bars, .26, .05], k % 2 ? black : yellow);
+  p.box([0, .5, 0], [width, .12, .04], '#e9e4d6');
+  for (const x of [-.85, .85]) {
+    p.box([x, .57, 0], [.07, 1.1, .07], galvanised);
+    p.box([x, .03, 0], [.1, .06, .62], darkIron);
+  }
+  // (a lamp on one end of it)
+  p.box([.85, 1.2, 0], [.16, .18, .1], '#f2a52b');
+  return p.finish();
+}
 function litterBin() {
   const p = new Parts();
   p.cylinder([0, .425, 0], .27, .235, .85, '#465450', 8);
@@ -599,7 +622,7 @@ export function looseTree(index, green) {
   return geometry;
 }
 export const cityAssets = { lamp: lampPost(), signal: trafficSignal(), stop: stopSign(), yield: yieldSign(), bench: bench(), shelter: busShelter(), railing: railing(), bollard: bollard(), tank: waterTank(), kiosk: kiosk(), bin: litterBin(), 'mooring-line': mooringLine(), lantern: parkLantern(), bandstand: bandstand(), 'signal-head': signalHead(), 'signal-mast': signalMast(), 'parking-sign': parkingSign(),
-  hydrant: hydrant(), 'post-box': postBox(), cabinet: cabinet(), 'news-boxes': newsBoxes(), 'bike-rack': bikeRack() };
+  hydrant: hydrant(), 'post-box': postBox(), cabinet: cabinet(), 'news-boxes': newsBoxes(), 'bike-rack': bikeRack(), cone: trafficCone(), barrier: roadBarrier() };
 // A mast-arm signal as one piece to knock loose: its pole, the arm out along
 // local -x over the lanes and a head at each of `mast`'s distances along it.
 // Made when one is first knocked down, and kept for the next with the same arm.

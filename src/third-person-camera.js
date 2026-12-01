@@ -5,6 +5,9 @@ import { CAMERA_ZOOM_MIN, CAMERA_ZOOM_MAX } from './camera-preferences.js';
 // moment more as a turbo fires (see Drift), unless the player is `calm`
 // (prefers reduced motion)
 const RUSH_FOV = 1.09, TURBO_FOV = 1.06;
+// A car in the air: the lens opens a little more and the chase seat drops
+// back AIR_BACK of its distance, so a jump shows where it is coming down
+const AIR_FOV = 1.05, AIR_BACK = .14;
 // The lens's height in degrees on a screen wider than tall. It was 45: a long
 // lens stacks the buildings up behind the car and shows little to either
 // side, which made the streets look shorter and tighter than they are.
@@ -97,7 +100,7 @@ export class ThirdPersonCamera {
     this.forward = new THREE.Vector3();
     this.target = new THREE.Vector3();
     this.baseFov = LENS;
-    this.rush = 0; this.punch = 0; this.calm = false;
+    this.rush = 0; this.punch = 0; this.air = 0; this.calm = false;
     this.dip = 0;
     // `sight(from, to)` answers how far from the car toward the camera the view
     // is clear (see sightLine); `reach` is how far out the camera stands.
@@ -151,12 +154,15 @@ export class ThirdPersonCamera {
     // The sun's shadow is fitted to the lens, and has to cover
     // the frame the car will have at full speed rather than the narrower one it
     // has standing still, so say how wide this lens ever gets.
+    // (not the air's: a jump's second is under the widest the speed and a
+    // turbo open it together, and sizing the shadows for all three made
+    // them coarser for every street driven)
     this.camera.userData.widestFov = this.baseFov * RUSH_FOV * TURBO_FOV;
     this.camera.fov = this.baseFov * (1 + (RUSH_FOV - 1) * this.rush);
     this.camera.updateProjectionMatrix();
   }
   // (back behind the car, at the distance the player chose)
-  snap() { this.initialized = false; this.rush = 0; this.punch = 0; this.dip = 0; this.reach = null; this.lookYaw = 0; this.lookPitch = 0; this.crane = 0; this.craning = false; this.lid = null; this.centering = false; this.handoff.reset(); this.follow = FOLLOW; }
+  snap() { this.initialized = false; this.rush = 0; this.punch = 0; this.air = 0; this.dip = 0; this.reach = null; this.lookYaw = 0; this.lookPitch = 0; this.crane = 0; this.craning = false; this.lid = null; this.centering = false; this.handoff.reset(); this.follow = FOLLOW; }
   update(car, dt) {
     if (!this.initialized) this.handoff.reset();
     else if (this.handoff.object && this.handoff.object !== car && !car.userData.leash) this.swing = 0;
@@ -175,7 +181,10 @@ export class ThirdPersonCamera {
     this.scale = ease(this.framing, framing, SCALE_RATE, dt); this.lift = ease(this.raising, raised, SCALE_RATE, dt);
     const turbo = this.calm ? 0 : THREE.MathUtils.clamp(car.userData.turbo ?? 0, 0, 1);
     this.punch = this.initialized ? THREE.MathUtils.damp(this.punch, turbo, turbo > this.punch ? 14 : 2.5, dt) : 0;
-    const fov = this.baseFov * (1 + (RUSH_FOV - 1) * this.rush) * (1 + (TURBO_FOV - 1) * this.punch);
+    // (a jump, not a drift's hop: quick out as it leaves the ground, back as it lands)
+    const flying = !this.calm && car.userData.travel != null && !car.userData.leash ? 1 : 0;
+    this.air = this.initialized ? THREE.MathUtils.damp(this.air, flying, flying ? 4.5 : 3, dt) : 0;
+    const fov = this.baseFov * (1 + (RUSH_FOV - 1) * this.rush) * (1 + (TURBO_FOV - 1) * this.punch) * (1 + (AIR_FOV - 1) * this.air);
     if (Math.abs(fov - this.camera.fov) > .01) { this.camera.fov = fov; this.camera.updateProjectionMatrix(); }
     // Look partly along travel during a slide so the exit stays in view and
     // the player can see the car's angle. The pose supplies interpolated slip.
@@ -234,7 +243,7 @@ export class ThirdPersonCamera {
     }
     const yaw = this.heading + this.lookYaw;
     this.forward.set(Math.sin(yaw), 0, -Math.cos(yaw));
-    const scale = this.scale, distance = (14 + 2.2 * this.rush) * scale;
+    const scale = this.scale, distance = (14 + 2.2 * this.rush) * scale * (1 + AIR_BACK * this.air);
     this.camera.position.copy(focus).addScaledVector(this.forward, -distance);
     // A lower chase position and a higher, farther aim show more of the road
     // and horizon, with the car sitting in the lower part of the frame.

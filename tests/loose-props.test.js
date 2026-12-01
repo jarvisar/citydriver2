@@ -310,7 +310,9 @@ test('buildings stand firm, and trees and shelters do against someone on foot; l
   const fittings = ['hydrant', 'post-box', 'cabinet', 'news-boxes', 'bike-rack'];
   // (and a venue's own: see venue-props.js)
   const venues = ['column', 'booth', 'hoop', 'net', 'flag', 'lounger', 'ball'];
-  for (const kind of kinds) assert.ok(['lamp', 'lantern', 'signal', 'mast', 'sign', 'bin', 'bench', 'table', 'chair', 'stall', 'tree', 'shelter', ...fittings, ...venues].includes(kind), `nothing else: ${kind}`);
+  // (and what marks a jump: see city-jumps.js)
+  const markers = ['cone', 'barrier'];
+  for (const kind of kinds) assert.ok(['lamp', 'lantern', 'signal', 'mast', 'sign', 'bin', 'bench', 'table', 'chair', 'stall', 'tree', 'shelter', ...fittings, ...venues, ...markers].includes(kind), `nothing else: ${kind}`);
   let trees = 0;
   for (const chunk of world().world.chunks.values()) for (const tree of chunk.features.trees ?? []) {
     const at = { x: chunk.east + tree.x, z: -(chunk.start + tree.s) }, post = all.find(c => !c.corners && c.heading === undefined && Math.hypot(c.x - at.x, c.z - at.z) < .01);

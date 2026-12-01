@@ -61,10 +61,12 @@ Cars go up and down with what they drive over and can leave the ground off ramps
 - A wheel climbs up to 0.45 m, like a curb or the foot of a ramp. Anything taller is a wall.
 - Curbs never lift a car off its tires. A drop of up to 0.3 m is followed straight away and the body settles after it.
 - The car leaves the ground wherever the ground falls away faster than it can fall, like a ramp's lip or a crest taken fast. It also counts as off the ground once both front wheels are over an edge, so it can't keep steering on its back wheels.
-- Gravity is 13 m/s², a bit more than real, so jumps come down with some weight. A car keeps nearly all its speed in the air.
-- In the air the car keeps the turn the ramp gave it, then swings round on a soft spring to follow the arc and, over the last couple of meters, the ground under it, so it lands on its wheels without snapping level. The body squats and nods on landing. Going slowly over an edge, it tips over it instead.
+- Gravity is 17 m/s² on the way up and 26 m/s² on the way down, so a car hangs for a moment at the top of a jump and comes down with weight. A car keeps nearly all its speed in the air.
+- A car leaves a ramp's lip with the lip's slope whatever its wheelbase, so a truck or a bus gets the same throw as a small car, and every vehicle flies further the faster it goes. A ramp throws a car upward at up to 12 m/s, and past that at 30% of the extra, so a boosted car flies further without going much higher.
+- In the air the nose follows the arc: up as the car climbs, over at the top and down as it falls. Over the last meter and a half it comes most of the way round to the ground under it, so the front wheels touch first and the back follows. The body squats, bounces once and settles, and dust comes up from under the wheels. Going slowly over an edge, it tips over it instead.
 - Steering in the air turns the nose up to about 24° off the way the car is flying, and it straightens up when you let go. Press and hold Drift in the air and steer to spin it. Holding it from before the jump doesn't spin. Let go and it carries on round to the next full turn. Tricks and spins landed cleanly fire a turbo (see [Drifting](#drifting)).
-- Landing more than about 30° off the way it's going spins the car out. A bit off, it slides for a moment while the tires grip again. Coming down faster than 5 m/s scrubs off some speed, up to 15%, and faster than 12 m/s shakes the camera a little.
+- Landing more than about 30° off the way it's going spins the car out. A bit off, it slides for a moment while the tires grip again. A landing costs no speed. Coming down faster than 17 m/s, a drop of 5 m or more onto the flat, is a hard landing and shakes the camera a little.
+- The chase camera opens its lens by 5% and drops back by 14% while the car is in the air, unless reduced motion is on.
 - A car can come down on another car's bonnet or roof and drive off it. The car underneath gets knocked about and its driver stops for a moment.
 - A car that falls in the river sinks and is put back at the start of its run-up.
 

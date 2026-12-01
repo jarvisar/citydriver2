@@ -8,44 +8,63 @@ import { propTop } from './loose-props.js';
 // (a ramp's lip, a crest taken fast) and comes back down with its weight.
 // What it meets in the air is met as on the ground, height and all (see passes).
 //
-//   GRAVITY    a little over the real thing, so a car comes down with weight
+//   RISE, FALL gravity on the way up and on the way down: thrown up, a car
+//              hangs a moment at the top and comes down with its weight
+//              (at one gravity of 13 it floated level for a second and more)
 //   TRAVEL     how far a wheel reaches down and still grips: a curb stepped
 //              down never lifts the car off its tires
 //   STEP       the highest a wheel climbs, a curb or a ramp's foot. Higher is a wall
 //   BELLY      how far the floor pan clears the ground under the middle
 //   AIRBORNE   up this far over the street it clears traffic, people, walls
 //              and railings, as the helicopter does
-export const GRAVITY = 13;
-// Twice the hop's launch speed and four times gravity keep its height,
-// but halve its time. A real jump off a ramp uses ordinary gravity.
-const HOP_GRAVITY = GRAVITY * 4;
+export const RISE = 17, FALL = 26;
+// The drift's hop is over in a sixth of a second. A real jump off a ramp
+// uses RISE and FALL.
+const HOP_GRAVITY = 52;
 const TRAVEL = .3;
 export const STEP = .45;
 const BELLY = .2, AIRBORNE = 2.5;
 // In the air the nose follows the arc (FOLLOW of the way it flies, never more
-// than PITCH_MOST) and comes round to the ground under it over the last LEVEL
-// meters, so it lands on its wheels. Slower than TIPS m/s over an edge it tips.
-const FOLLOW = .55, PITCH_MOST = .6, ROLL_MOST = .45, LEVEL = 2.2, TIPS = 6;
+// than PITCH_MOST): up as it climbs, over at the top and down as it falls,
+// like a dart. Over the last LEVEL meters it comes LEVELS of the way round
+// to the ground under it, so the front wheels touch first and the back slaps
+// down after them. (Following half the arc and landing dead level, it hung
+// in the air like a toy on a string.) Slower than TIPS m/s over an edge it tips.
+const FOLLOW = .9, PITCH_MOST = .6, ROLL_MOST = .45, LEVEL = 1.6, LEVELS = .6, TIPS = 6;
 // It swings there on a soft spring (stiffness AIR_SWING, LAND_SWING by the
 // ground, damped to AIR_DAMPING of critical) that starts from the turn the
 // ramp gave it, so the car carries its rotation off the lip and eases round
 // rather than nodding as it leaves and snapping level just before it lands
-const AIR_SWING = 7, LAND_SWING = 45, AIR_DAMPING = .8;
+const AIR_SWING = 18, LAND_SWING = 45, AIR_DAMPING = .8;
 // Steering in the air turns the nose up to LEAN off the way it flies, and it
 // comes straight again at STRAIGHTEN. With drift held it spins at SPIN rad/s
-const LEAN = .42, STRAIGHTEN = 5, SPIN = 6.8;
+const LEAN = .42, STRAIGHTEN = 5, SPIN = 8.2;
 // Landing more than SLIDE_MOST off the way it is going spins it out. A nose
 // landed just off it slides for SETTLE seconds while the tires bite again
 const SLIDE_MOST = .55, SETTLE = .35;
 // Faster down than this (m/s) is a hard landing, and onto a car faster than
-// STOMP it takes the blow
-export const HARD_LANDING = 12;
-const STOMP = 2;
-// What counts as a jump: this long in the air
+// STOMP it takes the blow, one in STOMP_GAP seconds: it settles onto the
+// roof it has stove in without dealing another. A street ramp's jump lands
+// at 12 to 15 m/s: hard is a drop of 5 m and more onto the flat.
+export const HARD_LANDING = 17;
+const STOMP = 2, STOMP_GAP = .5;
+// What counts as a jump: this long in the air, having left the ground at
+// CRAWL m/s or more or come down DROP meters. (Tipped off a ramp's lip at
+// walking pace a car is a while coming down, and was a jump: the ramp
+// counted as landed, with a fare aboard it tipped.)
 export const JUMP_AIR = .45;
+const CRAWL = 8, DROP = 2.5;
+// A ramp throws a car up no faster than SOAR, and SOAR_SHARE of what its
+// speed would give past that: a jump still goes further the faster it is
+// taken, but a boosted car is not thrown twice as high and clean over
+// whatever it was meant to come down on (the river jump's other half)
+const SOAR = 12, SOAR_SHARE = .3;
 // The body on its springs: it rides up EXTEND over its wheels in the air and
-// squats into a landing, the nose dipping NOD rad/s for each m/s it came down
-const EXTEND = .09, SPRING = 170, DAMP = 16, SQUAT = .3, NOD = .045;
+// squats into a landing, the nose dipping NOD rad/s for each m/s it came down.
+// Lightly damped, so it comes back up past level and settles: a bounce.
+const EXTEND = .09, SPRING = 170, DAMP = 11, SQUAT = .3, NOD = .045;
+// A landing kicks up dust from this hard (m/s), more the harder
+const DUST = 5;
 // In the water it sinks, and after SINK seconds it is fished out (see main.js)
 const SINK = 1.6;
 // A trick (see Drift): the nose wags one way and the other and back, FLAIR
@@ -64,7 +83,7 @@ export class CarAir {
     this.points = this.layout.map(() => ({ x: 0, z: 0 }));
     this.limits = new Float64Array(5); this.heights = new Float64Array(5); this.solids = new Array(5).fill(null);
     this.floors = new Float64Array(5); this.ground = new Float64Array(5); this.last = new Float64Array(5);
-    this.slope = { x: 0, z: 0 };
+    this.slope = { x: 0, z: 0 }; this.bearer = 4;
     this.reset();
   }
   // Where the wheels are on this model (see createCar): its outermost axles
@@ -86,8 +105,8 @@ export class CarAir {
     const m = this.motion;
     m.y = NaN; m.vy = 0; m.aloft = false; m.air = 0; m.lift = 0; m.liftRate = 0; m.sinking = null;
     this.turn = 0; this.spinRate = 0; this.spinning = 0; this.flair = -1; this.free = 0; this.flight = null; this.settle = SETTLE; this.hopping = false;
-    this.pitchRate = 0; this.rollRate = 0;
-    this.water = false; this.splashed = false; this.under = null; this.floor = NaN; this.held = NaN; this.rate = 0; this.street = true; this.last.fill(NaN);
+    this.pitchRate = 0; this.rollRate = 0; this.stomped = STOMP_GAP;
+    this.water = false; this.splashed = false; this.under = null; this.over = null; this.floor = NaN; this.held = NaN; this.rate = 0; this.street = true; this.last.fill(NaN);
   }
   // Steering in the air: the nose leans off the way the car flies, and with
   // drift held it spins right round. Let go, it comes straight again, on
@@ -133,13 +152,22 @@ export class CarAir {
   // Whether the car's middle is up on something over the street: a ramp, a roof
   get raised() { return this.heights[4] >= this.ground[4]; }
   // How fast the ground under the car's middle rises as it drives over it
-  // (m/s), going `vs` north and `vu` east
+  // (m/s), going `vs` north and `vu` east. With its middle out past a
+  // ramp's lip and the wheels behind still climbing, the ramp under them:
+  // a truck's back axle is meters behind its middle, and it left a ramp
+  // with no throw at all, the street under its middle being level.
   groundRate(vs, vu) {
-    const shape = this.shape;
+    let i = 4, shape = this.shape;
+    if (!shape) {
+      const m = this.motion, back = this.bearer, trailing = back < 4 && this.layout[back][0] * (m.speed < 0 ? -1 : 1) < 0;
+      shape = trailing && this.heights[back] >= this.ground[back] ? this.solids[back]?.shape ?? null : null;
+      i = back;
+    }
     if (!shape) return 0;
     // (the slope is per meter east and south: s runs north)
-    shapeSlope(shape, this.points[4], this.slope);
-    return this.slope.x * vu - this.slope.z * vs;
+    shapeSlope(shape, this.points[i], this.slope);
+    const rate = this.slope.x * vu - this.slope.z * vs;
+    return rate > SOAR ? SOAR + (rate - SOAR) * SOAR_SHARE : rate;
   }
   // How much the ground climbs per meter the car goes along `heading`, under its middle
   grade(heading) {
@@ -169,12 +197,14 @@ export class CarAir {
     this.water = Boolean(route.water?.(m.s, m.u)) && this.heights[4] === -Infinity;
   }
   // The height the car's wheels hold it at, pitched and rolled as it is
+  // (`bearer`: the wheel that holds it there, or 4 for its belly)
   support() {
     const m = this.motion, sp = Math.sin(m.pitch), sr = Math.sin(m.roll);
     let held = this.floors[4] - BELLY;
+    this.bearer = 4;
     for (let i = 0; i < 4; i++) {
-      const [along, across] = this.layout[i];
-      held = Math.max(held, this.floors[i] - along * sp - across * sr);
+      const [along, across] = this.layout[i], at = this.floors[i] - along * sp - across * sr;
+      if (at > held) { held = at; this.bearer = i; }
     }
     return held;
   }
@@ -203,8 +233,15 @@ export class CarAir {
     if (m.sinking) { this.sink(dt); return; }
     // (put down, it sits as the ground under it tilts it)
     if (!placed) { const tilt = this.groundTilt(0); m.pitch = tilt.pitch; m.roll = tilt.roll; }
+    // The car's middle going out over a ramp's lip: it leaves with the
+    // lip's own throw, whatever its wheelbase. (A truck's front wheels are
+    // off the lip while its middle is half way up, and it flew from there:
+    // further at 26 m/s, when its back axle caught it up, than at 32.)
+    const over = this.shape;
+    if (placed && this.over && over !== this.over && this.rate > 0 && m.y - this.held < TRAVEL + STEP) m.vy = Math.max(m.vy, this.rate);
+    this.over = over;
     const held = this.support(), rate = this.groundRate(vs, vu);
-    let vy = m.vy - (this.hopping ? HOP_GRAVITY : GRAVITY) * dt, y = placed ? m.y + vy * dt : held, landing = -1;
+    let vy = m.vy - (this.hopping ? HOP_GRAVITY : m.vy > 0 ? RISE : FALL) * dt, y = placed ? m.y + vy * dt : held, landing = -1;
     // A curb stepped down (no deeper than the suspension reaches) the wheels
     // follow at once and the body settles after them. Only the street has
     // curbs: a ramp or a mound falls away smoothly, and that is left to
@@ -229,7 +266,6 @@ export class CarAir {
       if (step > .05 && step < .5) { telemetry.bump = step; telemetry.bumpSerial++; break; }
     }
     this.last.set(this.floors);
-    const was = m.aloft;
     m.y = y; m.vy = vy;
     // Off the ground once no wheel reaches it, or neither front one does:
     // leaving a ramp's lip on its back wheels it can't steer, and flies on.
@@ -240,14 +276,20 @@ export class CarAir {
     m.aloft = y - held > TRAVEL || (!belly && Math.min(reach(0), reach(1)) > TRAVEL + .1);
     if (contact || m.aloft) this.hopping = false;
     m.airborne = y - this.ground[4] > AIRBORNE && !this.water;
-    this.free = contact ? 0 : this.free + dt;
+    this.free = contact ? 0 : this.free + dt; this.stomped += dt;
     // On the ground: what it stands on, for where a jump leaves from
     if (contact) { this.floor = held; this.under = this.solids[4]; }
-    if (m.aloft && !was && !this.flight) this.takeOff();
-    if (this.flight) { this.flight.time += dt; this.flight.peak = Math.max(this.flight.peak, y); }
+    if (m.aloft && !this.flight) this.takeOff();
+    // (its time in the air is the time nothing holds it up: crawled off a
+    // lip, its back wheels still on it, a car is falling for a third of a second)
+    if (this.flight) { if (!contact) this.flight.time += dt; this.flight.peak = Math.max(this.flight.peak, y); }
     // (down in the water only if no wheel has the quay under it)
     this.splashed = contact && this.water && this.floors.every((floor, i) => i === 4 || floor <= this.ground[4] + .05);
-    if (landing >= 0) this.land(landing);
+    if (landing >= 0) { this.touch(landing); if (this.flight) this.flight.blow = Math.max(this.flight.blow, landing); }
+    // A jump is over once the car is down on its wheels. (A truck with its
+    // front wheels out past a ramp's lip and its back axle still on it has
+    // only begun one: ended there, it was never counted.)
+    if (this.flight && contact && (!m.aloft || this.splashed)) this.land(this.flight.blow);
     m.air = m.aloft ? m.air + dt : 0;
     this.settle = Math.min(SETTLE, this.settle + dt);
     this.spring(dt);
@@ -256,14 +298,13 @@ export class CarAir {
   // named jump it left from (see city-jumps.js)
   takeOff() {
     const m = this.motion, p = m.groundedPosition;
-    this.flight = { x: p.x, z: p.z, s: m.s, u: m.u, heading: m.slideHeading ?? m.heading, y: this.floor, time: 0, peak: m.y, speed: Math.abs(m.speed), jump: this.under?.jump ?? null, trick: false };
+    this.flight = { x: p.x, z: p.z, s: m.s, u: m.u, heading: m.slideHeading ?? m.heading, y: this.floor, time: 0, peak: m.y, speed: Math.abs(m.speed), jump: this.under?.jump ?? null, trick: false, blow: 0 };
     this.turn = 0; this.spinRate = 0; this.spinning = 0; this.flair = -1;
   }
-  // Down on its wheels: the body squats as hard as it came down, the nose
-  // comes round to the way it is going (well off it, it spins out), and a
-  // jump is tallied
-  land(impact) {
-    const m = this.motion, telemetry = m.audioTelemetry, flight = this.flight;
+  // Down onto something at `impact` m/s: the body squats as hard as it came
+  // down, dust comes up from under it, and a car it came down on takes the blow
+  touch(impact) {
+    const m = this.motion, telemetry = m.audioTelemetry;
     if (impact > .6) {
       m.liftRate -= impact * SQUAT;
       if (m.jolt) m.jolt.pitchRate -= Math.min(impact, 14) * NOD;
@@ -271,14 +312,25 @@ export class CarAir {
       if (impact > HARD_LANDING) m.trauma = Math.min(1, m.trauma + (impact - HARD_LANDING) / 40);
     }
     if (this.splashed) this.splash();
-    // Come down on a car: it takes the blow (see CityTraffic.stomp)
-    if (impact > STOMP) {
-      const roof = this.solids.find((solid, i) => (solid?.car || solid?.parked) && this.floors[i] === this.heights[i]);
-      if (roof) { const p = m.groundedPosition; m.events.push({ kind: 'stomp', on: roof, impact, x: p.x, z: p.z }); }
+    // (dust from under the wheels, or spray off a wet street: see LooseProps.underfoot)
+    else if (impact > DUST && m.props?.bits) {
+      const p = m.groundedPosition, v = m.velocity, count = Math.round(clamp(impact * .7, 5, 12));
+      const wet = m.props.underfoot === 'spray';
+      m.props.bits.burst(wet ? 'spray' : 'landing', p.x, p.y + .2, p.z, v.x * .3, v.z * .3, wet ? count * 2 : count, wet ? 2.4 : 1.5, this.track * .7);
     }
-    if (!flight) return;
-    // Hard down, the tires scrub a little speed off
-    if (impact > 5) m.speed *= 1 - clamp((impact - 5) * .012, 0, .15);
+    // Come down on a car: it takes the blow (see CityTraffic.stomp)
+    if (impact > STOMP && this.stomped >= STOMP_GAP) {
+      const roof = this.solids.find((solid, i) => (solid?.car || solid?.parked) && this.floors[i] === this.heights[i]);
+      // (a jump that came down on a roof says so: it did not clear what it was jumping)
+      if (roof) { const p = m.groundedPosition; this.stomped = 0; if (this.flight) this.flight.roof = true; m.events.push({ kind: 'stomp', on: roof, impact, x: p.x, z: p.z }); }
+    }
+  }
+  // A jump's end, down on its wheels having come down at `impact` m/s: the
+  // nose comes round to the way it is going (well off it, it spins out), and
+  // the jump is tallied. It keeps its speed: scrubbing some off made every
+  // jump end in a sag.
+  land(impact) {
+    const m = this.motion, flight = this.flight;
     const turns = Math.round(this.turn / WHOLE), off = this.turn - turns * WHOLE;
     let landing = impact > HARD_LANDING ? 'hard' : 'clean';
     if (this.splashed) landing = 'splash';
@@ -295,9 +347,9 @@ export class CarAir {
     // A trick or a spin landed fires a turbo (see Drift): a trick the first
     // stage's, a spin the second's, two or more the third's
     if (landing !== 'spun' && landing !== 'splash') m.drift?.landed(Math.abs(turns) >= 2 ? 3 : turns ? 2 : flight.trick ? 1 : 0);
-    if (flight.time >= JUMP_AIR) {
+    if (flight.time >= JUMP_AIR && (flight.speed >= CRAWL || flight.peak - m.y >= DROP)) {
       const p = m.groundedPosition, distance = Math.hypot(p.x - flight.x, p.z - flight.z);
-      m.events.push({ kind: 'jump', air: flight.time, distance, height: Math.max(0, flight.peak - flight.y), turns, trick: flight.trick, landing, impact, speed: flight.speed, jump: flight.jump, from: flight, x: p.x, z: p.z });
+      m.events.push({ kind: 'jump', air: flight.time, distance, height: Math.max(0, flight.peak - flight.y), turns, trick: flight.trick, landing, impact, speed: flight.speed, jump: flight.jump, roof: Boolean(flight.roof), from: flight, x: p.x, z: p.z });
     }
     this.flight = null;
     if (landing === 'splash') m.sinking.from = flight;
@@ -337,11 +389,20 @@ export class CarAir {
       m.pitch = pitch; m.roll = roll;
       return;
     }
-    const flying = clamp(Math.atan2(m.vy, Math.max(1, Math.abs(speed))) * FOLLOW, -PITCH_MOST, PITCH_MOST);
+    // (backing off an edge, the tail leads)
+    const arc = clamp(Math.atan2(m.vy, Math.max(1, Math.abs(speed))) * (speed < 0 ? -FOLLOW : FOLLOW), -PITCH_MOST, PITCH_MOST);
+    // The arc's tilt as the car lies to it: with its nose turned off the way
+    // it flies (see steer) it banks with the arc as much as it pitches, so a
+    // spin turns flat rather than wobbling like a top
+    const flying = arc * Math.cos(this.turn), banking = -arc * Math.sin(this.turn);
     const near = clamp(1 - (m.y - this.support()) / LEVEL, 0, 1) ** 2;
     const stiff = AIR_SWING + (LAND_SWING - AIR_SWING) * near, damp = 2 * AIR_DAMPING * Math.sqrt(stiff);
-    this.pitchRate += (stiff * (flying + (ground.pitch - flying) * near - m.pitch) - damp * this.pitchRate) * dt;
-    this.rollRate += (stiff * (ground.roll * near - m.roll) - damp * this.rollRate) * dt;
+    // (held up by its back wheels with the front ones over an edge, it comes
+    // all the way round: part of the way, they never came down, and it sat
+    // there counted as flying, deaf to the pedals)
+    const level = this.free > 0 ? LEVELS : 1;
+    this.pitchRate += (stiff * (flying + (ground.pitch - flying) * near * level - m.pitch) - damp * this.pitchRate) * dt;
+    this.rollRate += (stiff * (banking + (ground.roll - banking) * near - m.roll) - damp * this.rollRate) * dt;
     m.pitch += this.pitchRate * dt; m.roll += this.rollRate * dt;
     // (held at the most it may lean, it stops turning that way)
     if (Math.abs(m.pitch) > PITCH_MOST) { m.pitch = Math.sign(m.pitch) * PITCH_MOST; this.pitchRate = 0; }
@@ -351,8 +412,12 @@ export class CarAir {
   // ramp or over a roof, over furniture, a railing or a parked car, or for
   // anything else high over the street. `contact` is where they would meet.
   passes(solid, contact) {
-    const m = this.motion, bottom = m.y, at = contact?.point ?? m.groundedPosition;
-    if (!Number.isFinite(bottom)) return false;
+    const m = this.motion, at = contact?.point ?? m.groundedPosition;
+    if (!Number.isFinite(m.y)) return false;
+    // (its underside where they would meet: nose up off a ramp, its front
+    // clears what the middle of it would not)
+    const p = m.groundedPosition, along = (at.x - p.x) * Math.sin(m.heading) - (at.z - p.z) * Math.cos(m.heading);
+    const bottom = m.y + clamp(along, -this.wheelbase, this.wheelbase) * Math.sin(m.pitch);
     if (solid.top !== undefined) {
       if (bottom >= roofSurface(solid, at) - STEP) return true;
       // (on it already: up a ramp, over a mound)

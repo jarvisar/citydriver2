@@ -6,7 +6,7 @@ import { CARS, CAR_IDS } from '../src/cars.js';
 import { tailPipes } from '../src/car-profile.js';
 import { FrameClock } from '../src/timing.js';
 import { DRIFT_MIN, DRIFT_END, STAGES, TURBOS, TRICK } from '../src/drift.js';
-import { GRAVITY } from '../src/car-air.js';
+import { RISE, FALL } from '../src/car-air.js';
 import { DriftEffects, STAGE_COLOURS } from '../src/drift-effects.js';
 import { TaxiRun, TIPS } from '../src/taxi-run.js';
 import { taxiHudModel } from '../src/run-hud-model.js';
@@ -71,7 +71,7 @@ test('a drift hop off a ramp becomes a real jump with ordinary gravity', () => {
     assert.ok(c.aloft && c.carAir.flight, 'left the ramp during the hop');
     const vy = c.vy;
     c.update(STEP, { forward: 1, handbrake: true });
-    assert.ok(Math.abs(c.vy - (vy - GRAVITY * STEP)) < 1e-9, 'falls with the gravity of a real jump');
+    assert.ok(Math.abs(c.vy - (vy - (vy > 0 ? RISE : FALL) * STEP)) < 1e-9, 'falls with the gravity of a real jump');
   } finally { c.disposeModel(); }
 });
 

@@ -12,8 +12,9 @@ import { CALLOUTS, CHAIN_STEP, MULTIPLIER_MAX, chainMultiplier, chainSeconds, PR
 export const STUNTS = {
   drift: [['Drift', 5], ['Super drift', 10], ['Ultra drift', 20]],
   nearMiss: 6,
-  // a jump: a flat amount, more for each second in the air, and each full spin
-  jump: 4, air: 6, spin: 15, trick: 5,
+  // a jump: a flat amount, more for each second in the air, each full spin,
+  // and each star reached on one of the city's named jumps
+  jump: 4, air: 6, spin: 15, trick: 5, star: 8,
   // the flying machines' stunts and landings, by the name they give them
   flight: { 'Barrel roll': 12, 'Loop the loop': 20, 'Under the bridge': 25, 'Rooftop landing': 15, 'Smooth landing': 3 },
 };
@@ -127,12 +128,14 @@ export class StuntChain {
     return this.add(value, label, at);
   }
   // A car's jump landed (see CarAir). A spin out or the river loses the chain.
-  jumped(event, at) {
+  // `named`, one of the city's jumps: what to call it and the stars reached (see JumpBook.land)
+  jumped(event, at, named = null) {
     if (event.landing === 'spun') return this.lose('Spun out');
     if (event.landing === 'splash') return this.lose('In the river');
     const turns = Math.abs(event.turns ?? 0);
-    const value = STUNTS.jump + Math.round(STUNTS.air * event.air) + turns * STUNTS.spin + (event.trick ? STUNTS.trick : 0);
-    return this.add(value, turns ? `${turns * 360} spin` : event.trick ? 'Trick' : event.air >= 1.6 ? 'Big air' : 'Air', at);
+    const value = STUNTS.jump + Math.round(STUNTS.air * event.air) + turns * STUNTS.spin + (event.trick ? STUNTS.trick : 0) + (named?.stars ?? 0) * STUNTS.star;
+    const label = turns ? `${turns * 360} spin` : event.trick ? 'Trick' : event.air >= 1.3 ? 'Big air' : 'Air';
+    return this.add(value, named?.name ?? label, at);
   }
   // A flying machine's stunt or landing (see Helicopter and Plane)
   flew(event, at) {

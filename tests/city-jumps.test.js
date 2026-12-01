@@ -2,7 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { CITY, cityStyleDistrict } from '../src/world/city.js';
-import { cityJumps, inJumpZone } from '../src/world/city-jumps.js';
+import { cityJumps, inJumpZone, inJumpRow } from '../src/world/city-jumps.js';
 import { cityParks } from '../src/world/city-parks.js';
 import { CitydriverWorld } from '../src/world/citydriver-world.js';
 import { shapeHeight, collideScenery } from '../src/collision.js';
@@ -11,6 +11,7 @@ import { CityTraffic } from '../src/city-traffic.js';
 import { insidePolygon, distanceToPolyline } from '../src/mapgen/polygon-util.js';
 import { LooseProps } from '../src/loose-props.js';
 import { cityAssets } from '../src/world/city-assets.js';
+import { PARKING_BAY } from '../src/world/city-streets.js';
 import { DrivingController } from '../src/vehicle.js';
 import { WALKER_SPEC } from '../src/walker.js';
 import { JumpBook } from '../src/jump-book.js';
@@ -24,12 +25,12 @@ let world = null;
 const built = () => world ??= new CitydriverWorld(new THREE.Scene());
 const furniture = () => [...built().furnitureByChunk.values()].flat();
 
-test('loading ramps stand in the warehouse district\'s parking bays, facing the traffic on their side', () => {
-  const ramps = sites.filter(site => site.kind === 'loading');
-  assert.ok(ramps.length <= 5);
+test('loading ramps stand in parking bays about the city, facing the traffic on their side', () => {
+  const ramps = sites.filter(site => site.kind === 'loading'), districts = new Set();
+  assert.ok(ramps.length >= 3 && ramps.length <= 12, `${ramps.length} ramps`);
   for (const ramp of ramps) {
     const at = `at ${ramp.u.toFixed(0)},${ramp.s.toFixed(0)}`, middle = along(ramp, ramp.size.run / 2);
-    assert.equal(cityStyleDistrict(ramp.s, ramp.u), 'Warehouse district', at);
+    districts.add(cityStyleDistrict(ramp.s, ramp.u));
     const road = CITY.roadIndex.nearest(middle.x, middle.y, 20, (segment, distance) => segment.road.kind === 'path' ? Infinity : distance);
     assert.ok(road?.road.profile.parking, `on a street with parking ${at}`);
     assert.ok(road.distance > road.road.profile.parking - 1.3 && road.distance < road.road.profile.halfWidth, `in a bay ${at}: ${road.distance.toFixed(2)} m out`);
@@ -38,38 +39,129 @@ test('loading ramps stand in the warehouse district\'s parking bays, facing the 
     const right = (middle.x - road.x) * Math.cos(ramp.heading) - (middle.y - road.y) * Math.sin(ramp.heading);
     assert.ok(right > 0, `on the right of its way ${at}`);
     assert.ok(ramp.stars[0] < ramp.stars[1] && ramp.stars[1] < ramp.stars[2]);
+    for (const other of ramps) assert.ok(other === ramp || Math.hypot(other.u - ramp.u, other.s - ramp.s) >= 220, `well apart ${at}`);
+    // Steep at its lip, where it ends: a car leaves it nose up
+    const e = .01, lip = along(ramp, ramp.size.run - e), before = along(ramp, ramp.size.run - 2 * e);
+    const grade = (shapeHeight(ramp.shape, { x: lip.x, z: -lip.y }) - shapeHeight(ramp.shape, { x: before.x, z: -before.y })) / e;
+    assert.ok(grade > .27 && grade < .33 && !ramp.size.flat, `${grade.toFixed(2)} at its lip ${at}`);
   }
+  // (not all in one part of town, as they were in the warehouse district alone)
+  assert.ok(ramps.length < 4 || districts.size >= 2, [...districts].join(', '));
 });
 
-test('the river jump reaches out over the water at a far bank a car can reach, well clear of the bridges', () => {
-  const river = sites.find(site => site.kind === 'river');
-  if (!CITY.hasRiver) { assert.ok(!river); return; }
-  assert.ok(river, 'a city with a river has its river jump');
-  const run = river.size.run, lip = along(river, run - .5), far = along(river, run + river.gap + 3);
-  assert.ok(!waterAt(river.s, river.u), 'its foot on the promenade');
-  assert.ok(waterAt(lip.y, lip.x), 'its lip out over the water');
-  assert.ok(river.gap >= 36 && river.gap <= 74 && !waterAt(far.y, far.x), `a far bank ${river.gap} m off`);
-  assert.equal(shapeHeight(river.shape, { x: river.u, z: -river.s }), PAVEMENT_LEVEL);
-  const top = along(river, run);
-  assert.ok(Math.abs(shapeHeight(river.shape, { x: top.x, z: -top.y }) - (PAVEMENT_LEVEL + river.size.rise)) < 1e-6, 'up to its rise at the lip');
-  // A straight street to run up, and no bridge anywhere near the flight
-  assert.ok(roadAt(river.runup.s, river.runup.u, 16)?.score < 0, 'a run at it down a street');
-  const flight = [along(river, 0), along(river, run + river.gap + 40)];
-  for (const bridge of CITY.bridges ?? []) assert.ok(bridge.points.every(p => distanceToPolyline(p, flight) >= 70), 'clear of the bridges');
-  // The far bank's end of the bridge: out over the water from the quay wall,
-  // with a gap in the railing behind it to come down through
-  const end = river.abutment;
-  if (!end) return;
-  const wall = p => Math.min(...CITY.walls.map(line => distanceToPolyline(p, line)));
-  const [bl, br, fr, fl] = end.outline;
-  assert.ok(wall(bl) < .3 && wall(br) < .3, 'its back along the quay wall');
-  assert.ok(wall(fr) > 1.5 && wall(fl) > 1.5, 'its front out over the water');
-  assert.ok(river.stars[0] <= river.gap + end.front + 1, 'a star for coming down on it');
-  const ju = Math.sin(river.heading), js = Math.cos(river.heading);
-  for (const piece of furniture().filter(piece => piece.kind === 'railing')) {
-    const du = piece.u - river.far.u, ds = piece.s - river.far.s, ahead = du * ju + ds * js, aside = Math.abs(du * js - ds * ju);
-    assert.ok(Math.abs(ahead) > 4 || aside > end.width / 2 + 2, `a railing across the landing at ${piece.u.toFixed(1)},${piece.s.toFixed(1)}`);
+test('past a loading ramp lip a row of parked cars is always there to jump, with clear bays behind it and beyond them', () => {
+  const ramps = sites.filter(site => site.kind === 'loading'), pieces = furniture(), parked = pieces.filter(piece => piece.kind === 'parked');
+  let full = 0;
+  for (const ramp of ramps) {
+    const at = `at ${ramp.u.toFixed(0)},${ramp.s.toFixed(0)}`, ju = Math.sin(ramp.heading), js = Math.cos(ramp.heading);
+    const ahead = piece => (piece.u - ramp.u) * ju + (piece.s - ramp.s) * js, aside = piece => Math.abs((piece.u - ramp.u) * js - (piece.s - ramp.s) * ju);
+    // (along its own curb: another ramp may stand further down the same street)
+    const kerb = parked.filter(piece => aside(piece) < 1.6 && Math.abs(ahead(piece)) < 90), row = kerb.filter(piece => inJumpRow(piece.u, piece.s));
+    const [from, to] = ramp.row;
+    assert.ok(Math.abs(to - from - 3 * PARKING_BAY) < 1e-9 && from > ramp.size.run + 4, 'three bays of it, clear of the lip');
+    assert.ok(row.length <= 3 && row.every(car => ahead(car) > from - .01 && ahead(car) < to + .01), `its row ${at}`);
+    if (row.length === 3) full++;
+    assert.ok(!kerb.some(car => ahead(car) > -ramp.runIn && ahead(car) < from - .01), `a clear run at it ${at}`);
+    // (a long clear curb beyond them: with 28 m of it a car was down half a second before the next parked car)
+    assert.ok(ramp.land >= 45 && !kerb.some(car => ahead(car) > to + .01 && ahead(car) < to + ramp.land - .1), `${ramp.land.toFixed(0)} m of clear bays to land in ${at}`);
+    // Cones across the bays behind it, to drive through
+    const cones = pieces.filter(piece => piece.kind === 'cone' && aside(piece) < 1.6 && ahead(piece) < 0 && ahead(piece) > -ramp.runIn);
+    assert.equal(cones.length, 4, `cones ${at}`);
+    assert.ok(cones.every(cone => cone.y === ROAD_LEVEL), 'standing in the road');
   }
+  assert.ok(full >= ramps.length * .7, `${full} of ${ramps.length} ramps have all three cars to jump`);
+});
+
+test('the river jump is a bridge left unfinished: a half out from each bank, open water between their lips, clear of the bridges', () => {
+  const rivers = sites.filter(site => site.kind === 'river');
+  if (!CITY.hasRiver) { assert.equal(rivers.length, 0); return; }
+  assert.ok(rivers.length >= 1 && rivers.length <= 2, 'a city with a river has its river jump');
+  for (const river of rivers) {
+    const [near, far] = river.halves, run = near.size.run;
+    assert.equal(far, river.far);
+    assert.ok(Math.abs(Math.atan2(Math.sin(far.heading - near.heading - Math.PI), Math.cos(far.heading - near.heading - Math.PI))) < 1e-9, 'facing each other');
+    for (const half of river.halves) {
+      const lip = along(half, run - .5), beyond = along(half, run + 2), top = along(half, run);
+      assert.ok(!waterAt(half.s, half.u), 'its foot on the promenade');
+      assert.ok(waterAt(lip.y, lip.x) && waterAt(beyond.y, beyond.x), 'its lip out over the water');
+      assert.equal(shapeHeight(half.shape, { x: half.u, z: -half.s }), PAVEMENT_LEVEL);
+      assert.ok(Math.abs(shapeHeight(half.shape, { x: top.x, z: -top.y }) - (PAVEMENT_LEVEL + half.size.rise)) < 1e-6, 'up to its rise at the lip');
+      // (nearly level for its first third, as a bridge's deck is, and steep at the lip)
+      const third = along(half, run / 3), e = .01, before = along(half, run - e);
+      assert.ok(shapeHeight(half.shape, { x: third.x, z: -third.y }) - PAVEMENT_LEVEL < half.size.rise * .08, 'level at first');
+      const grade = (half.top - shapeHeight(half.shape, { x: before.x, z: -before.y })) / e;
+      assert.ok(Math.abs(grade - .35) < .01, `${grade.toFixed(3)} at its lip`);
+    }
+    // The lips are the gap apart, in line
+    const gap = Math.hypot(far.lip.u - near.lip.u, far.lip.s - near.lip.s), across = along(near, run + river.gap);
+    assert.ok(Math.abs(gap - river.gap) < 1e-6 && river.gap === 30 && Math.hypot(across.x - far.lip.u, across.y - far.lip.s) < 1e-6, `${gap.toFixed(2)} m between the lips`);
+    assert.deepEqual(river.stars, [30, 42, 54]);
+    // A straight street to run up, the bank road to come down onto, and no bridge anywhere near the flight
+    assert.ok(roadAt(river.runup.s, river.runup.u, 16)?.score < 0, 'a run at it down a street');
+    assert.equal(river.runups.length, 2);
+    // Each run faces its own half: a car fished out is put back at the one going its way
+    for (const [k, half] of river.halves.entries()) assert.ok(Math.cos(river.runups[k].heading - half.heading) > Math.cos(.2), 'a run at each half, within a few degrees of its line');
+    // Laid toward a street on the far bank, that street is the far run, and the bank road's carriageway begins just behind each foot
+    if (river.twoWay) assert.ok(roadAt(river.runups[1].s, river.runups[1].u, 16)?.score < 0, 'a run at it from the far bank too');
+    for (const half of river.halves) { const back = along(half, -half.shore * 0 - 1.2); assert.ok(!waterAt(back.y, back.x), 'dry ground behind its foot'); }
+    const flight = [along(near, 0), { x: far.u, y: far.s }];
+    for (const bridge of CITY.bridges ?? []) assert.ok(bridge.points.every(p => distanceToPolyline(p, flight) >= 70), 'clear of the bridges');
+    // Nothing on the promenade across either half, and barriers across each to drive through
+    const pieces = furniture();
+    for (const half of river.halves) {
+      const ju = Math.sin(half.heading), js = Math.cos(half.heading);
+      const on = piece => { const du = piece.u - half.u, ds = piece.s - half.s, ahead = du * ju + ds * js; return ahead > -1 && ahead < run + 1 && Math.abs(du * js - ds * ju) < half.size.width / 2 + 1; };
+      const there = pieces.filter(piece => piece.kind !== 'jump' && on(piece));
+      assert.deepEqual(there.map(piece => piece.kind), ['barrier', 'barrier', 'barrier'], 'only its barriers on it');
+    }
+  }
+  assert.ok(rivers.length < 2 || Math.hypot(rivers[0].u - rivers[1].u, rivers[0].s - rivers[1].s) >= 450, 'two well apart');
+});
+
+test('a run at a loading ramp in the city: through its cones, over its row of cars and down in the clear bays beyond', () => {
+  const pieces = furniture(), parked = pieces.filter(piece => piece.kind === 'parked');
+  // (one with its whole row, as most have)
+  const ramp = sites.filter(site => site.kind === 'loading').find(site => parked.filter(car => inJumpRow(car.u, car.s) && Math.hypot(car.u - site.u, car.s - site.s) < 40).length === 3);
+  assert.ok(ramp, 'a ramp with three cars past its lip');
+  const w = built(), props = new LooseProps(new THREE.Scene(), w.materials.props), c = new DrivingController(citydriverRoute, journeyStart(), 'coast');
+  try {
+    c.toggleFreeDriving(); c.scenery = w.chunks; c.props = props;
+    const ju = Math.sin(ramp.heading), js = Math.cos(ramp.heading);
+    // (from inside the bays kept clear behind it)
+    c.s = ramp.runup.s + js * 2; c.u = ramp.runup.u + ju * 2; c.heading = c.slideHeading = ramp.heading; c.update(0, {});
+    w.update(c.s, c.u); while (w.pending.length) w.update(c.s, c.u);
+    const cones = [...w.chunks.values()].flatMap(chunk => chunk.features?.colliders ?? []).filter(solid => solid.prop?.pieces[0].kind === 'cone' && Math.hypot(solid.x - ramp.u, solid.z + ramp.s) < 30);
+    assert.equal(cones.length, 4, 'its cones are there to be hit');
+    c.speed = 31; c.update(0, {});
+    const crashes = c.audioTelemetry.crashSerial, events = [];
+    let over = 0;
+    // (until it is down: what stands on down the street is another matter)
+    for (let i = 0; i < 4 * 120 && !events.some(e => e.kind === 'jump'); i++) {
+      c.update(1 / 120, { forward: c.speed < 31 ? 1 : 0 });
+      collideScenery(c, w.chunks, 1 / 120, (solid, contact) => solid.prop ? props.hit(solid, contact, c) : false);
+      props.update(1 / 120, c, null, w.chunks);
+      // (how many of its row are under it as it flies)
+      if (c.aloft) over = Math.max(over, parked.filter(car => inJumpRow(car.u, car.s) && ((car.u - ramp.u) * ju + (car.s - ramp.s) * js) < ((c.u - ramp.u) * ju + (c.s - ramp.s) * js) && Math.hypot(car.u - ramp.u, car.s - ramp.s) < 40).length);
+      events.push(...c.drain());
+    }
+    const jump = events.find(e => e.kind === 'jump');
+    assert.ok(cones.filter(cone => cone.woken).length >= 2, 'cones sent flying');
+    assert.equal(c.audioTelemetry.crashSerial, crashes, 'which is no crash');
+    assert.ok(jump && jump.jump === ramp && jump.landing === 'clean', JSON.stringify({ ...jump, from: null, jump: jump?.jump?.name }));
+    assert.equal(over, 3, 'over all three cars');
+    assert.ok(jump.distance >= ramp.stars[0] && !events.some(e => e.kind === 'stomp'), `${jump.distance.toFixed(1)} m, its first star and not onto a roof`);
+    assert.ok(c.speed > 29 && !c.aloft, 'down beyond them with its speed');
+  } finally { props.dispose(); c.disposeModel(); }
+});
+
+test('a named jump that comes down on its row of cars is a jump like any other: no stars, and not counted as landed', () => {
+  const ramp = sites.find(site => site.kind === 'loading');
+  if (!ramp) return;
+  const book = new JumpBook(null);
+  const onRoof = book.land({ jump: ramp, distance: 26, air: .9, turns: 0, landing: 'clean', roof: true });
+  assert.ok(!onRoof?.name && !book.best.has(ramp.id) && book.landed === 0, 'down on a roof');
+  const over = book.land({ jump: ramp, distance: 26, air: .9, turns: 0, landing: 'clean', roof: false });
+  assert.ok(over.name === ramp.name && over.stars === 1 && book.best.get(ramp.id) === 26, 'over them: its first star');
 });
 
 test('mounds sit on the parks\' open lawns, clear of the walks, with nothing standing on them', () => {
@@ -89,9 +181,12 @@ test('nothing else stands in a jump\'s zone, and every jump is placed once', () 
   const pieces = furniture(), jumps = pieces.filter(piece => piece.kind === 'jump' && !piece.part);
   assert.equal(jumps.length, sites.length);
   assert.deepEqual(new Set(jumps.map(piece => piece.site)), new Set(sites));
-  // (and the river jump's far end in a piece of its own, in its own cell)
-  assert.deepEqual(pieces.filter(piece => piece.part === 'far').map(piece => piece.site), sites.filter(site => site.abutment));
-  for (const piece of pieces) if (piece.kind !== 'jump') assert.ok(!inJumpZone(piece.u, piece.s), `${piece.kind} at ${piece.u.toFixed(1)},${piece.s.toFixed(1)}`);
+  // (and a river jump's other half in a piece of its own, in its own cell)
+  const others = pieces.filter(piece => piece.part === 'far').map(piece => piece.site);
+  assert.ok(others.length === sites.filter(site => site.far).length && sites.every(site => !site.far || others.includes(site)));
+  // (what marks a jump stands in its zone: the cones and barriers placed with it)
+  const markers = new Set(['jump', 'cone', 'barrier']);
+  for (const piece of pieces) if (!markers.has(piece.kind)) assert.ok(!inJumpZone(piece.u, piece.s), `${piece.kind} at ${piece.u.toFixed(1)},${piece.s.toFixed(1)}`);
 });
 
 test('a jump\'s cell gives it a collider, the shape it is drawn with as its top', () => {
@@ -101,14 +196,12 @@ test('a jump\'s cell gives it a collider, the shape it is drawn with as its top'
   assert.ok(solid && solid.shape === site.shape && solid.top === site.top);
   assert.equal(solid.corners.length, site.outline.length);
   for (let i = 0; i < site.outline.length; i++) assert.ok(Math.abs(solid.corners[i].x - site.outline[i].x) < 1e-9 && Math.abs(solid.corners[i].z + site.outline[i].y) < 1e-9);
-  // The river jump's far end is level with the promenade, to drive off
-  const end = sites.find(each => each.abutment)?.abutment;
-  if (!end) return;
-  w.update(end.s, end.u);
-  const plate = [...w.chunks.values()].flatMap(chunk => chunk.features?.colliders ?? []).find(each => each.top === end.top && each.shape?.rise === 0);
-  assert.ok(plate, 'a collider for the far end');
-  const middle = { x: (end.outline[0].x + end.outline[2].x) / 2, z: -(end.outline[0].y + end.outline[2].y) / 2 };
-  assert.equal(shapeHeight(plate.shape, middle), PAVEMENT_LEVEL + .02);
+  // A river jump's other half has its own, the same jump
+  const river = sites.find(each => each.far);
+  if (!river) return;
+  w.update(river.far.s, river.far.u);
+  const half = [...w.chunks.values()].flatMap(chunk => chunk.features?.colliders ?? []).find(each => each.shape === river.far.shape);
+  assert.ok(half && half.jump === river && half.top === river.far.top, 'a collider for the far half');
 });
 
 test('the truck come down on a parked car wrecks it and stands on it, woken under it or not', () => {

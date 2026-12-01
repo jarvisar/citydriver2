@@ -117,11 +117,13 @@ function batchFlags(key, material, distant = false) {
 // indices), so no split costs another draw; one with nothing before that
 // point stops casting.
 const SMALL_CASTERS = new Set(['residents', 'lantern', 'bin', 'bollard', 'railing', 'signal', 'signal-head', 'stop', 'yield', 'parking-sign', 'mooring-line',
-  'hydrant', 'post-box', 'cabinet', 'news-boxes', 'bike-rack']);
+  'hydrant', 'post-box', 'cabinet', 'news-boxes', 'bike-rack', 'cone']);
 const smallCaster = key => SMALL_CASTERS.has(key) || key.startsWith('square-flowers-');
 const facadeTrim = ({ scale }) => Math.min(scale[0], scale[1], scale[2]) < .3 && Math.min(scale[0], scale[2]) < .6;
 // A curbside fitting's collider: a post's radius, or a box across and along the curb
-const FITTINGS = { hydrant: [.2], 'post-box': [.28], cabinet: [.5, .9], 'news-boxes': [.5, 1.65], 'bike-rack': [.8, 1.3] };
+const FITTINGS = { hydrant: [.2], 'post-box': [.28], cabinet: [.5, .9], 'news-boxes': [.5, 1.65], 'bike-rack': [.8, 1.3],
+  // (and a jump's markers, see placeStreetFurniture: a barrier stands across the way)
+  cone: [.17], barrier: [2.2, .5] };
 function castFirst() {
   if (!this.userData.lowShadow) return;
   if (this.isInstancedMesh) { this.userData.drawn = this.count; this.count = Math.min(this.count, this.userData.shadowFrom); }
@@ -775,7 +777,8 @@ export class CityChunk {
       else if (piece.kind === 'bollard') { this.prop('bollard', x, s); this.post(x, s, .16); }
       // The curbside fittings (see placeStreetFurniture), round or a box along the curb
       else if (FITTINGS[piece.kind]) {
-        const item = this.prop(piece.kind, x, s, piece.yaw), [width, length] = FITTINGS[piece.kind];
+        // (`y`: a cone stands in the road, a barrier on a river jump's deck)
+        const item = this.prop(piece.kind, x, s, piece.yaw, piece.y ?? PAVEMENT_LEVEL), [width, length] = FITTINGS[piece.kind];
         if (length) this.rigid(x, s, () => this.solid(x, s, width, length), itemFrame(piece.s, piece.u, piece.yaw));
         else this.post(x, s, width);
         this.knockable([item], [{ kind: piece.kind, geometry: cityAssets[piece.kind] }]);

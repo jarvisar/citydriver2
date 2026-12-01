@@ -45,6 +45,10 @@ const KINDS = {
   cabinet: { mass: .12, firm: 3, topples: true, lift: .25, bounce: .2, sound: 'metal', bits: 'litter' },
   'news-boxes': { mass: .06, firm: 0, lift: .4, bounce: .3, sound: 'bin', bits: 'litter' },
   'bike-rack': { mass: .06, firm: 2, lift: .3, bounce: .25, sound: 'light' },
+  // What marks a jump (see city-jumps.js): cones before a loading ramp, a
+  // river jump's barriers. Both there to be driven through
+  cone: { mass: .004, firm: 0, lift: .6, bounce: .45, sound: 'light' },
+  barrier: { mass: .03, firm: 0, lift: .4, bounce: .3, sound: 'wood', bits: 'wood' },
   // A venue's own (see venue-props.js): a club's poster column, a cinema's
   // ticket booth, a court's hoop and net, a civic hall's flags, a pool's loungers
   column: { mass: .3, firm: 5, topples: true, lift: .2, bounce: .15, sound: 'bin', bits: 'litter', spill: true },
@@ -633,6 +637,8 @@ const BITS = {
   // A `puff` hangs in the air, swelling as it goes, rather than falling.
   dust: { colours: ['#dcd8cf', '#cfcac0', '#e8e5de'], size: [.16, .26], shape: [1, .8, 1], count: 5, speed: 1.6, up: 1.6, life: .5, puff: true },
   spray: { colours: ['#dbe8eb', '#b9d0d6', '#f2f6f7'], size: [.04, .07], shape: [1, 1, 1], count: 4, speed: .9, up: 2, life: .45 },
+  // From under a car's wheels as it lands a jump (see CarAir.land)
+  landing: { colours: ['#d6d1c6', '#c6c0b4', '#e2ded5'], size: [.26, .44], shape: [1, .7, 1], count: 8, speed: 2.6, up: 1.2, life: .8, puff: true },
 };
 const BIT_LIMIT = 160, PUFF_LIMIT = 48;
 function bitMesh(geometry, material, name, count) {

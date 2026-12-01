@@ -31,6 +31,7 @@ Street furniture is paid for when it comes loose:
 
 | Item | Price |
 | --- | --- |
+| Traffic cone | $40 |
 | Ball | $60 |
 | Cafe chair | $120 |
 | Sun lounger | $150 |
@@ -39,6 +40,7 @@ Street furniture is paid for when it comes loose:
 | Cafe table | $350 |
 | Bike rack | $400 |
 | Street sign | $450 |
+| Barrier | $500 |
 | Tennis net | $600 |
 | Post box | $900 |
 | Bench | $1,100 |

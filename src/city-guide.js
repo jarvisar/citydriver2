@@ -77,7 +77,7 @@ export class CityGuide {
     if (!list.childElementCount && sites.length) list.innerHTML = sites.map(site => `<div class="notebook-place" data-jump="${site.id}" style="--place-color:${site.kind === 'river' ? '#e3b02c' : '#5fd0c0'}"><span class="notebook-stamp">${RAMP_ICON}</span><span><strong>${site.name}</strong><small></small></span><span class="notebook-check" aria-hidden="true"></span></div>`).join('');
     for (const row of list.children) {
       const site = sites.find(each => each.id === Number(row.dataset.jump)), best = book.best.get(site.id), stars = book.stars(site);
-      const where = site.kind === 'river' ? 'Off the half-built bridge, over the water' : `By ${site.where}`;
+      const where = site.kind === 'river' ? `The unfinished bridge by ${site.where}` : `By ${site.where}`;
       row.dataset.found = String(best !== undefined);
       row.querySelector('small').textContent = best === undefined ? where : `${where} · best ${best} m`;
       row.querySelector('.notebook-check').textContent = starText(stars);
@@ -232,11 +232,11 @@ export class CityGuide {
       ctx.fillStyle = CITY_PLACES[place.type].color;
       ctx.beginPath(); ctx.arc(x, y, 3.4, 0, Math.PI * 2); ctx.stroke(); ctx.fill();
     }
-    // A jump: a wedge pointing the way to take it
-    for (const site of jumps) {
-      const [x, y] = point(site);
+    // A jump: a wedge pointing the way to take it, one at each half of a river jump
+    for (const site of jumps) for (const from of site.halves ?? [site]) {
+      const [x, y] = point(from);
       if (x < 6 || y < 6 || x > width - 6 || y > height - 6) continue;
-      ctx.save(); ctx.translate(x, y); ctx.rotate(site.heading - heading);
+      ctx.save(); ctx.translate(x, y); ctx.rotate(from.heading - heading);
       ctx.beginPath(); ctx.moveTo(0, -6); ctx.lineTo(4.5, 4); ctx.lineTo(-4.5, 4); ctx.closePath();
       ctx.fillStyle = this.jumps.best.has(site.id) ? '#e3b02c' : '#5fd0c0'; ctx.strokeStyle = '#17262f'; ctx.lineWidth = 1.5; ctx.stroke(); ctx.fill(); ctx.restore();
     }

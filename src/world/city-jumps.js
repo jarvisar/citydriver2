@@ -1,5 +1,5 @@
 import { CITY, cityStyleDistrict } from './city.js';
-import { ROAD_LEVEL, PAVEMENT_LEVEL, WATER_LEVEL, waterAt } from './city-route.js';
+import { ROAD_LEVEL, PAVEMENT_LEVEL, waterAt, surfaceAt } from './city-route.js';
 import { navGraph } from './nav-graph.js';
 import { randomAt } from './route.js';
 import { cityParks, parkClear } from './city-parks.js';
@@ -8,52 +8,75 @@ import { cityPlaces } from '../city-exploration.js';
 import { insidePolygon, distanceToPolyline, polygonBounds, calcPolygonArea } from '../mapgen/polygon-util.js';
 
 // Things to jump (see CarAir), placed once a city from its streets, parks and
-// river, each where it makes sense:
-//   - a loading ramp left in a parking bay in the warehouse district, facing
-//     the traffic on its side of the street, with the bays either side kept
-//     clear for a run at it and somewhere to come down
+// river, each where it makes sense and each with something to clear:
+//   - a loading ramp left in a parking bay, facing the traffic on its side
+//     of the street, with a row of parked cars past its lip to fly over and
+//     clear bays either side: a run at it behind, somewhere to come down
+//     beyond. A couple in every district that parks on its streets.
+//   - the river jump: a bridge left unfinished, a half reaching out from
+//     each bank and open water between their lips. Each half is a ramp, so
+//     it is jumped either way and landed on the other half's slope.
 //   - mounds on a park's open lawn, clear of its walks, trees and pond
-//   - the river jump: a half-built bridge off the end of a street that runs
-//     straight at the river, reaching out over the water toward the far bank
 // Each is a collider with a sloping top (`shape`, see shapeHeight in
 // collision.js) that cars, people, loose pieces and the helicopter all stand
 // on, and a `jump` the game names and counts. Placed from hashes of where
 // they are, never the city's shared random stream.
 
-// A loading ramp: its width, the slope's run and rise, how much steeper it
-// gets toward its lip, and the level top beyond it
-const LOADING = { width: 2.8, run: 6.5, rise: 1.3, curve: .35, flat: 1.6 };
-// How much straight curb it wants behind it (a run at it) and ahead (to come
-// down on), how far from either end of its street, and from the next one
-const RUN_IN = 34, LAND = 30, END = 26, SPACING = 240, LOADING_MOST = 5;
-// The river jump: its width, how far it reaches out over the water, its rise
-// (a parabola, level at its foot and steepest at the lip) and the widest gap
-// to the far bank it will ask a car to clear
-const RIVER = { width: 5.4, over: 22, rise: 4.2, curve: 1 }, RIVER_GAP = [36, 74], RUN_UP = 90;
+// A loading ramp: its width, the slope's run and rise, and how much steeper
+// it gets toward its lip, where it ends. (It was 1.3 m up with a level top,
+// which threw a car flat: ending at its steepest, it leaves nose up.)
+const LOADING = { width: 2.8, run: 7, rise: 1.5, curve: .4, flat: 0 };
+// Along its curb: RUN_IN of bays kept clear behind it for a run at it; past
+// its lip CLEAR of room (a van parked nearer stood in the way of a car's
+// nose as it left the lip), then CARS bays whose cars are always there (see
+// placeStreetFurniture), then clear bays to come down in: LAND of them at
+// least and as many as the street has, up to LAND_MOST. (With 28 m a car
+// was down for half a second before the next parked car, on the line it
+// had flown.) It stands END from either end of its street, SPACING from
+// the next ramp, and no district has more than PER_DISTRICT. BAY is
+// city-streets' PARKING_BAY.
+const RUN_IN = 28, CLEAR = 4.4, CARS = 3, BAY = 5.6, LAND = 45, LAND_MOST = 90, END = 20, SPACING = 220, PER_DISTRICT = 2;
+// The river jump's halves: their width (a street's two lanes), how steep
+// each is at its lip and how sharply it kicks up to that (see shapeHeight's
+// `power`): a bridge deck, nearly level till its last third. GAP of open
+// water between the lips is what the starter car clears flat out, and any
+// car with its boost. The river has to be RIVER wide there, the street
+// straight for RUN_UP, and two bridges APART.
+const BRIDGE = { width: 8, slope: .35, power: 2.7 }, GAP = 30, RIVER = [70, 104], RUN_UP = 90, BRIDGES = 2, APART = 450;
+// Where a street ends across the river within SKEW (radians) of straight on,
+// the deck is laid from one street's end to the other's
+const SKEW = .19;
 // Mounds: a park's open lawn gets one for every MOUND_AREA m² of it, at most
 // MOUND_MOST, MOUND_APART meters apart
 const MOUND_AREA = 5500, MOUND_MOST = 4, MOUND_APART = 34;
 
 let planned = null;
-// The city's jumps: `sites` (each placed piece and its collider) and `zones`,
+// The city's jumps: `sites` (each placed piece and its collider), `zones`,
 // outlines nothing else is put in (the bays either side of a loading ramp,
-// the promenade under the river jump and the water it crosses)
+// the promenade under a river jump's halves and the water between them), and
+// `rows`, the bays past a loading ramp where a car is always parked
 export function cityJumps() {
   if (planned) return planned;
-  const nav = navGraph(), sites = [], zones = [];
-  for (const site of [...loadingRamps(nav), ...riverJump(nav), ...mounds()]) {
+  const nav = navGraph(), sites = [], zones = [], rows = [], used = new Set();
+  const outlined = outline => ({ outline, bounds: polygonBounds(outline) });
+  for (const site of [...loadingRamps(nav, used), ...riverJumps(nav, used), ...mounds()]) {
     sites.push(site);
-    for (const outline of site.keep) zones.push({ outline, bounds: polygonBounds(outline) });
+    for (const outline of site.keep) zones.push(outlined(outline));
+    if (site.cars) rows.push(outlined(site.cars));
   }
   sites.forEach((site, index) => { site.id = index; });
-  planned = { sites, zones };
+  planned = { sites, zones, rows };
   return planned;
 }
-// Whether (u, s) is in a jump's zone, where nothing else stands
-export function inJumpZone(u, s) {
+const within = (list, u, s) => {
   const p = { x: u, y: s };
-  return cityJumps().zones.some(({ outline, bounds }) => u >= bounds.minX && u <= bounds.maxX && s >= bounds.minY && s <= bounds.maxY && insidePolygon(p, outline));
-}
+  return list.some(({ outline, bounds }) => u >= bounds.minX && u <= bounds.maxX && s >= bounds.minY && s <= bounds.maxY && insidePolygon(p, outline));
+};
+// Whether (u, s) is in a jump's zone, where nothing else stands
+export const inJumpZone = (u, s) => within(cityJumps().zones, u, s);
+// Whether a parking bay at (u, s) is one of the row past a loading ramp,
+// where a car is always parked: the cars the ramp is there to jump
+export const inJumpRow = (u, s) => within(cityJumps().rows, u, s);
 
 // A rectangle `length` along (ju, js) from (u, s) and `width` across it, as
 // map points ({ x: u, y: s }), and grown by `margin` all round
@@ -63,8 +86,8 @@ function strip(u, s, ju, js, length, width, margin = 0) {
   return [at(-margin, -half), at(-margin, half), at(length + margin, half), at(length + margin, -half)];
 }
 // A ramp's collider shape (see shapeHeight), from its foot (u, s) up (ju, js)
-function rampShape(u, s, ju, js, { run, rise, curve, flat }, base) {
-  return { kind: 'ramp', x: u, z: -s, dx: ju, dz: -js, run, rise, curve, flat, base };
+function rampShape(u, s, ju, js, { run, rise, curve = 0, flat = 0, power }, base) {
+  return { kind: 'ramp', x: u, z: -s, dx: ju, dz: -js, run, rise, curve, flat, power, base };
 }
 // Whether an edge runs straight (within `tolerance` radians) from `from` to `to` along it
 function straight(nav, edge, from, to, tolerance = .05) {
@@ -89,126 +112,170 @@ function whereabouts(u, s, used) {
   return name;
 }
 
-// Loading ramps in the parking bays of the warehouse district's straight
-// streets, clear of driveways, park gates and the venues' doors
-function loadingRamps(nav) {
-  const entrances = cityPlaces().map(place => place.entrance);
-  const mouths = CITY.blocks.map(block => yardDrive(block.index)).filter(Boolean);
-  const gates = (CITY.parkLayouts ?? []).flatMap(layout => layout.gates.map(gate => gate.street));
-  const length = LOADING.run + LOADING.flat, candidates = [];
+// Loading ramps in the parking bays of straight streets, clear of driveways,
+// park gates and the venues' doors
+function loadingRamps(nav, used) {
+  // What opens onto a curb, each a point and how far to keep from it
+  const openings = [...cityPlaces().map(place => ({ x: place.entrance.u, y: place.entrance.s, r: 22 })),
+    ...(CITY.parkLayouts ?? []).flatMap(layout => layout.gates.map(gate => ({ x: gate.street.x, y: gate.street.y, r: 16 }))),
+    ...CITY.blocks.map(block => yardDrive(block.index)).filter(Boolean).map(drive => ({ x: drive.mouth.x, y: drive.mouth.y, r: drive.width / 2 + 9 }))];
+  // (from its foot: the ramp, the room past its lip, the row of cars, the landing)
+  const length = LOADING.run + LOADING.flat, row = length + CLEAR, landing = row + CARS * BAY, ahead = landing + LAND;
+  const candidates = [];
   for (const edge of nav.edges) {
     const profile = edge.profile;
-    if (!profile.parking || edge.kind === 'path' || edge.length < 2 * END + RUN_IN + length + LAND) continue;
-    const middle = nav.pose(edge, edge.length / 2, 1, 0);
-    if (cityStyleDistrict(middle.s, middle.u) !== 'Warehouse district') continue;
+    if (!profile.parking || edge.kind === 'path' || edge.length < 2 * END + RUN_IN + ahead) continue;
+    const middle = nav.pose(edge, edge.length / 2, 1, 0), district = cityStyleDistrict(middle.s, middle.u);
+    // (only what is near this street is asked about along it)
+    const near = openings.filter(o => Math.hypot(o.x - middle.u, o.y - middle.s) < edge.length / 2 + 60);
+    const clear = point => !near.some(o => Math.hypot(o.x - point.x, o.y - point.y) < o.r);
     // (in the bay and a little over its line, its outer edge at the curb)
     const across = profile.halfWidth - LOADING.width / 2;
     // Its foot `a` along the edge, the traffic on its side (`side`) going the
-    // way the edge runs or against it: a run at it behind, room to land ahead
-    for (const side of [1, -1]) for (let a = END; a <= edge.length - END; a += 8) {
-      const lo = side > 0 ? a - RUN_IN : a - length - LAND, hi = side > 0 ? a + length + LAND : a + RUN_IN;
-      if (lo < END || hi > edge.length - END || !straight(nav, edge, lo, hi)) continue;
+    // way the edge runs or against it: a run at it behind, the cars and the
+    // landing ahead
+    for (const side of [1, -1]) for (let a = END; a <= edge.length - END; a += 10) {
+      // (clear bays beyond its row for as far as the street runs on)
+      const land = Math.min(LAND_MOST, (side > 0 ? edge.length - END - a : a - END) - landing), reach = landing + land;
+      const lo = side > 0 ? a - RUN_IN : a - reach, hi = side > 0 ? a + reach : a + RUN_IN;
+      if (land < LAND || lo < END || hi > edge.length - END + 1e-6) continue;
       const p = nav.pose(edge, a, 1, 0), u = p.u + p.ty * side * across, s = p.s - p.tx * side * across;
-      const ju = p.tx * side, js = p.ty * side, d = a;
-      const keep = strip(u - ju * RUN_IN, s - js * RUN_IN, ju, js, RUN_IN + length + LAND, LOADING.width + .2);
-      const clear = point => !entrances.some(e => Math.hypot(e.u - point.x, e.s - point.y) < 22)
-        && !gates.some(g => Math.hypot(g.x - point.x, g.y - point.y) < 16)
-        && !mouths.some(m => Math.hypot(m.mouth.x - point.x, m.mouth.y - point.y) < m.width / 2 + 9)
-        && !waterAt(point.y, point.x);
-      if (!keep.every(clear) || !clear({ x: u + ju * length / 2, y: s + js * length / 2 })) continue;
-      candidates.push({ edge, u, s, ju, js, keep, score: randomAt(edge.id * 131 + Math.round(d), side > 0 ? 7501 : 7502, CITY.seed) });
+      const ju = p.tx * side, js = p.ty * side, at = t => ({ x: u + ju * t, y: s + js * t });
+      // Nothing opens onto its cones, the ramp or its row of cars, and none of it is over the water
+      let free = true;
+      for (let t = -23; t <= landing + 2 && free; t += 3) free = clear(at(t));
+      for (let t = -RUN_IN; t <= reach && free; t += 7) free = !waterAt(at(t).y, at(t).x);
+      if (!free || !straight(nav, edge, lo, hi)) continue;
+      candidates.push({ edge, u, s, ju, js, land, district, score: randomAt(edge.id * 131 + Math.round(a), side > 0 ? 7501 : 7502, CITY.seed) });
     }
   }
-  const chosen = [];
+  const chosen = [], per = new Map();
   for (const c of candidates.sort((a, b) => a.score - b.score)) {
-    if (chosen.length >= LOADING_MOST) break;
-    if (chosen.some(o => Math.hypot(o.u - c.u, o.s - c.s) < SPACING)) continue;
-    chosen.push(c);
+    if ((per.get(c.district) ?? 0) >= PER_DISTRICT || chosen.some(o => Math.hypot(o.u - c.u, o.s - c.s) < SPACING)) continue;
+    chosen.push(c); per.set(c.district, (per.get(c.district) ?? 0) + 1);
   }
-  const used = new Set();
-  return chosen.map(({ u, s, ju, js, keep }) => ({
-    kind: 'loading', name: 'Loading ramp', where: whereabouts(u, s, used), u, s, heading: Math.atan2(ju, js),
+  const wide = LOADING.width + .2;
+  return chosen.map(({ edge, u, s, ju, js, land }) => ({
+    kind: 'loading', name: 'Loading ramp', where: whereabouts(u, s, used), u, s, heading: Math.atan2(ju, js), edge,
     outline: strip(u, s, ju, js, length, LOADING.width), shape: rampShape(u, s, ju, js, LOADING, ROAD_LEVEL), top: ROAD_LEVEL + LOADING.rise,
-    // (a car at its top speed reaches the first, boosted the second, and a
-    // cab flat out the third)
-    size: LOADING, keep: [keep], stars: [30, 50, 70],
+    // (how far along from its foot the bays behind it are clear, and its row of cars stands)
+    size: LOADING, runIn: RUN_IN, row: [row, landing], land,
+    keep: [strip(u - ju * RUN_IN, s - js * RUN_IN, ju, js, RUN_IN + row, wide), strip(u + ju * landing, s + js * landing, ju, js, land, wide)],
+    cars: strip(u + ju * row, s + js * row, ju, js, CARS * BAY, wide),
+    // (how far from where it left the ramp, and not down on a roof: over the
+    // cars, then what the starter car reaches flat out, then what takes a
+    // boost or a quicker car)
+    stars: [24, 35, 48],
     runup: { u: u - ju * RUN_IN, s: s - js * RUN_IN, heading: Math.atan2(ju, js) },
   }));
 }
 
-// The river jump, off the end of a street running straight at the river:
-// across the bank road, up over the promenade and out over the water, with
-// the far bank near enough to reach at a taxi's speed
-function riverJump(nav) {
+// The river jumps, each off the end of a street running straight at the
+// river: across the bank road, up over the promenade and out over the water
+// toward the other half, which comes back from the far bank the same way
+function riverJumps(nav, used) {
   if (!CITY.hasRiver) return [];
   const bank = new Set(nav.edges.filter(edge => edge.kind === 'riverbank'));
   if (!bank.size) return [];
-  const bridges = (CITY.bridges ?? []).map(bridge => bridge.points);
-  const candidates = [];
+  const bridges = (CITY.bridges ?? []).map(bridge => bridge.points), parks = cityParks().filter(entry => !entry.park.square && entry.park.lawn.length >= 3);
+  // The streets that end at a bank road (not a boulevard: its median would
+  // run onto the deck), each with the way it runs away from the river and
+  // the middle of its mouth at the bank road's far curb
+  const ends = [];
   for (const node of nav.nodes) {
     const along = node.edges.find(edge => bank.has(edge));
     if (!along) continue;
     for (const edge of node.edges) {
-      if (bank.has(edge) || edge.kind === 'path' || edge.kind === 'riverbank' || edge.length < RUN_UP + 10) continue;
-      // The street's last stretch, coming up to the bank road
+      if (bank.has(edge) || edge.kind === 'path' || edge.kind === 'riverbank' || edge.profile.median || edge.length < 60) continue;
       const end = edge.a === node.id ? 0 : edge.length, toward = end ? 1 : -1;
       const tail = nav.pose(edge, end - toward * 2, 1, 0), ju = tail.tx * toward, js = tail.ty * toward;
-      if (!straight(nav, edge, end ? edge.length - RUN_UP : 0, end ? edge.length : RUN_UP, .06)) continue;
-      // It has to meet the river square on (the bank road's way, where they meet)
-      const across = nav.pose(along, along.a === node.id ? 1 : along.length - 1, 1, 0), square = Math.abs(ju * across.ty - js * across.tx);
-      if (square < Math.cos(.45)) continue;
-      // The foot at the far curb of the bank road, in line with the lane
-      // coming up to it (a boulevard's median is down the middle), then the water
-      const half = along.profile.halfWidth, lane = edge.profile.lane;
-      const footU = node.x + ju * (half + .3) + js * lane, footS = node.y + js * (half + .3) - ju * lane;
-      let shore = 0;
-      while (shore < 30 && !waterAt(footS + js * shore, footU + ju * shore)) shore += .5;
-      if (shore >= 30 || shore < 2) continue;
-      const run = shore + RIVER.over, lipU = footU + ju * run, lipS = footS + js * run;
-      let gap = 0;
-      while (gap < 120 && waterAt(lipS + js * gap, lipU + ju * gap)) gap += 1;
-      if (gap < RIVER_GAP[0] || gap > RIVER_GAP[1]) continue;
-      // Clear of every bridge by a good way, over the whole flight
-      const flight = [{ x: footU, y: footS }, { x: lipU + ju * (gap + 40), y: lipS + js * (gap + 40) }];
-      if (bridges.some(line => line.some(p => distanceToPolyline(p, flight) < 70))) continue;
-      // Better with a street carrying on from the far bank to come down in
-      const far = { x: lipU + ju * (gap + 20), y: lipS + js * (gap + 20) };
-      const onward = nav.nodes.some(other => other !== node && Math.hypot(other.x - far.x, other.y - far.y) < 26);
-      candidates.push({ node, ju, js, footU, footS, run, gap, shore, score: (onward ? 0 : 1) + randomAt(node.id, 7511, CITY.seed) * .5 });
+      const run = len => edge.length >= len + 10 && straight(nav, edge, end ? edge.length - len : 0, end ? edge.length : len, .06);
+      if (!run(50)) continue;
+      const half = along.profile.halfWidth;
+      ends.push({ node, along, ju, js, long: run(RUN_UP), u: node.x + ju * (half + .3), s: node.y + js * (half + .3) });
     }
   }
-  if (!candidates.length) return [];
-  const chosen = candidates.sort((a, b) => a.score - b.score)[0], { ju, js, footU, footS } = chosen;
-  // The water mask is in 4 m cells: the quay walls say where the banks
-  // really are, for the ramp's slab and the far bank's end of the bridge
-  const near = quayCrossing(footU, footS, ju, js, 0, 34);
-  const shore = near?.t ?? chosen.shore, run = shore + RIVER.over;
-  const lipU = footU + ju * run, lipS = footS + js * run;
-  const landing = quayCrossing(lipU, lipS, ju, js, 0, chosen.gap + 10), gap = landing?.t ?? chosen.gap;
-  const size = { ...RIVER, run, flat: 0 }, farU = lipU + ju * gap, farS = lipS + js * gap;
-  const across = RIVER.width / 2 + .15, keep = [strip(footU, footS, ju, js, run, RIVER.width, 3), strip(lipU, lipS, ju, js, gap, 34)];
-  // No coping where the ramp crosses the quay (it would stand through a low
-  // ramp's deck), nor behind the far end of the bridge
-  const quays = [strip(footU + ju * (shore - 1.5), footS + js * (shore - 1.5), ju, js, 3, 2 * across)];
-  const abutment = landing ? farEnd(farU, farS, ju, js, landing) : null;
-  if (abutment) {
-    const from = abutment.front - .5, to = Math.max(...abutment.back) + 1;
-    quays.push(strip(farU + ju * from, farS + js * from, ju, js, to - from, abutment.width + .3));
-    // (and a gap in the railing, the lamps and benches cleared off the
-    // promenade behind it, somewhere to come down)
-    keep.push(strip(farU - ju * 3, farS - js * 3, ju, js, 14, RIVER.width + 8));
+  const candidates = [];
+  for (const from of ends) {
+    const { node, along, ju, js } = from;
+    if (!from.long) continue;
+    // It has to meet the river square on (the bank road's way, where they meet)
+    const across = nav.pose(along, along.a === node.id ? 1 : along.length - 1, 1, 0);
+    if (Math.abs(ju * across.ty - js * across.tx) < Math.cos(.45)) continue;
+    // Straight on, or toward a street that ends on the other bank nearly in
+    // line: a run at it from that side too, and somewhere to go having landed
+    const ways = [{ du: ju, ds: js, to: null }];
+    for (const to of ends) {
+      const dx = to.u - from.u, dy = to.s - from.s, span = Math.hypot(dx, dy);
+      if (to === from || span < RIVER[0] || span > RIVER[1] + 40) continue;
+      const du = dx / span, ds = dy / span;
+      // (the two streets face each other, and the line between their ends is nearly both their ways)
+      if (du * ju + ds * js < Math.cos(SKEW) || -(du * to.ju + ds * to.js) < Math.cos(SKEW)) continue;
+      ways.push({ du, ds, to });
+    }
+    for (const { du, ds, to } of ways) {
+      const at = t => ({ x: from.u + du * t, y: from.s + ds * t });
+      // The quay walls say where the banks are (the water mask is in 4 m
+      // cells): the near one, then the far one across open water
+      const near = quayCrossing(from.u, from.s, du, ds, 0, 34);
+      if (!near || near.t < 2) continue;
+      const far = quayCrossing(from.u, from.s, du, ds, near.t + 20, near.t + RIVER[1]);
+      if (!far || far.t - near.t < RIVER[0]) continue;
+      let open = true;
+      for (let t = near.t + 3; t < far.t - 3 && open; t += 3) open = waterAt(at(t).y, at(t).x);
+      // (both walls near enough square to the jump for a half to stand on)
+      if (!open || [near, far].some(wall => Math.abs(du * wall.ws - ds * wall.wu) < Math.cos(.6))) continue;
+      // The far bank's road, to come down onto: how far past its wall its
+      // carriageway begins. Each half's foot is the same way back from its
+      // own wall, as far as the narrower promenade allows. (Mirrored off the
+      // near bank's, the far foot was out in the road where that promenade
+      // was the narrower, and a river went without its jump.)
+      let kerb = 1;
+      while (kerb < 30 && surfaceAt(at(far.t + kerb).y, at(far.t + kerb).x) !== 'road') kerb += .5;
+      if (kerb >= 30 || kerb < 3) continue;
+      const shore = Math.min(near.t, kerb - .3), reach = (far.t - near.t - GAP) / 2, foot = at(near.t - shore), other = at(far.t + shore);
+      if (surfaceAt(foot.y, foot.x) !== 'pavement' || surfaceAt(other.y, other.x) !== 'pavement') continue;
+      // Clear of every bridge by a good way, over the whole flight
+      if (bridges.some(line => line.some(p => distanceToPolyline(p, [foot, other]) < 70))) continue;
+      // (failing a street to carry on down, a park's lawn beyond the far
+      // bank road rather than a row of housefronts)
+      const lawn = !to && [26, 42].every(d => parks.some(entry => insidePolygon(at(far.t + shore + d), entry.park.lawn)));
+      const score = (to ? (1 - Math.min(du * ju + ds * js, -(du * to.ju + ds * to.js))) * 20 : lawn ? .6 : 1.2) + randomAt(node.id, 7511, CITY.seed) * .3;
+      candidates.push({ from, to, du, ds, foot, other, shore, reach, score });
+    }
   }
-  return [{
-    kind: 'river', name: 'River jump', where: 'the river', u: footU, s: footS, heading: Math.atan2(ju, js),
-    outline: strip(footU, footS, ju, js, run, RIVER.width), shape: rampShape(footU, footS, ju, js, size, PAVEMENT_LEVEL), top: PAVEMENT_LEVEL + RIVER.rise,
-    size, shore, gap, keep, quays: quays.map(outline => ({ outline, bounds: polygonBounds(outline) })), abutment,
-    // (cleared by coming down on the far bank or the bridge's end there,
-    // and stars for how far past it, a jump being measured from where it
-    // left the ramp)
-    stars: [0, 12, 24].map(d => Math.floor(gap + (abutment?.front ?? 0)) + d),
-    runup: { u: footU - ju * (RUN_UP + 12), s: footS - js * (RUN_UP + 12), heading: Math.atan2(ju, js) },
-    lip: { u: lipU, s: lipS }, far: { u: farU, s: farS },
-  }];
+  const chosen = [];
+  for (const c of candidates.sort((a, b) => a.score - b.score)) {
+    if (chosen.length >= BRIDGES) break;
+    if (!chosen.some(o => Math.hypot(o.foot.x - c.foot.x, o.foot.y - c.foot.y) < APART)) chosen.push(c);
+  }
+  return chosen.map(({ from, to, du, ds, foot, other, shore, reach }) => {
+    const run = shore + reach, size = { width: BRIDGE.width, run, rise: BRIDGE.slope * run / BRIDGE.power, power: BRIDGE.power, flat: 0 };
+    const heading = Math.atan2(du, ds), top = PAVEMENT_LEVEL + size.rise;
+    // A half: its foot, the way it climbs, its collider and the quay wall it crosses
+    const half = (u, s, hu, hs) => ({
+      u, s, heading: Math.atan2(hu, hs), size, shore, top,
+      outline: strip(u, s, hu, hs, run, size.width), shape: rampShape(u, s, hu, hs, size, PAVEMENT_LEVEL),
+      lip: { u: u + hu * run, s: s + hs * run },
+    });
+    const near = half(foot.x, foot.y, du, ds), far = half(other.x, other.y, -du, -ds);
+    // A run at it from each bank, for a car fished out of the river: up the
+    // street on this side, and on the far one its street or the bank road
+    const runups = [{ u: from.u - from.ju * (RUN_UP + 12), s: from.s - from.js * (RUN_UP + 12), heading: Math.atan2(from.ju, from.js) },
+      to ? { u: to.u - to.ju * 62, s: to.s - to.js * 62, heading: Math.atan2(to.ju, to.js) } : { u: other.x + du * 12, s: other.y + ds * 12, heading: heading + Math.PI }];
+    return {
+      kind: 'river', name: 'River jump', where: whereabouts((foot.x + other.x) / 2, (foot.y + other.y) / 2, used), ...near, far, halves: [near, far], gap: GAP, twoWay: Boolean(to),
+      // Nothing on the promenade under either half (a gap in the railing,
+      // the lamps and benches cleared), nor on the water between them
+      keep: [strip(near.u, near.s, du, ds, run, size.width, 3), strip(far.u, far.s, -du, -ds, run, size.width, 3), strip(near.lip.u, near.lip.s, du, ds, GAP, 34)],
+      // (no coping where a half crosses its quay wall: it would stand through the deck)
+      quays: [near, far].map(h => { const hu = Math.sin(h.heading), hs = Math.cos(h.heading); return strip(h.u + hu * (shore - 1.5), h.s + hs * (shore - 1.5), hu, hs, 3, size.width + .3); })
+        .map(outline => ({ outline, bounds: polygonBounds(outline) })),
+      // (onto the other half, and stars for how far down it or past it)
+      stars: [GAP, GAP + 12, GAP + 24],
+      runup: runups[0], runups,
+    };
+  });
 }
 // Where the line from (u, s) along (ju, js) first crosses a quay wall, from
 // `from` to `to` meters along it: how far, and the wall's way there
@@ -227,22 +294,6 @@ function quayCrossing(u, s, ju, js, from, to) {
     best = { t, wu: ex / length, ws: ey / length };
   }
   return best;
-}
-// The far bank's end of the bridge: a slab out over the water from the quay
-// wall, its back along the wall and its front square to the jump, as wide as
-// the ramp. None where the wall runs too far off square to meet it.
-const ABUTMENT = { out: 1.8, depth: 1.1 };
-function farEnd(u, s, ju, js, wall) {
-  const ru = js, rs = -ju, half = RIVER.width / 2 + .5;
-  // (how far along the jump the wall is, a meter to the side: the cross
-  // product of the ways, which is 1 square on)
-  const square = ju * wall.ws - js * wall.wu;
-  if (Math.abs(square) < Math.cos(.6)) return null;
-  const along = a => -a * (ru * wall.ws - rs * wall.wu) / square;
-  const back = [-half, half].map(a => ({ a, t: along(a) })), front = Math.min(...back.map(b => b.t)) - ABUTMENT.out;
-  const at = (t, a) => ({ x: u + ju * t + ru * a, y: s + js * t + rs * a });
-  const outline = [at(back[0].t, -half), at(back[1].t, half), at(front, half), at(front, -half)];
-  return { outline, width: 2 * half, front, back: back.map(b => b.t), top: PAVEMENT_LEVEL + .02, depth: ABUTMENT.depth, u, s };
 }
 // Whether (u, s) is on a quay wall a river jump crosses, where the wall's
 // coping stops (see buildStreetSurfaces)

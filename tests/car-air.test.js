@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { DrivingController } from '../src/vehicle.js';
+import { RISE, FALL, HARD_LANDING } from '../src/car-air.js';
 import { collideScenery, shapeHeight, shapeSlope } from '../src/collision.js';
 import { CityTraffic } from '../src/city-traffic.js';
 import { DriveSoundModel } from '../src/audio/model.js';
@@ -232,8 +233,8 @@ test('a car come down on a traffic car stands on its roof, and its driver stops'
 });
 
 test('short of the far bank a car splashes into the water, sinks, and asks to be fished out', () => {
-  // Water from 60 m north, 6 m down
-  const c = car(road(s => s > 60 ? WATER : GROUND, s => s > 60), chunks(ramp({ at: 40, rise: 1.4 })));
+  // Water from 50 m north, 6 m down
+  const c = car(road(s => s > 50 ? WATER : GROUND, s => s > 50), chunks(ramp({ at: 40, rise: 1.4 })));
   try {
     const seen = drive(c, 6, 20);
     const kinds = seen.events.map(e => e.kind);
@@ -267,4 +268,163 @@ test('the chase camera looks the way a car flies, and follows its jump loosely',
   // (but never so far behind that the car leaves the frame)
   target.position.y = GROUND + 12; camera.update(target, 1 / 60);
   assert.ok(target.position.y - camera.height < 14 * .14 + 1e-9, `${(target.position.y - camera.height).toFixed(2)} m behind`);
+});
+
+// A loading ramp as the city has them (see city-jumps.js): no level top, steepest at its lip
+const kicker = () => ramp({ rise: 1.5, run: 7, curve: .4, flat: 0 });
+
+test('thrown up, a car comes down faster than it went up', () => {
+  const c = car(road(), chunks(kicker()), 'coast');
+  try {
+    // (the gravity on each side of the top, off two steps in the air)
+    let up = 0, down = 0, last = null;
+    drive(c, 4, 30, car => {
+      if (car.aloft && last !== null && car.y - GROUND > 2.5) { if (last > .5 && car.vy > .5) up = (last - car.vy) * 120; if (last < -.5) down = (last - car.vy) * 120; }
+      last = car.aloft ? car.vy : null;
+      return {};
+    });
+    assert.ok(Math.abs(up - RISE) < 1e-6 && Math.abs(down - FALL) < 1e-6 && FALL > RISE * 1.3, `${up.toFixed(1)} up, ${down.toFixed(1)} down`);
+  } finally { c.disposeModel(); }
+});
+
+test('off a ramp that ends at its steepest a car leaves nose up, noses over the top and comes down nose first with its speed', () => {
+  const c = car(road(), chunks(kicker()), 'coast');
+  try {
+    let up = 0, down = 0;
+    const seen = drive(c, 4, 30, car => { if (car.aloft) { if (car.vy > 3) up = Math.max(up, car.pitch); if (car.vy < -8) down = Math.min(down, car.pitch); } return {}; });
+    const jump = seen.events.find(e => e.kind === 'jump');
+    assert.ok(up > .2, `nose up as it leaves (${up.toFixed(2)} rad)`);
+    assert.ok(down < -.06, `nose down coming in (${down.toFixed(2)} rad)`);
+    assert.ok(jump && jump.landing === 'clean' && jump.air > .85 && jump.air < 1.3 && jump.distance > 26 && jump.distance < 40, JSON.stringify({ ...jump, from: null }));
+    assert.ok(jump.impact > 9 && jump.impact < HARD_LANDING, `down at ${jump.impact.toFixed(1)} m/s: with weight, not a hard landing`);
+    assert.ok(c.speed > 29.5 && Math.abs(c.pitch) < .03 && Math.abs(c.y - GROUND) < .02, `landed, level and still doing ${c.speed.toFixed(1)}`);
+  } finally { c.disposeModel(); }
+});
+
+test('a truck and a bus leave a ramp with its throw as a car does, and fly further the faster they go', () => {
+  const far = (id, speed) => { const c = car(road(), chunks(kicker()), id); try { return drive(c, 5, speed).events.find(e => e.kind === 'jump')?.distance ?? 0; } finally { c.disposeModel(); } };
+  // (with its middle half way up a ramp a truck's front wheels are off the
+  // lip: it left from there, and its jump was never counted)
+  const truck = [16, 22, 28].map(speed => far('demolition', speed)), bus = [20, 27].map(speed => far('bus', speed)), small = far('coast', 28);
+  assert.ok(truck[0] > 8 && truck[0] < truck[1] && truck[1] < truck[2], `the truck ${truck.map(d => d.toFixed(1)).join(' < ')} m`);
+  assert.ok(bus[0] > 12 && bus[0] < bus[1], `the bus ${bus.map(d => d.toFixed(1)).join(' < ')} m`);
+  assert.ok(Math.abs(truck[2] - small) < small * .3, `the truck ${truck[2].toFixed(1)} m, a car ${small.toFixed(1)} m`);
+});
+
+// The river jump on a test road (see riverJumps in city-jumps.js): a half
+// out from each bank 88 m apart, 30 m of water between their lips
+function bridge() {
+  const shore = 6, river = 88, gap = 30, run = shore + (river - gap) / 2, power = 2.7, rise = .35 * run / power, width = 8, foot = 200, far = foot + 2 * shore + river;
+  const wet = s => s > foot + shore && s < foot + shore + river;
+  const half = (at, way) => {
+    const z0 = -at, z1 = -(at + way * run), corners = [{ x: -width / 2, z: z0 }, { x: width / 2, z: z0 }, { x: width / 2, z: z1 }, { x: -width / 2, z: z1 }];
+    return { corners: way > 0 ? corners : corners.reverse(), x: 0, z: (z0 + z1) / 2, reach: Math.hypot(width / 2, run / 2), heading: 0, top: GROUND + rise, shape: { kind: 'ramp', x: 0, z: z0, dx: 0, dz: -way, run, rise, curve: 0, flat: 0, power, base: GROUND } };
+  };
+  const scenery = new Map([['test', { collisionBounds: { minX: -50, maxX: 50, minZ: -900, maxZ: 50 }, features: { colliders: [half(foot, 1), half(far, -1)] } }]]);
+  return { route: road(s => wet(s) ? WATER : GROUND, s => wet(s)), scenery, lip: foot + run, landing: foot + run + gap, far, run, rise, shape: half(foot, 1).shape };
+}
+
+test('a ramp with a power to its climb is nearly level at its foot and steep at its lip, and its slope agrees with its height', () => {
+  const { shape, run, rise } = bridge(), at = t => ({ x: 0, z: -200 - t }), e = 1e-4;
+  assert.equal(shapeHeight(shape, at(0)), GROUND);
+  assert.ok(Math.abs(shapeHeight(shape, at(run)) - GROUND - rise) < 1e-9 && shapeHeight(shape, at(run / 3)) - GROUND < rise * .06);
+  for (const t of [3, run / 2, run - .5]) {
+    const slope = -shapeSlope(shape, at(t), {}).z, measured = (shapeHeight(shape, at(t + e)) - shapeHeight(shape, at(t - e))) / (2 * e);
+    assert.ok(Math.abs(slope - measured) < 1e-4, `at ${t.toFixed(1)} m`);
+  }
+  assert.ok(Math.abs(-shapeSlope(shape, at(run - 1e-6), {}).z - .35) < 1e-3, 'as steep at its lip as it was made');
+});
+
+test('the river jump: flat out the starter car flies the gap and comes down softly on the other half, and too slow it is in the river', () => {
+  const run = (id, speed, boost = false) => {
+    const b = bridge(), c = car(b.route, b.scenery, id);
+    try {
+      c.s = 150; c.speed = speed; c.update(0, {});
+      const seen = { events: [], down: null };
+      for (let i = 0; i < 8 * 120 && !seen.events.some(e => e.kind === 'jump'); i++) {
+        const was = c.aloft;
+        c.update(1 / 120, { forward: c.speed < speed ? 1 : 0, boost });
+        collideScenery(c, c.scenery, 1 / 120);
+        if (was && !c.aloft && seen.down === null) seen.down = c.s;
+        seen.events.push(...c.drain());
+      }
+      // (and on down the far half to the bank)
+      for (let i = 0; i < 2 * 120 && !c.sinking; i++) { c.update(1 / 120, { forward: 1 }); collideScenery(c, c.scenery, 1 / 120); }
+      return { jump: seen.events.find(e => e.kind === 'jump'), down: seen.down, bridge: b, speed: c.speed, y: c.y, s: c.s, sinking: Boolean(c.sinking) };
+    } finally { c.disposeModel(); }
+  };
+  const flat = run('coast', 33);
+  assert.equal(flat.jump?.landing, 'clean', JSON.stringify({ ...flat.jump, from: null }));
+  assert.ok(flat.down > flat.bridge.landing && flat.down < flat.bridge.far, `down ${(flat.down - flat.bridge.landing).toFixed(1)} m along the other half`);
+  assert.ok(flat.jump.distance >= 30 && flat.jump.impact < HARD_LANDING, `${flat.jump.distance.toFixed(1)} m, down at ${flat.jump.impact.toFixed(1)} m/s onto its slope`);
+  assert.ok(flat.speed > 30 && flat.s > flat.bridge.far && Math.abs(flat.y - GROUND) < .05, 'and on down it to the far bank with its speed');
+  // A little off the pace it still makes it, and well off it does not
+  assert.equal(run('coast', 30).jump?.landing, 'clean');
+  const slow = run('coast', 24);
+  assert.ok(slow.jump?.landing === 'splash' && slow.sinking, 'short of the other half');
+  // The slowest car in the garage needs its boost, the truck does not
+  assert.equal(run('micro', 25.4).jump?.landing, 'splash');
+  assert.notEqual(run('micro', 35, true).jump?.landing, 'splash');
+  assert.notEqual(run('demolition', 31.9).jump?.landing, 'splash');
+});
+
+test('a landing kicks up dust from under the wheels, and spray off a wet street', () => {
+  for (const underfoot of ['dust', 'spray']) {
+    const c = car(road(), chunks(kicker()), 'coast'), bursts = [];
+    try {
+      c.props = { bits: { burst: (...args) => bursts.push(args) }, underfoot };
+      drive(c, 4, 30);
+      assert.ok(bursts.length >= 1 && bursts.every(([kind]) => kind === (underfoot === 'spray' ? 'spray' : 'landing')), `${underfoot}: ${bursts.map(b => b[0]).join(' ')}`);
+      assert.ok(Math.abs(bursts[0][2] - GROUND) < .5, 'at the road, where it came down');
+    } finally { c.disposeModel(); }
+  }
+});
+
+test('in the air the chase lens opens a little and the seat drops back, and not for someone who asked for less motion', () => {
+  const view = calm => {
+    const camera = new ThirdPersonCamera(), target = new THREE.Group();
+    camera.calm = calm; target.position.set(0, GROUND, 0);
+    for (let i = 0; i < 120; i++) camera.update(target, 1 / 60);
+    const ground = { fov: camera.camera.fov, back: camera.camera.position.distanceTo(target.position) };
+    target.userData.travel = 0;
+    for (let i = 0; i < 60; i++) camera.update(target, 1 / 60);
+    const air = { fov: camera.camera.fov, back: camera.camera.position.distanceTo(target.position) };
+    target.userData.travel = null;
+    for (let i = 0; i < 180; i++) camera.update(target, 1 / 60);
+    return { ground, air, after: { fov: camera.camera.fov, back: camera.camera.position.distanceTo(target.position) } };
+  };
+  const { ground, air, after } = view(false);
+  assert.ok(air.fov > ground.fov * 1.03 && air.fov < ground.fov * 1.06, `${ground.fov.toFixed(1)} to ${air.fov.toFixed(1)} degrees`);
+  assert.ok(air.back > ground.back * 1.08 && air.back < ground.back * 1.16, `${ground.back.toFixed(1)} to ${air.back.toFixed(1)} m back`);
+  assert.ok(Math.abs(after.fov - ground.fov) < .05 && Math.abs(after.back - ground.back) < .05, 'and back as it was once it is down');
+  const calm = view(true);
+  assert.ok(Math.abs(calm.air.fov - calm.ground.fov) < 1e-9 && Math.abs(calm.air.back - calm.ground.back) < 1e-6, 'steady with reduced motion');
+});
+
+test('crawled off a ramp\'s lip a car tips down onto the road: no jump, and never left hanging deaf to the pedals', () => {
+  for (const speed of [2, 4, 7]) {
+    const c = car(road(), chunks(kicker()), 'coast');
+    try {
+      // (from just short of its foot, for as long as it takes to be over the lip and down)
+      c.s = 36; c.update(0, {});
+      const seen = drive(c, 14 / speed + 3, speed);
+      assert.ok(seen.peak > 1.2 && !seen.events.some(e => e.kind === 'jump'), `up it and off its lip at ${speed} m/s, and no jump`);
+      assert.ok(!c.aloft && Math.abs(c.y - GROUND) < .03 && Math.abs(c.pitch) < .04, `down on the road at ${speed} m/s`);
+      // (and it answers the throttle)
+      const before = c.speed;
+      for (let i = 0; i < 120; i++) c.update(1 / 120, { forward: 1 });
+      assert.ok(c.speed > before + 4, 'it drives on');
+    } finally { c.disposeModel(); }
+  }
+});
+
+test('a jump\'s time in the air is the time nothing holds the car up, and one that came down on a roof says so', () => {
+  const c = car(road(), chunks(kicker()), 'coast');
+  try {
+    let free = 0;
+    const seen = drive(c, 4, 30, car => { if (car.carAir.free > 0 && car.carAir.flight) free += 1 / 120; return {}; });
+    const jump = seen.events.find(e => e.kind === 'jump');
+    assert.ok(Math.abs(jump.air - free) < .03, `${jump.air.toFixed(2)} s counted, ${free.toFixed(2)} s clear of the ground`);
+    assert.equal(jump.roof, false);
+  } finally { c.disposeModel(); }
 });

@@ -15,7 +15,7 @@ import { frontSetback, treeRoom } from './city-buildings.js';
 import { yardParking, yardDrive, YARD_BAY, PARKED_MODELS } from './city-yards.js';
 import { BUS_ROADS } from '../traffic-models.js';
 import { difference, solids } from '../mapgen/booleans.js';
-import { cityJumps, inJumpZone, onJumpQuay } from './city-jumps.js';
+import { cityJumps, inJumpZone, inJumpRow, onJumpQuay } from './city-jumps.js';
 import { reserved } from '../mapgen/road-hierarchy.js';
 import { simplify } from '../mapgen/simplify.js';
 
@@ -1518,15 +1518,20 @@ export function placeStreetFurniture(nav, bridges, add) {
   // the crosswalks, the park gates, bus stops and the venues' doors
   const entrances = cityPlaces().map(place => place.entrance);
   const openings = parkingGaps().index;
+  // (the streets with a loading ramp on them: only their bays are asked about its row)
+  const ramped = new Set(cityJumps().sites.filter(site => site.cars).map(site => site.edge));
   for (const edge of nav.edges) {
     const profile = edge.profile;
     if (!profile.parking || edge.kind === 'path') continue;
     const [from, to] = markedSpan(edge, geometry);
     for (let d = from + PARKING_BAY; d + PARKING_BAY / 2 < to; d += PARKING_BAY) for (const side of [-1, 1]) {
-      const salt = edge.id * 131 + Math.round(d) * 2 + (side > 0 ? 1 : 0);
-      if (randomAt(salt, 7406, CITY.seed) > BAYS_TAKEN) continue;
+      const salt = edge.id * 131 + Math.round(d) * 2 + (side > 0 ? 1 : 0), taken = randomAt(salt, 7406, CITY.seed) <= BAYS_TAKEN;
+      // (on a street with a loading ramp, the bays past its lip are always
+      // taken: the row of cars it is there to jump, see city-jumps.js)
+      if (!taken && !ramped.has(edge)) continue;
       const p = nav.pose(edge, d, 1), across = (profile.parking + profile.halfWidth) / 2, own = CITY.roadIndex.nearest(p.u, p.s, 2)?.road;
       const x = p.u + p.ty * side * across, y = p.s - p.tx * side * across;
+      if (!taken && !inJumpRow(x, y)) continue;
       if (waterAt(y, x) || entrances.some(e => Math.hypot(e.u - x, e.s - y) < 16)) continue;
       if ([-.4, 0, .4].some(along => openings.find(x + p.tx * along * PARKING_BAY, y + p.ty * along * PARKING_BAY))) continue;
       // (where the lane's curve and the drawn road part a little, the car
@@ -1581,8 +1586,23 @@ export function placeStreetFurniture(nav, bridges, add) {
   }
   for (const site of cityJumps().sites) {
     place({ kind: 'jump', u: site.u, s: site.s, site });
-    // (the far end of the river jump's bridge, in its own cell)
-    if (site.abutment) place({ kind: 'jump', u: site.abutment.u, s: site.abutment.s, site, part: 'far' });
+    // (the river jump's other half, in its own cell)
+    if (site.far) place({ kind: 'jump', u: site.far.u, s: site.far.s, site, part: 'far' });
+    // What says a jump is there, and gives way to a car taking it: cones
+    // across the bays before a loading ramp, and a row of barriers across
+    // the foot of each half of a river jump
+    const marker = (kind, piece, t, a, y) => {
+      const ju = Math.sin(piece.heading), js = Math.cos(piece.heading);
+      place({ kind, u: piece.u + ju * t + js * a, s: piece.s + js * t - ju * a, yaw: -piece.heading, y });
+    };
+    if (site.kind === 'loading') {
+      const half = site.size.width / 2 - .2;
+      [[-21, half], [-18.4, half / 3], [-15.8, -half / 3], [-13.2, -half]].forEach(([t, a]) => marker('cone', site, t, a, ROAD_LEVEL));
+    } else if (site.kind === 'river') {
+      // (the middle one set back: a car meets one whatever its line, and
+      // someone on foot walks between them)
+      for (const half of site.halves) for (const [t, a] of [[2.2, -2.6], [3.8, 0], [2.2, 2.6]]) marker('barrier', half, t, a, PAVEMENT_LEVEL + .02);
+    }
   }
 }
 

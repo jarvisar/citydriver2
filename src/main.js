@@ -387,10 +387,11 @@ async function boot() {
       worldMap.draw(canvas, vehicle, onFoot.parked, cityGuide.foundPlaces(), mapJumps());
     }
     // The city's named jumps for the city map, gold once landed (see JumpBook)
-    const mapJumps = () => jumpBook.sites.map(site => ({ u: site.u, s: site.s, heading: site.heading, landed: jumpBook.best.has(site.id), site }));
+    // (a river jump is taken from either bank: a mark at each half)
+    const mapJumps = () => jumpBook.sites.flatMap(site => (site.halves ?? [site]).map(from => ({ u: from.u, s: from.s, heading: from.heading, landed: jumpBook.best.has(site.id), site })));
     const jumpName = ({ site }) => {
       const best = jumpBook.best.get(site.id);
-      return [site.kind === 'river' ? site.name : `${site.name} by ${site.where}`, best === undefined ? '' : `best ${best} m ${starText(jumpBook.stars(site))}`].filter(Boolean).join(' · ');
+      return [`${site.name} by ${site.where}`, best === undefined ? '' : `best ${best} m ${starText(jumpBook.stars(site))}`].filter(Boolean).join(' · ');
     };
     function prepareWorldMap() {
       worldMap = new WorldMap(CITY, cityGuide.mapCache);
@@ -1082,6 +1083,7 @@ async function boot() {
     const driving = () => free() && !vehicle.pilot && !vehicle.walker;
     // (the button a car drifts with, which also tricks and spins it in the air)
     const driftButton = () => ({ keys: 'Space', pad: 'X', vr: 'the left grip', touch: 'Drift' })[inputDevice()];
+    const boostButton = () => ({ keys: 'Shift', pad: 'A', vr: 'the right grip', touch: 'Boost' })[inputDevice()];
     // The plane's stunts (see Plane), told once each: the roll after a while
     // up in the air, and the loop after the first roll
     const flightHintKey = 'citydriver-flight-hints';
@@ -1855,7 +1857,8 @@ async function boot() {
         else if (demolition.running) demolition.jumped(event);
         else if (started && gameMode === 'free') {
           const news = jumpBook.land(event), p = vehicle.groundedPosition, pay = (news?.gained ?? 0) * STAR_PAY;
-          if (freeStunts()) stunts.jumped(event, p);
+          // (a named jump goes in the chain by its name and stars)
+          if (freeStunts()) stunts.jumped(event, p, news?.name ? { name: `${news.name} ${starText(news.stars)}`, stars: news.stars } : null);
           // (each star newly taken off a named jump pays)
           earn(pay);
           hintAir(event);
@@ -1873,9 +1876,15 @@ async function boot() {
       else if (event.kind === 'thud') rumble(Math.min(.7, event.impact / 40), .4, .15);
       else if (event.kind === 'sunk') {
         const run = taxi.running || demolition.running, from = event.from, h = from?.heading ?? vehicle.heading;
-        const at = from?.jump?.runup ?? (from ? { s: from.s - Math.cos(h) * 30, u: from.u - Math.sin(h) * 30, heading: h } : null);
+        // (back at the run it took: a river jump has one from each bank, and
+        // the one it was on is the one going its way. The nearer was the far bank's.)
+        const runups = from?.jump?.runups ?? (from?.jump?.runup ? [from.jump.runup] : []);
+        const runup = runups.reduce((best, each) => !best || Math.cos(each.heading - h) > Math.cos(best.heading - h) ? each : best, null);
+        const at = runup ?? (from ? { s: from.s - Math.cos(h) * 30, u: from.u - Math.sin(h) * 30, heading: h } : null);
         recoverCar(run, at);
         if (!run) toast('Into the river · back for another go');
+        // (told once what a river jump wants: most cars clear it flat out, the slow ones with their boost)
+        if (!run && from?.jump?.kind === 'river' && !airHints.river) hint(vehicle.stats.topSpeed < 31 ? `The river jump wants a long run. Hold ${boostButton()} all the way` : 'The river jump wants a long run, flat out', () => driving() && !airHints.river, () => toldAir('river'));
       }
     }
     // A run's last ten seconds tick away
