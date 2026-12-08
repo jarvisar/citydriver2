@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Handoff, LOOK_REST, LOOK_MOVING, LOOK_RETURN, settle } from './third-person-camera.js';
+import { Handoff, LOOK_REST, LOOK_MOVING, LOOK_RETURN, NEAR, nearPlane, setNear, settle } from './third-person-camera.js';
 
 // The mouse and the right stick look round through the player's eyes (see
 // MouseLook and `look`). In a car they turn the driver's head, at most
@@ -91,12 +91,17 @@ export class FirstPersonCamera {
     }
     // Keep the eye fixed at the windshield as the chassis tilts.
     this.camera.position.copy(this.handoff.follow(car, this.eye.applyQuaternion(car.quaternion).add(car.position), dt));
-    // Only widen clipping in open air; a nearby wall or roof needs the close view.
-    const dip = THREE.MathUtils.clamp(car.userData.chaseDip ?? 0, 0, 1);
-    const wanted = .1 + dip * .9, lid = car.userData.lid;
+    // Widest in open air; a nearby wall or roof needs the close view (see NEAR).
+    // On the ground its corners also keep inside the car's own sides and nose
+    // (`eyeRoom`), where nothing else can be: the clearance knows the
+    // buildings, not the traffic, and the eye is at the windscreen, which on a
+    // bus or a truck is the front of it. Reaching past, the near plane cut
+    // into whatever the car was touching.
+    const dip = THREE.MathUtils.clamp(car.userData.chaseDip ?? 0, 0, 1), lid = car.userData.lid;
+    const rest = this.clearance && lid == null && !own ? nearPlane(this.camera, NEAR, car.userData.eyeRoom ?? Infinity) : .1;
+    const wanted = Math.max(rest, .1 + dip * .9);
     const room = wanted > .1 ? this.clearance?.(this.camera.position) ?? .1 : .1;
-    const near = Math.max(.1, Math.min(wanted, room, lid == null ? Infinity : (lid - this.camera.position.y) * .5));
-    if (near < this.camera.near || near - this.camera.near > .02) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
+    setNear(this.camera, nearPlane(this.camera, wanted, room, Infinity, lid == null ? Infinity : (lid - this.camera.position.y) * .5));
     this.camera.updateMatrixWorld();
   }
 }

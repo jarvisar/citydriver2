@@ -1,4 +1,4 @@
-/* Citydriver's title screen sits directly over the city. */
+/* City Driver's title screen sits directly over the city. */
 :root {
   --menu-ink: #fffdf3;
   --action: #254f44;
@@ -41,7 +41,7 @@ body { --action: #263f4b; --action-hover: #3d5f6b; --ink: #253e49; --cream: #f4f
 #welcome .brand-mark { display: block; width: clamp(68px, 8.5svh, 96px); height: auto; filter: drop-shadow(0 2px 3px #10272060) drop-shadow(0 6px 16px #10272030); }
 #welcome .wordmark {
   margin: 3px 0 18px; font-family: 'Arial Rounded MT Bold', 'Trebuchet MS', 'Segoe UI', sans-serif;
-  font-size: clamp(48px, 6.2vw, 80px); font-weight: 750; line-height: 1; letter-spacing: -.055em;
+  font-size: clamp(48px, 6.2vw, 80px); font-weight: 750; line-height: 1; letter-spacing: -.055em; white-space: nowrap;
 }
 /* The name is lettered like a logo of the time: a glossy fill over a hard
    dark edge. (drop-shadow, since text-shadow would show through the

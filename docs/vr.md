@@ -1,6 +1,6 @@
 # VR
 
-Citydriver uses WebXR for VR. An Enter VR button shows on the main menu and the pause menu when the browser supports `immersive-vr` on an HTTPS page. The desktop app doesn't offer VR.
+City Driver uses WebXR for VR. An Enter VR button shows on the main menu and the pause menu when the browser supports `immersive-vr` on an HTTPS page. The desktop app doesn't offer VR.
 
 The page's menus and HUD can't be seen in a headset, so `src/vr-status.js` draws its own on canvases in the scene. `src/main.js` describes them: `vrMenuModel` for the menus and `vrHudModel` for the HUD.
 

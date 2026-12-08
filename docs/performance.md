@@ -1,6 +1,6 @@
 # Performance
 
-The city is streamed in 160 m blocks around the car. High has 49 detailed blocks (7x7), Balanced and Smooth have 25 (5x5), and Basic has 9 (3x3). Simpler skyline blocks fill in for four blocks past the detailed area.
+The city is drawn in three tiers of 160 m blocks. Detailed blocks surround the car: 25 on High and Balanced (5x5), and 9 on Smooth and Basic (3x3). A ring of simpler skyline blocks surrounds those, and past the ring the far city is drawn as merged 480 m tiles out to the view distance. See [View Distance](#view-distance).
 
 ## Graphics Presets
 
@@ -17,7 +17,90 @@ Ambient occlusion (Soft shading) is on by default only on computers with a dedic
 
 Soft shading loads behind the loading screen when it's on, and frees its GPU resources when turned off. The offline cache includes it.
 
+Soft shading draws the scene's depth a second time. Only the detailed blocks are in that pass: its shading is 2.4 m wide, which shows in no pixel of a skyline block or a far tile.
+
 Smooth and Basic turn off the background blur behind the driving HUD.
+
+## View Distance
+
+The whole island can be seen from the street and from the air. Haze thickens with distance and takes the color of the sky behind it, so the city fades into the sky instead of ending at a wall of fog. The sea runs to the horizon.
+
+The view distance is how far the city is drawn. The haze closes just before it, so a shorter distance looks like a hazier day.
+
+| Preset | Detailed blocks | Skyline ring | View distance |
+| --- | --- | --- | ---: |
+| High | 5x5 | 2 blocks | Whole city (6 km) |
+| Balanced | 5x5 | 1 block | 4 km |
+| Smooth | 3x3 | 1 block | 2 km |
+| Basic | 3x3 | 1 block | 1 km |
+
+Phones, tablets and standalone headsets have 3x3 detailed blocks below High. Without a choice, phones and tablets draw no further than 3 km and standalone headsets no further than 1.5 km.
+
+View distance in the Display settings has Auto, 500 m, 1 km, 2 km, 4 km and Whole city. A choice is saved and wins over these defaults on every device.
+
+The weather sets how far the haze lets the player see. The distance is where the haze reaches 95%.
+
+| Weather | Visibility |
+| --- | ---: |
+| Day | 9.5 km |
+| Golden hour, Night | 8 km |
+| Overcast | 6.5 km |
+| Rain | 2.2 km |
+| Snow | 1.5 km |
+| Thunderstorm | 1.3 km |
+
+The haze is thinner higher up, so towers stand out of it and the view from the air is clearer.
+
+### Tiers
+
+- A detailed block is 15 to 35 draw calls and 60,000 to 120,000 triangles: buildings with all their trim, street furniture, parked cars and residents.
+- A skyline block is about 6 draw calls and 12,000 triangles: walls, roofs, broad trim, windows and trees. A block with moored boats draws them in one more.
+- A far tile is one draw call for nine blocks: walls and roofs without thin trim, the ground and roads as one layer, trees as 8-triangle shapes, and the moored boats' hulls and decks. Its shader draws the windows as a filtered grid matched to each wall's real windows, so far buildings keep their look without window geometry and never shimmer. The whole island is about 420,000 triangles in 36 tiles and 29 MB. A tile is drawn from one side, so the backs of its buildings are never shaded.
+
+Far tiles are made from the skyline blocks, so they always match them. They build in the background during the first seconds, nearest first, in steps under 2 ms (about a quarter of a second of work in all), and one tile a frame is shown. Until a tile is built, only its streets are drawn.
+
+Skyline blocks are kept only near their ring once the far city covers them. One the ring is coming to is built again within the frame budget. This frees about 40 to 75 MB of the 108 MB they used to hold.
+
+The fog used to hide everything past 205 m (310 m on High), so most detailed blocks were built and never seen. High had 7x7 of them. With the long view they would all draw, about twice the draw calls, so High has 5x5, which still shows street detail further than the fog did.
+
+### Cost
+
+The blocks the fog used to hide are now drawn, so a frame has more draw calls and triangles than it did. These are the main pass's, the mean of seven street and air views on seed 4817 in clear weather, with soft shading off. The shadow pass is unchanged.
+
+| Preset | View distance | Draw calls before | Now | Triangles before | Now |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| High | 6 km | 138 | 244 | 527,000 | 897,000 |
+| Balanced | 4 km | 103 | 208 | 405,000 | 827,000 |
+| Smooth | 2 km | 103 | 125 | 405,000 | 504,000 |
+| Basic | 1 km | 82 | 115 | 284,000 | 390,000 |
+| Balanced on a phone | 3 km | 83 | 110 | 356,000 | 442,000 |
+| High with soft shading | 6 km | 267 | 389 | 1,035,000 | 1,436,000 |
+
+A shorter view distance leaves out far tiles and, at 500 m, part of the skyline ring:
+
+| Preset | 500 m | 1 km | 2 km | 4 km | Whole city |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| High | 178 | 226 | 236 | 241 | 241 |
+| Balanced | 180 | 191 | 201 | 206 | 206 |
+| Smooth, Basic | 110 | 114 | 124 | 129 | 129 |
+
+On a desktop the frame rate is unchanged at 60 Hz and the main thread spends about 0.3 ms more a frame. With the CPU slowed four times, as a phone's, it is 0.3 to 0.5 ms more. None of this has been measured on a real phone or headset GPU. On a software renderer the same views take 1.5 times as long as before on Basic, most of it the skyline ring, and 1.9 times on Smooth, most of it the far city.
+
+### Depth
+
+Far off, the depth buffer can't separate surfaces a few centimeters apart, and the one drawn later wins. So layers draw in order: land, then roads and paths, then lot paving, and a building's trim and windows after its walls. A far tile draws its ground the same way, bottom to top.
+
+The cameras also keep their near plane at 0.5 m when nothing is close, which makes depth five times finer than the old 0.1 m. It drops to 0.1 m beside walls, under bridges and on foot in first person. A headset stays at 0.2 m or less.
+
+### Sky
+
+The sky is drawn after the city, so only the pixels still showing sky are shaded: a gradient dome, clouds in three layers, an overcast deck in bad weather, and the stars at night. It takes up to six draw calls and under 20,000 triangles. The clouds' movement is worked out in the vertex shaders from the weather's clock.
+
+The dome draws the sun and the moon in the pixels within a few degrees of them, so they slide off the edge of the view. Drawn as point sprites they vanished whole when their middle left it. Stars are sized by the height of the view, up to twice their size at 720 pixels.
+
+The overcast deck is a grid of faces that follows the camera a cell at a time. It only moves to places where every face keeps its diagonal, and its corners are jittered by less than a quarter of a cell, so no face flips or turns over as it moves.
+
+Where the sky shows, nothing has been drawn and the depth buffer is still clear, so the clouds use all of it there. A mask marks those pixels in the stencil buffer, the clouds draw only on them at depths of their own, and a last pass clears the depth again for the rain and lamp halos drawn afterward. Clouds that cross each other then meet along a clean line. Without a stencil buffer the clouds share the far end of the city's depth range, where a depth step is several meters of cloud and crossing clouds flicker.
 
 ## Shadows
 
@@ -45,8 +128,9 @@ In VR the shadows cover the area around the headset in every direction. Standalo
 - Residents, bus and taxi passengers and the walking player share one 620-triangle, 693-vertex model. Outfits, hair and hats, faces and bags are morph targets of it, mixed per person, with one instanced draw per resident chunk (and one for everyone at the bus stops) and no textures. Each vertex reads only its own part's shape, and shadows use the same shortcut. A head turning to watch a passing car costs one number per resident each frame. The walking player's own copy can also squash its body and move and tilt its head, through three uniforms only its material and shadow read.
 - Pigeons are three instanced draws (bodies, and each side's wings) for every bird near the player, with no shadows. Where each bird is comes from the clock and when its flock was last scared, so nothing is stepped. All of it, with the on-foot checks, costs a few tens of microseconds a frame.
 - Static matrices are cached. Off-screen objects skip updates until they're visible again, except traffic signals. Collision checks skip blocks that are too far away before checking individual colliders.
-- Perspective cameras stop drawing one meter past the point where the fog is fully opaque. In VR the headset's eyes use the same far plane.
+- Perspective cameras stop drawing one meter past the point where the haze closes. In VR the headset's eyes use the same far plane, in steps of 50 m.
 - Blocks and the static streets never move once placed, so the per-frame matrix update skips them. Before this it walked 1,400 to 2,500 objects every frame, most of them skyline blocks hidden by fog.
+- Static street tiles are hidden where a far tile draws their ground, so distant roads cost no extra draw calls and their lane paint can't shimmer.
 - Each block's residents are bounded by the loops they walk plus 40 m, instead of a sphere round the whole block and its neighbors. That sphere kept every block's residents drawn and animated, and stopped whole blocks from being culled.
 - Window panes don't cast shadows, and in skyline blocks only buildings do.
 - Loading compiles every shader before the first frame, including stand-ins for things that aren't on screen yet, like fare markers. Compiling a shader mid-drive stalls a phone for 50-200 ms.
@@ -62,6 +146,10 @@ In VR the shadows cover the area around the headset in every direction. Standalo
 The 3x3 blocks around the car are needed for collision, so they're built straight away after a jump (the start, a reset or a new route) or when the car gets within 80 m of a block. Everything else is built in the background with a 3 ms budget per frame, and blocks aren't added to the scene until they're finished.
 
 Blocks the car leaves are kept in a spare cache, up to 2 × (2r + 1) blocks for a detail radius r. Spare frame time is used to build the next ring of blocks ahead of the car, so crossing into a new block usually doesn't need to build anything.
+
+A block's buffers are sent to the graphics card in the first frame it is in the scene, wherever the camera points: a megabyte or two for a detailed block, and behind the loading screen for the first of them. One detailed block, skyline block or far tile is shown for the first time a frame: detailed blocks first, then the nearest skyline block, then a far tile. A detailed block built ahead waits its turn with its skyline block still standing, and a skyline block waiting its turn is drawn by the far city. A block close enough for its colliders to reach the car is never held back, and takes that frame's turn. Left until the camera first saw them, every block behind the car was sent in the frame the camera turned round, up to 21 MB at once with the long view.
+
+A reset or a car swap builds the detailed blocks round the new spot at once and leaves the skyline blocks to the frame budget.
 
 A build step can't be interrupted, so each one has to stay well under the budget. Lots are planned one per step, the lawn fringe stops every 3,000 or so point checks, and the square furniture templates (market stalls, cafes, flower beds, sculptures) are built when the game loads instead of the first time a square streams in. On a desktop no step now takes much over 1 ms. The worst used to be 35 ms, 150 ms or more on a phone.
 
@@ -79,9 +167,9 @@ A cap that divides the display's rate is held exactly (60 on 120 Hz draws every 
 
 Each frame is drawn once for each eye, since three.js's WebGL renderer has no multiview. Draw calls cost the most there, so the headset has its own quality handling:
 
-- The eyes stop drawing at the fog, like the screen's camera does. They used to draw out to 1,200 m, so every skyline block within reach was drawn twice and then covered by fog. On an emulated Quest 3 at Balanced that was about 1,120 draws a frame, now about 410.
+- The eyes stop drawing where the haze closes, like the screen's camera does. A standalone headset has 3x3 detailed blocks and a 1.5 km view distance unless the player chooses another.
 - Whole blocks outside the headset's view and the sun's shadow area are hidden, and residents are only animated in blocks the last frame could see.
-- Quality steps through its own ladder. A rung is a graphics level (in VR that sets how much of the city is built and the shadows) and a viewport scale, the share of each eye's framebuffer that is drawn. Standalone headsets use Balanced at full scale, Balanced at .85, Basic at .85 and Basic at .7, and start on the second rung. Headsets on a dedicated graphics card start at High. Two slow 1.5 s windows step down a rung, four fast ones step back up, and a rung that proved too slow isn't tried again. A chosen graphics level stays fixed and only the scale changes.
+- Quality steps through its own ladder. A rung is a graphics level (in VR that sets how much of the city is built and the shadows) and a viewport scale, the share of each eye's framebuffer that is drawn. Standalone headsets use Balanced at full scale, Balanced at .85, Basic at .85 and Basic at .7, and start on the second rung. Headsets on a dedicated graphics card start at High and step down through Balanced, Smooth and Basic. Two slow 1.5 s windows step down a rung, four fast ones step back up, and a rung that proved too slow isn't tried again. A chosen graphics level stays fixed and only the scale changes.
 - The framebuffer is still 1.5 times the default and foveation stays off. .7 of each side is about the headset's own resolution.
 - The headset's refresh rate is its own setting, Refresh rate in the headset's pause menu. On Auto it asks for 90 Hz, and if even the lowest rung can't hold 90 it drops to 72 and climbs the ladder again there. A rate the player picks is kept.
 - The page's street map and fare arrow aren't drawn while the headset is on.
@@ -93,6 +181,8 @@ Nothing here has been measured on a real headset yet. The numbers come from Meta
 Streetlamps and headlights light the ground with textured patches instead of real lights. There are four instanced draws (lamp pools, headlight beams, lamp lenses and glowing halos) using three 64x64 masks. They're limited to 96 lamps and 25 headlights within 145 m. The lamp pools also carry the light from up to 40 lit shop windows within 90 m, in the same draw. The patches fade with the weather and are hidden in daylight.
 
 They only light flat ground, so there's no lighting on walls, no occlusion and no extra shadows. They're left out of the ambient occlusion pass.
+
+Further off, every street lamp and lit window in the city is a point of light: about 5,600 lamps and 12,000 windows, drawn as one draw call per 960 m tile in view (12 at most) and none by day. A point is never smaller than two pixels, so distant lights don't flicker, and the haze dims them. Lamps fade in from 110 m as their own glow fades out, and windows from 220 m. A lamp that is knocked down goes dark.
 
 Run `node scripts/night-lighting-test.mjs` with the dev server running to check the cameras, switching between day and night, shader errors and draw counts. `node scripts/lighting-review.mjs .artifacts/lighting-review` takes night and storm screenshots in three districts.
 

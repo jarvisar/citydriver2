@@ -1,4 +1,4 @@
-name: Build Citydriver desktop
+name: Build City Driver desktop
 
 # Version tags publish desktop packages; manual runs only upload build artifacts.
 on:

@@ -21,7 +21,7 @@ try {
     await page.evaluate(() => { document.querySelector('#pause-overlay').hidden = false; });
   }
   await setup();
-  const button = page.getByRole('button', { name: 'Install Citydriver' });
+  const button = page.getByRole('button', { name: 'Install City Driver' });
   const help = page.locator('#pwa-install-help');
   await button.click();
   assert.match(await help.textContent(), /browser menu/);

@@ -378,6 +378,10 @@ export class ActorMotion {
     this.car.userData.driverEye = (eye
       ? new THREE.Vector3(...eye)
       : new THREE.Vector3(0, cabinY + cabin[1] * .7 - drop, cabinZ - cabin[2] / 2 + glassSlope - .18)).multiplyScalar(scale);
+    // How far that eye is from the car's own sides and nose: the room a near
+    // plane has that nothing else can be in (see FirstPersonCamera)
+    const eyeAt = this.car.userData.driverEye;
+    this.car.userData.eyeRoom = Math.max(0, Math.min(width / 2 - Math.abs(eyeAt.x), length / 2 + eyeAt.z));
     this.car.userData.chaseLift = chaseLift;
     // The cameras stand nearer a car built smaller than it is modeled, most
     // of the way in proportion: it keeps its place in the frame, and the

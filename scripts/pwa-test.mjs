@@ -83,7 +83,7 @@ async function checkProduction(base) {
     await page.setViewportSize({ width: 1280, height: 900 });
     await page.goto(url, { waitUntil: 'domcontentloaded' });
     await page.waitForFunction(() => document.querySelector('#loading.loaded') && document.querySelector('#error').hidden);
-    assert.equal(await page.locator('#menu-title').textContent(), 'citydriver');
+    assert.equal(await page.locator('#menu-title').textContent(), 'city driver');
     assert.equal(await page.locator('#change-journey').isVisible(), false);
     await page.waitForFunction(() => navigator.serviceWorker.controller);
     assert.equal(await page.locator('#pwa-install-invitation').count(), 0);

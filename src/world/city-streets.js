@@ -261,6 +261,8 @@ export function convexOverlap(a, b, margin = 0) {
 // Roads, markings, junctions, pavements, parks and water, into the static
 // surfaces: ground (vertex colored), roads (the road material, which rain
 // darkens), paths, water and walls.
+// How far the open sea is drawn beyond the city's waters (m)
+export const OPEN_SEA = 9000;
 export function buildStreetSurfaces({ ground, roads, paths, water, walls }, nav, bridges) {
   const geometry = junctionGeometry(nav), controls = junctionControls(nav);
   // The island under everything
@@ -447,6 +449,18 @@ export function buildStreetSurfaces({ ground, roads, paths, water, walls }, nav,
     return [(b.x - a.x) / length, -(b.y - a.y) / length];
   };
   for (const piece of CITY.seaWater) water.polygon(piece.outer, WATER_LEVEL, '#397780', () => [1, 0], true, piece.holes);
+  // and the open sea beyond the city's own, out past the furthest the haze
+  // lets anyone see (see PlayerFog): the sea meets the sky at the horizon.
+  // One frame round the box the city's sea fills, which is the world's (the
+  // sea is the world less the land). It went round every piece of sea with
+  // four corners, taking that for the box: seed 253 has a pocket of sea 6 m
+  // across with four, and got a second sea round it, under the whole island.
+  const seaCorners = CITY.seaWater.flatMap(piece => piece.outer);
+  if (seaCorners.length) {
+    const xs = seaCorners.map(p => p.x), ys = seaCorners.map(p => p.y), x0 = Math.min(...xs), x1 = Math.max(...xs), y0 = Math.min(...ys), y1 = Math.max(...ys);
+    const box = reach => [{ x: x0 - reach, y: y0 - reach }, { x: x1 + reach, y: y0 - reach }, { x: x1 + reach, y: y1 + reach }, { x: x0 - reach, y: y1 + reach }];
+    water.polygon(box(OPEN_SEA), WATER_LEVEL, '#397780', () => [1, 0], true, [box(0)]);
+  }
   for (const piece of CITY.riverWater) water.polygon(piece.outer, WATER_LEVEL, '#397780', flowAt, true, piece.holes);
   // A quay run has the water on its right, which is the way a wall faces
   // (where the shore runs under a carriageway or a pavement carried on over
@@ -654,7 +668,7 @@ const offsetRun = (line, closed, distance) => closed ? offsetPolyline([line.at(-
 // carried on to meet it on the bank; elsewhere it stands on the coping,
 // whatever it passes (a footway, or the road where a junction reaches out
 // over the water): a stone parapet between a block at each end and at each
-// sharp turn, and a timber truss on them, as Citydriver 1's bridges had.
+// sharp turn, and a timber truss on them, as City Driver 1's bridges had.
 export const COPING_TOP = PAVEMENT_LEVEL + .2;
 const COPING_BOTTOM = PAVEMENT_LEVEL - .2, COPING_WIDTH = .55, COPING_LIP = .06, RAIL_IN = .25, QUAY_RAIL_IN = 1.1, RAIL_POST = .42, RAIL_LENGTH = 4;
 // (a bridge's rail: a stone parapet with a timber truss standing on it,

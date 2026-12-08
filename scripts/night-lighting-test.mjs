@@ -18,6 +18,9 @@ try {
   await page.evaluate(() => {
     const a = window.__citydriver; if (!a.paused) a.action('pause'); a.rendering.renderer.setAnimationLoop(null);
     a.world.update(a.vehicle.s, a.vehicle.u); a.vehicle.render(1, a.world.origin); a.traffic.render(1, a.world.origin);
+    // (the far city, which gets no frames to build in while paused)
+    while (a.world.pending.length || a.world.distantPending.length) a.world.update(a.vehicle.s, a.vehicle.u);
+    a.world.far.buildAll(); a.world.update(a.vehicle.s, a.vehicle.u);
     document.querySelector('#pause-overlay').hidden = true;
     document.querySelector('#welcome').style.display = 'none';
   });
@@ -27,7 +30,8 @@ try {
     const lights = scene.getObjectByName('night-lighting'), records = [];
     for (let view = 0; view < 4; view++) {
       a.rendering.setView(view); a.rendering.update(a.vehicle.car, 1, a.world.origin);
-      a.rendering.render();
+      // (twice: whatever is in the scene for the first time is drawn unculled once, see CitydriverWorld.cull)
+      a.rendering.render(); a.rendering.render();
       if (!lights.getObjectByName('street-light-pools').count) throw new Error('Street lamps missing');
       const enabled = { calls: r.info.render.calls, triangles: r.info.render.triangles, textures: r.info.memory.textures };
       lights.visible = false;

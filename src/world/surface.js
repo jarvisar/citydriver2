@@ -118,20 +118,23 @@ export class Surface {
   // island's underlay, long straight roads) would stretch a tile's bounds, so
   // they are kept together. (Up to a whole tile across, they swelled a tile's
   // bounding sphere half as big again, and a view took in a tile or two more.)
+  // Each tile's geometry knows its square (`userData.tile`, [x, z] in tiles)
+  // and the wide faces' none.
   tiles(size) {
     const p = this.joined('positions', Float64Array), count = this.size / 9, tiles = new Map(), wide = [];
     for (let face = 0; face < count; face++) {
       const o = face * 9, x0 = p[o], x1 = p[o + 3], x2 = p[o + 6], z0 = p[o + 2], z1 = p[o + 5], z2 = p[o + 8];
       if (Math.max(x0, x1, x2) - Math.min(x0, x1, x2) > size / 4 || Math.max(z0, z1, z2) - Math.min(z0, z1, z2) > size / 4) { wide.push(face); continue; }
       // (tiles keyed by number, within a million tiles of the origin)
-      const key = Math.floor((x0 + x1 + x2) / 3 / size) * 0x200000 + Math.floor((z0 + z1 + z2) / 3 / size);
+      const tx = Math.floor((x0 + x1 + x2) / 3 / size), tz = Math.floor((z0 + z1 + z2) / 3 / size), key = tx * 0x200000 + tz;
       let tile = tiles.get(key);
-      if (!tile) tiles.set(key, tile = []);
+      if (!tile) { tiles.set(key, tile = []); tile.square = [tx, tz]; }
       tile.push(face);
     }
     const attributes = [['position', p, 3], ['normal', this.joined('normals'), 3], ['color', this.joined('colors'), 3], ...(this.flows ? [['flowDirection', Float32Array.from(this.flows), 2]] : [])];
     return [...tiles.values(), wide].filter(faces => faces.length).map(faces => {
       const geometry = new THREE.BufferGeometry();
+      geometry.userData.tile = faces.square ?? null;
       // (copied in runs of faces one after another, as most of a tile's are)
       const runs = [];
       for (let i = 0; i < faces.length;) {

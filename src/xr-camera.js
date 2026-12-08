@@ -4,6 +4,12 @@ const up = new THREE.Vector3(0, 1, 0);
 const heading = new THREE.Euler(0, 0, 0, 'YXZ');
 const rotation = new THREE.Quaternion();
 const yaw = quaternion => heading.setFromQuaternion(rotation.copy(quaternion), 'YXZ').y;
+// How far a near plane's furthest corner is, per meter of near: from the lens
+// WebXR last set (both eyes' outer edges), else the camera's own
+function cornerReach(projection) {
+  const e = projection.elements;
+  return Math.hypot(1, Math.max(Math.abs(e[8] - 1), Math.abs(e[8] + 1)) / e[0], Math.max(Math.abs(e[9] - 1), Math.abs(e[9] + 1)) / e[5]);
+}
 
 // The rig follows the game's camera; WebXR alone owns the camera underneath
 // it. Moving the rig must never overwrite the headset's tracked pose.
@@ -56,7 +62,7 @@ export class XRCameraRig {
     this.head.copy(pose?.transform.position ?? this.camera.position).applyMatrix4(this.rig.matrixWorld);
     const leaning = this.offset.copy(pose?.transform.position ?? this.origin).sub(this.origin).length() > .3;
     const wanted = leaning ? .1 : Math.min(.2, this.nearLimit?.() ?? .2, source.isPerspectiveCamera ? source.near : .2);
-    const near = Math.max(.1, Math.min(wanted, wanted > .1 ? this.clearance?.(this.head) ?? .1 : .1));
+    const near = Math.max(.1, Math.min(wanted, wanted > .1 ? (this.clearance?.(this.head) ?? .1) / cornerReach(this.camera.projectionMatrix) : .1));
     if (near < this.camera.near || near - this.camera.near > .02) this.camera.near = near;
   }
 }

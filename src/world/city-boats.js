@@ -10,8 +10,9 @@ import { randomAt } from './route.js';
 // few meters a second round the loops off the sea walls (see city-streets.js),
 // one on a short loop, two spaced apart on a long one, rising and falling a
 // little on the water. Where each is follows from the game's clock alone, so
-// they stop when it does. Only those near the camera are drawn: a paint and
-// a detail batch for each kind, four draws at most.
+// they stop when it does. Only those within the haze's reach of the camera
+// are drawn (RANGE at least): a paint and a detail batch for each kind, four
+// draws at most.
 const MODELS = ['launch', 'work'], SPEED = { launch: 4.2, work: 3.1 }, RANGE = 480;
 const HULLS = { launch: [6, 2.3], work: [7.6, 2.7] };
 
@@ -76,13 +77,13 @@ export class HarbourBoats {
     this.matrix = new THREE.Matrix4(); this.position = new THREE.Vector3(); this.rotation = new THREE.Quaternion(); this.scale = new THREE.Vector3(1, 1, 1); this.up = new THREE.Vector3(0, 1, 0);
     this.eye = new THREE.Vector3();
   }
-  update(time, camera = null) {
-    const counts = {};
+  update(time, camera = null, reach = 0) {
+    const counts = {}, range = Math.max(RANGE, reach || 0);
     if (camera) camera.getWorldPosition(this.eye);
     for (const boat of this.boats) {
       const meshes = this.meshes[boat.model], d = boat.start + time * boat.speed;
       const here = along(boat.route, d);
-      if (camera && Math.hypot(here.x - this.eye.x, -here.y - this.eye.z) > RANGE) continue;
+      if (camera && Math.hypot(here.x - this.eye.x, -here.y - this.eye.z) > range) continue;
       // (heading along the loop a little either side, so it turns smoothly at the ends)
       const behind = along(boat.route, d - 5), ahead = along(boat.route, d + 5), dx = ahead.x - behind.x, dy = ahead.y - behind.y;
       this.position.set(here.x, WATER_LEVEL + .04 * Math.sin(time * 1.3 + boat.bob), -here.y);

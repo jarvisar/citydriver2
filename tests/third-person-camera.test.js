@@ -1,8 +1,10 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { sightLine } from '../src/collision.js';
-import { ThirdPersonCamera } from '../src/third-person-camera.js';
+import { sightLine, cameraClearance } from '../src/collision.js';
+import { ThirdPersonCamera, NEAR } from '../src/third-person-camera.js';
+import { FirstPersonCamera } from '../src/first-person-camera.js';
+import { CAMERA_ZOOM_MIN } from '../src/camera-preferences.js';
 import { touchDrivingInput, thirdPersonDrivingInput } from '../src/touch-stick.js';
 import { DrivingController } from '../src/vehicle.js';
 import { citydriverRoute, nearestLanePose } from '../src/world/city-route.js';
@@ -479,4 +481,105 @@ test('into a car the chase camera swings round behind it gently at first', () =>
   for (let i = 0; i < 180; i++) rig.update(car, 1 / 60);
   assert.ok(early < 1, `turning ${early.toFixed(2)} rad/s in its first frames`);
   assert.ok(Math.abs(Math.atan2(Math.sin(rig.heading), Math.cos(rig.heading))) < .01, 'and ends up behind it');
+});
+
+// A street as the game gives it to the cameras (see main.js): a building
+// down its right, a lamp post on its left, a quay's step up past that
+function street() {
+  const building = { corners: [{ x: 4, z: -40 }, { x: 24, z: -40 }, { x: 24, z: 40 }, { x: 4, z: 40 }], x: 14, z: 0, reach: Math.hypot(10, 40), top: 18 };
+  const chunks = [{ collisionBounds: { minX: -4, maxX: 24, minZ: -40, maxZ: 40 }, features: { colliders: [building, { x: -3.5, z: 6, reach: .19 }] } }];
+  const ground = x => x < -8 ? .9 : 0;
+  const clearance = point => Math.max(.1, Math.min((point.y - ground(point.x)) * .5, cameraClearance(chunks, point)));
+  return { ground, clearance, sight: (from, to) => sightLine(chunks, from, to) };
+}
+const fitted = (rig, scene) => Object.assign(rig, { ground: scene.ground, sight: scene.sight, clearance: scene.clearance });
+const walking = subject => Object.assign(subject.userData, { leash: true, chaseScale: .36, chaseLift: .75, velocity: { x: 0, z: 0 } });
+const settled = (rig, subject, frames = 30) => { for (let i = 0; i < frames; i++) rig.update(subject, 1 / 60); return rig.camera.near; };
+const reach = camera => { const slope = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2); return { corner: Math.hypot(1, slope, slope * camera.aspect), upright: Math.hypot(1, slope) }; };
+
+test('ordinary chase driving on an open street rests at the wider near plane', () => {
+  for (const aspect of [390 / 844, 16 / 9]) {
+    const car = new THREE.Object3D(), rig = fitted(new ThirdPersonCamera(), street());
+    car.position.set(-2, 0, -20); rig.resize(aspect);
+    assert.equal(settled(rig, car), NEAR);
+    // (and without word of the scenery, the close plane)
+    rig.clearance = null; assert.equal(settled(rig, car), .1);
+  }
+});
+
+test('the near plane comes down where there is less room: a wall pulling the camera in, a wall beside someone on foot, a bridge overhead, the closest zoom, and through the eyes', () => {
+  const scene = street();
+  // The building behind the car brings the camera in to 2.2 m off its wall
+  const car = new THREE.Object3D(), rig = fitted(new ThirdPersonCamera(), scene);
+  car.position.set(-3, 0, -20); car.rotation.y = Math.PI / 2; rig.resize(16 / 9);
+  assert.ok(settled(rig, car) <= .1 + 1e-9 && rig.reach < .5, `pulled in to ${rig.reach.toFixed(2)}: ${rig.camera.near}`);
+  // On foot a meter from the wall, the camera behind them as near it
+  const walker = new THREE.Object3D(), foot = fitted(new ThirdPersonCamera(), scene);
+  walker.position.set(3, 0, -20); walking(walker); foot.resize(16 / 9);
+  assert.ok(settled(foot, walker) <= .1 + 1e-9);
+  walker.position.x = -2; assert.ok(settled(foot, walker) > .2, 'out in the street it opens again');
+  // (as far as its corners keep above the cars and people round someone on foot)
+  assert.ok(foot.camera.near * reach(foot.camera).upright <= foot.camera.position.y - 2.1 + 1e-9);
+  // A flying machine low under a bridge's deck, whose piers the camera knows nothing of
+  const low = new THREE.Object3D(), under = fitted(new ThirdPersonCamera(), scene);
+  low.position.set(-2, 1, -20); under.resize(16 / 9);
+  assert.equal(settled(under, low), NEAR);
+  low.userData.lid = 9; under.update(low, 1 / 60);
+  assert.equal(under.camera.near, .1, 'in the same frame');
+  // Zoomed right in, the car is near: the corners keep a tenth of the way to the pivot
+  const close = fitted(new ThirdPersonCamera(), scene), open = new THREE.Object3D();
+  open.position.set(-2, 0, -20); close.resize(16 / 9); close.setZoom(CAMERA_ZOOM_MIN);
+  const near = settled(close, open, 90);
+  assert.ok(near < NEAR && near * reach(close.camera).corner <= close.camera.position.distanceTo(close.pivot) * .1 + 1e-9, `${near}`);
+  // Through the driver's eyes beside the wall
+  const driven = new THREE.Object3D(), eyes = new FirstPersonCamera(); eyes.clearance = scene.clearance; eyes.resize(16 / 9);
+  driven.position.set(-2, 0, -20); eyes.update(driven, 0);
+  assert.ok(eyes.camera.near > .3, `in the street ${eyes.camera.near}`);
+  driven.position.x = 3.4; eyes.update(driven, 1 / 60);
+  assert.equal(eyes.camera.near, .1, 'and beside the wall, in the same frame');
+  // On foot through their own eyes, where cars and people come right up to them, it stays close
+  const strolling = new THREE.Object3D(), own = new FirstPersonCamera(); walking(strolling); own.clearance = scene.clearance; own.resize(16 / 9);
+  strolling.position.set(-2, 0, -20); own.update(strolling, 0);
+  assert.equal(own.camera.near, .1);
+});
+
+test('the near plane\'s corners stay inside the room the cameras measure, in every pose, zoom and screen shape', () => {
+  const scene = street();
+  let checked = 0, raised = 0;
+  let walker = false;
+  const check = (rig, lid, label) => {
+    const camera = rig.camera, p = camera.position;
+    checked++;
+    if (camera.near <= .1 + 1e-9) return;
+    raised++;
+    const { corner, upright } = reach(camera), near = camera.near;
+    assert.ok(near * corner <= scene.clearance(p) + 1e-9, `${label}: scenery ${near * corner} > ${scene.clearance(p)}`);
+    assert.ok(near * upright <= (p.y - scene.ground(p.x)) * .5 + 1e-9, `${label}: ground`);
+    if (lid != null) assert.ok(near * upright <= (lid - p.y) * .5 + 1e-9, `${label}: deck`);
+    if (rig.pivot) assert.ok(near * corner <= p.distanceTo(rig.pivot) * .1 + 1e-9, `${label}: the subject`);
+    // (on foot, above the cars and people round them, and through their own eyes, never wider)
+    if (walker) assert.ok(rig.pivot && near * upright <= p.y - scene.ground(p.x) - 2.1 + 1e-9, `${label}: among figures`);
+  };
+  for (const aspect of [.4, .75, 16 / 9, 4]) for (const kind of ['car', 'walker', 'flying', 'bridge']) {
+    for (const [x, z] of [[-2, -20], [2.5, -30], [-6, 5], [1, 30], [-9.5, -10]]) for (const heading of [0, Math.PI / 2, Math.PI, -2.4]) {
+      const subject = new THREE.Object3D(), lid = kind === 'bridge' ? 7.5 : null;
+      subject.position.set(x, scene.ground(x) + (kind === 'flying' ? 9 : kind === 'bridge' ? 1.5 : 0), z); subject.rotation.y = -heading;
+      walker = kind === 'walker';
+      if (walker) walking(subject);
+      if (kind === 'flying') subject.userData.chaseDip = .5;
+      subject.userData.lid = lid;
+      const label = `${kind} at ${x},${z} heading ${heading.toFixed(1)} on ${aspect.toFixed(2)}`;
+      for (const zoom of [CAMERA_ZOOM_MIN, 1, 2.5, 6]) for (const [yaw, pitch] of [[0, 0], [1.2, .6], [Math.PI, -.25], [-2, 1.05]]) {
+        const rig = fitted(new ThirdPersonCamera(), scene);
+        rig.resize(aspect); rig.setZoom(zoom); rig.look(yaw, pitch);
+        settled(rig, subject, 20); check(rig, lid, `${label} zoom ${zoom} look ${yaw},${pitch}`);
+      }
+      for (const [yaw, pitch] of [[0, 0], [1.5, .5], [-2.5, -.8]]) {
+        const rig = new FirstPersonCamera(); rig.clearance = scene.clearance; rig.resize(aspect);
+        rig.update(subject, 0); rig.look(yaw, pitch); rig.update(subject, 1 / 60);
+        check(rig, lid, `${label} first person look ${yaw},${pitch}`);
+      }
+    }
+  }
+  assert.ok(raised > checked / 3, `${raised} of ${checked} poses with a wider plane`);
 });

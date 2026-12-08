@@ -8,6 +8,7 @@ import { union, difference, region } from '../src/mapgen/booleans.js';
 import { cityTrees } from '../src/world/city-assets.js';
 import { cityCell, CITY, CITY_CELL } from '../src/world/city.js';
 import { journeyStart, roadAt } from '../src/world/city-route.js';
+import { OPEN_SEA } from '../src/world/city-streets.js';
 import { setResidentWindow } from '../src/world/resident.js';
 import { offsetWalkerPose, pairLag } from '../src/world/city-life.js';
 import { walkPose, nearestOnLoop } from '../src/world/pedestrian-reactions.js';
@@ -77,7 +78,8 @@ test('the residents of every chunk carry the demolition warning, drawn between t
     while (world.pending.length) world.update(start.s, start.u);
     let residents = 0;
     for (const chunk of world.chunks.values()) {
-      for (const mesh of chunk.group.children) assert.ok(mesh.renderOrder === -2 || mesh.renderOrder >= 0, `${mesh.name} draws at ${mesh.renderOrder}`);
+      // (a building's boxes and then its panes draw after its walls, still before the mask: see drawOrder)
+      for (const mesh of chunk.group.children) assert.ok(mesh.renderOrder === -2 || (mesh.renderOrder === -1.75 && mesh.name === 'citydriver-structure-solid') || (mesh.renderOrder === -1.5 && /glass|lit/.test(mesh.name)) || mesh.renderOrder >= 0, `${mesh.name} draws at ${mesh.renderOrder}`);
       if (!chunk.peopleMesh) continue;
       residents++;
       const [mask, ghost] = chunk.peopleMesh.children;
@@ -204,10 +206,24 @@ test('at the lowest detail the ring ahead streams in, is built ahead of time, an
     world.update(s, (cell.ix + 1) * CITY_CELL + 1, { budgetMs: 0 });
     assert.deepEqual(world.pending.map(next => next.key).sort(), column(cell.ix + 2).sort());
     assert.ok(column(cell.ix + 2).every(k => !world.chunks.has(k)), 'nothing a cell ahead is built at once');
-    for (const chunk of left) {
-      assert.ok(world.spare.get(chunk.index) === chunk && !chunk.group.parent, 'the column left behind is kept out of the scene');
-      assert.ok(world.distant.get(chunk.index).group.parent && world.distant.get(chunk.index).group.visible, 'and its skyline is back');
+    for (const chunk of left) assert.ok(world.spare.get(chunk.index) === chunk && !chunk.group.parent, 'the column left behind is kept out of the scene');
+    // (its skyline comes back a chunk a frame, the first time each is shown: see skylineShown)
+    const back = () => left.filter(chunk => world.distant.get(chunk.index).group.parent).length;
+    assert.ok(back() <= 1);
+    // (with the column that came into the ring ahead, each in its turn)
+    for (let frame = 0, shown = back(); frame < 24 && back() < 3; frame++) {
+      world.update(s, (cell.ix + 1) * CITY_CELL + 1, { budgetMs: 0 });
+      assert.ok(back() - shown <= 1); shown = back();
     }
+    assert.equal(back(), 3, 'and its skyline is back');
+    assert.equal(world.distantGroup.userData.ambientOcclusion, false, 'the skyline keeps out of the soft shading\'s depth pass');
+    // Shown for the first time, a skyline chunk goes through one render with no mesh culled, and is culled as the rest after
+    const fresh = world.distant.get(left[0].index);
+    world.cull(null);
+    assert.ok(fresh.group.visible && fresh.group.children.every(mesh => !mesh.frustumCulled));
+    world.cull(null);
+    assert.ok(fresh.group.children.some(mesh => mesh.frustumCulled) && !fresh.fresh);
+
     // Near enough for its colliders to reach the car, a chunk is built at once
     world.update(s, (cell.ix + 2) * CITY_CELL - 70, { budgetMs: 0 });
     assert.ok(world.chunks.has(key(cell.ix + 2, cell.iz)));
@@ -220,11 +236,78 @@ test('at the lowest detail the ring ahead streams in, is built ahead of time, an
     for (let u = middle; u > cell.ix * CITY_CELL + 4; u -= 10) world.update(s, u, { budgetMs: 1000 });
     assert.ok(column(cell.ix - 2).every(k => world.spare.has(k)), 'the column ahead is ready');
     world.update(s, cell.ix * CITY_CELL - 1, { budgetMs: 0 });
-    assert.equal(world.pending.length, 0, 'crossing into the next cell needs no build');
+    assert.ok(world.pending.every(next => world.spare.has(next.key)), 'crossing into the next cell needs no build');
+    // (they go in one a frame, each drawn for the first time, over its skyline until then)
+    for (let frame = 0, placed = world.chunks.size; frame < 12 && world.pending.length; frame++) {
+      for (const next of world.pending) assert.ok(world.distant.get(next.key).group.parent, 'its skyline stands meanwhile');
+      world.update(s, cell.ix * CITY_CELL - 1, { budgetMs: 0 });
+      assert.ok(world.chunks.size - placed <= 1); placed = world.chunks.size;
+    }
+    assert.equal(world.pending.length, 0);
     assert.ok(column(cell.ix - 2).every(k => world.chunks.has(k)));
     assert.ok(world.spare.size <= world.spareLimit);
   } finally { world.dispose(); setResidentWindow(); }
   assert.equal(world.spare.size, 0);
+});
+
+test('the open sea is one frame round the city\'s own sea, and no water is laid twice', () => {
+  const world = new CitydriverWorld(new THREE.Scene());
+  try {
+    const corners = CITY.seaWater.flatMap(piece => piece.outer), xs = corners.map(p => p.x), ys = corners.map(p => p.y);
+    const width = Math.max(...xs) - Math.min(...xs), height = Math.max(...ys) - Math.min(...ys);
+    const water = world.staticGroup.children.filter(mesh => mesh.name === 'citydriver-water');
+    assert.equal(water.length, 1);
+    const position = water[0].geometry.attributes.position, index = water[0].geometry.index, count = index ? index.count : position.count;
+    const a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), box = new THREE.Box3();
+    let area = 0;
+    for (let i = 0; i < count; i += 3) {
+      for (const [k, v] of [[0, a], [1, b], [2, c]]) { v.fromBufferAttribute(position, index ? index.getX(i + k) : i + k); box.expandByPoint(v); }
+      area += b.sub(a).cross(c.sub(a)).length() / 2;
+    }
+    // (out to OPEN_SEA beyond the sea's own box every way)
+    assert.ok(Math.abs(box.max.x - box.min.x - width - 2 * OPEN_SEA) < 1 && Math.abs(box.max.z - box.min.z - height - 2 * OPEN_SEA) < 1);
+    // All of it is the frame, the city's sea and the river: more than the frame alone, and less than
+    // the whole sheet (a second sea round a pocket of the first was nearly twice that: seed 253)
+    const whole = (width + 2 * OPEN_SEA) * (height + 2 * OPEN_SEA), frame = whole - width * height;
+    assert.ok(area > frame && area < whole, `${(area / 1e6).toFixed(1)} km2 of water for a sheet of ${(whole / 1e6).toFixed(1)}`);
+  } finally { world.dispose(); }
+});
+
+test('a frame\'s first draw goes to the furnished blocks, then to the nearest skyline block', () => {
+  setResidentWindow({ behind: 1, ahead: 3 });
+  const world = new CitydriverWorld(new THREE.Scene());
+  try {
+    const start = journeyStart(), cell = cityCell(start.s, start.u), s = (cell.iz + .5) * CITY_CELL, middle = (cell.ix + .5) * CITY_CELL;
+    const column = ix => [-1, 0, 1].map(dz => `${ix},${cell.iz + dz}`);
+    world.update(s, middle); while (world.pending.length) world.update(s, middle);
+    // Heading east in spare frame time, the column ahead is built, and a meter into the next cell it is wanted
+    for (let u = middle; u < (cell.ix + 1) * CITY_CELL - 4; u += 10) world.update(s, u, { budgetMs: 1000 });
+    assert.ok(column(cell.ix + 2).every(key => world.spare.has(key)));
+    const drawn = () => [...world.distant.values()].filter(chunk => chunk.drawn), east = (cell.ix + 1) * CITY_CELL + 1;
+    let blocks = world.chunks.size, skyline = new Set(drawn()), frames = 0;
+    const firsts = [];
+    world.update(s, east, { budgetMs: 0 });
+    for (; frames < 40; frames++) {
+      const placed = world.chunks.size - blocks, shown = drawn().filter(chunk => !skyline.has(chunk));
+      blocks = world.chunks.size; skyline = new Set(drawn());
+      assert.ok(placed + shown.length <= 1, `frame ${frames}: ${placed} blocks and ${shown.length} skyline blocks for the first time`);
+      if (shown.length) {
+        // (never while a furnished block built already waits its turn)
+        assert.equal(world.pending.length, 0, `frame ${frames}: a skyline block before a furnished one`);
+        firsts.push(Math.hypot(shown[0].ix - cell.ix - 1, shown[0].iz - cell.iz));
+      }
+      if (!world.pending.length && !world.unshown) break;
+      world.update(s, east, { budgetMs: 0 });
+    }
+    assert.ok(firsts.length >= 3 && frames < 40, `${firsts.length} skyline blocks in ${frames} frames`);
+    assert.deepEqual(firsts, firsts.slice().sort((a, b) => a - b), 'the nearest first');
+    // A block close enough to be built at once is the frame's first draw too
+    const before = new Set(drawn());
+    world.update(s, (cell.ix + 3) * CITY_CELL - 60, { budgetMs: 0 });
+    assert.ok(world.chunks.has(`${cell.ix + 3},${cell.iz}`));
+    assert.ok(drawn().every(chunk => before.has(chunk)), 'no skyline block for the first time in the same frame');
+    assert.ok(world.unshown, 'though some wait');
+  } finally { world.dispose(); setResidentWindow(); }
 });
 
 test('at low shadow detail only buildings, trees, vehicles and tall posts cast, and nothing costs another draw', () => {
@@ -299,7 +382,8 @@ test('whole chunks are culled only when neither the camera nor the sun could dra
     sun.position.set(start.u - 110, 240, -start.s + 100); sun.lookAt(start.u, 24, -start.s); sun.updateMatrixWorld();
     const frustum = c => new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(c.projectionMatrix, c.matrixWorldInverse));
     const view = frustum(camera), shadow = frustum(sun);
-    world.cull(camera, shadow);
+    // (twice: a skyline chunk shown for the first time goes through one render whole)
+    world.cull(camera, shadow); world.cull(camera, shadow);
     const drawn = [...world.chunks.values(), ...[...world.distant.values()].filter(chunk => chunk.group.parent)];
     let hidden = 0;
     for (const chunk of drawn) {

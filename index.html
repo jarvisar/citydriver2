@@ -5,20 +5,20 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#20323d" />
     <meta name="description" content="Free 3D taxi driving game in your browser. Pick up passengers in a new generated island city every time, beat the clock and earn cash, or wreck the city in a demolition truck. Works on desktop, mobile and VR." />
-    <title>Citydriver 2 - Free 3D Taxi Driving Game in Your Browser</title>
+    <title>City Driver 2 - Free 3D Taxi Driving Game in Your Browser</title>
     <meta name="author" content="Jarvizar" />
     <link rel="canonical" href="https://citydriver.jarvisar.com/" />
     <!-- Link previews need absolute URLs, so these point at the live site -->
     <meta property="og:type" content="website" />
-    <meta property="og:site_name" content="Citydriver 2" />
-    <meta property="og:title" content="Citydriver 2 - Free 3D Taxi Driving Game" />
+    <meta property="og:site_name" content="City Driver 2" />
+    <meta property="og:title" content="City Driver 2 - Free 3D Taxi Driving Game" />
     <meta property="og:description" content="Drive a taxi or a demolition truck around a generated island city. Plays in the browser on desktop, mobile and VR." />
     <meta property="og:url" content="https://citydriver.jarvisar.com/" />
     <meta property="og:image" content="https://citydriver.jarvisar.com/screenshots/desktop.jpg" />
     <meta property="og:image:width" content="1280" />
     <meta property="og:image:height" content="800" />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Citydriver 2 - Free 3D Taxi Driving Game" />
+    <meta name="twitter:title" content="City Driver 2 - Free 3D Taxi Driving Game" />
     <meta name="twitter:description" content="Drive a taxi or a demolition truck around a generated island city. Plays in the browser on desktop, mobile and VR." />
     <meta name="twitter:image" content="https://citydriver.jarvisar.com/screenshots/desktop.jpg" />
     <!-- Keep startup styles inline so the page is covered before the game module loads. -->
@@ -68,7 +68,7 @@
       {
         "@context": "https://schema.org",
         "@type": "WebSite",
-        "name": "Citydriver 2",
+        "name": "City Driver 2",
         "url": "https://citydriver.jarvisar.com/"
       }
     </script>
@@ -77,7 +77,7 @@
       {
         "@context": "https://schema.org",
         "@type": "VideoGame",
-        "name": "Citydriver 2",
+        "name": "City Driver 2",
         "url": "https://citydriver.jarvisar.com/",
         "description": "Free 3D taxi driving game. Pick up passengers in a new generated island city every time, or wreck the city in a demolition truck.",
         "image": "https://citydriver.jarvisar.com/screenshots/desktop.jpg",
@@ -116,10 +116,10 @@
   </head>
   <body>
     <main id="app">
-      <div id="loading" class="loading" role="status"><span class="loading-bar" aria-hidden="true"></span><span id="loading-status">Loading Citydriver…</span></div>
+      <div id="loading" class="loading" role="status"><span class="loading-bar" aria-hidden="true"></span><span id="loading-status">Loading City Driver…</span></div>
       <noscript>
-        <h1>Citydriver 2</h1>
-        <p>A free 3D taxi driving game built with Three.js. Every visit generates a new island city with a harbor, a river, parks and six districts. Pick up passengers and get them to their stop before time runs out, or wreck the city in a demolition truck. Citydriver 2 needs JavaScript and WebGL to run.</p>
+        <h1>City Driver 2</h1>
+        <p>A free 3D taxi driving game built with Three.js. Every visit generates a new island city with a harbor, a river, parks and six districts. Pick up passengers and get them to their stop before time runs out, or wreck the city in a demolition truck. City Driver 2 needs JavaScript and WebGL to run.</p>
         <p><a href="https://jarvisar.com/">More games and apps by Jarvizar</a></p>
       </noscript>
       <canvas id="scene" aria-label="A generated low-poly island city. Drive with WASD or the arrow keys."></canvas>
@@ -199,7 +199,7 @@
       <section id="welcome" class="welcome" aria-labelledby="menu-title">
         <div class="brand menu-brand">
           <img class="brand-mark" src="/brand-mark.svg" width="96" height="96" alt="" />
-          <h1 id="menu-title" class="wordmark">citydriver</h1>
+          <h1 id="menu-title" class="wordmark">city driver</h1>
           <div class="eyebrow" id="menu-route">TAXI</div>
         </div>
         <div class="menu-actions">
@@ -303,9 +303,9 @@
                     <input type="range" id="frame-cap" class="graphics-slider" min="0" max="7" step="1" value="0">
                   </div>
                   <div class="pixel-density-control">
-                    <label for="fog-distance">Fog distance <output id="fog-distance-value" for="fog-distance">25% · Default</output></label>
-                    <input type="range" id="fog-distance" class="graphics-slider" min="0" max="100" step="1" value="25" aria-describedby="fog-distance-note">
-                    <p id="fog-distance-note" class="weather-note">First and third person. Higher pushes the fog back.</p>
+                    <label for="view-distance">View distance <output id="view-distance-value" for="view-distance">Auto</output></label>
+                    <input type="range" id="view-distance" class="graphics-slider" min="0" max="5" step="1" value="0" aria-describedby="view-distance-note">
+                    <p id="view-distance-note" class="weather-note">First and third person. A shorter distance is hazier and draws less.</p>
                   </div>
                   <button type="button" id="soft-shading" class="panel-toggle" aria-pressed="true">Soft shading<span class="panel-switch" aria-hidden="true"></span></button>
                   <p id="graphics-status" class="graphics-status" role="status"></p>
@@ -386,7 +386,7 @@
       const failedStartup = error => {
         const loading = document.getElementById('loading');
         if (loading.classList.contains('loaded')) return;
-        console.error('Could not load Citydriver:', error);
+        console.error('Could not load City Driver:', error);
         loading.classList.add('loaded');
         document.getElementById('error').hidden = false;
         document.querySelector('#error button').focus();

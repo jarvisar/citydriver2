@@ -39,7 +39,7 @@ test('merged furniture reproduces every instance exactly as the instancing shade
         for (const [key, matrices] of Object.entries(mesh.userData.batches)) {
           const { geometry, items, material, structure } = batches.get(key);
           assert.ok(items.length <= 32);
-          assert.equal(mesh.renderOrder, structure ? -2 : 0);
+          assert.equal(mesh.renderOrder, structure ? -2 : key.startsWith('surface-') ? 1 : 0);
           assert.equal(mesh.material.color.getHex(), material.color.getHex());
           const source = geometry.attributes;
           for (let k = 0; k < items.length; k++) {

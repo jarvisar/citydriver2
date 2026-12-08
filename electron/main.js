@@ -1,4 +1,4 @@
-// Desktop shell for Citydriver.
+// Desktop shell for City Driver.
 //
 // The renderer is the unmodified Vite build (dist-electron/), served through a
 // privileged app:// scheme so absolute asset URLs, the module Web Worker,
@@ -30,7 +30,7 @@ const MIME = {
 };
 
 // --- Command line ----------------------------------------------------------
-// Flags may appear anywhere: `electron . --seed=1`, `Citydriver.exe --fullscreen`,
+// Flags may appear anywhere: `electron . --seed=1`, `"City Driver.exe" --fullscreen`,
 // or Steam launch options. Unknown switches fall through to Chromium.
 const argv = process.argv.slice(1);
 const has = flag => argv.includes(flag);
@@ -45,7 +45,7 @@ const options = {
 };
 if (has('--help') || has('-h')) {
   process.stdout.write([
-    'Citydriver desktop options:',
+    'City Driver desktop options:',
     '  --fullscreen | --windowed   Start fullscreen or windowed (default: fullscreen)',
     '  --seed=<number>             Open a specific world, like ?seed= on the web',
     '  --software-gl               Render with SwiftShader instead of the GPU (slow; for testing)',
@@ -67,10 +67,13 @@ function readManifest() {
   return {};
 }
 const manifest = readManifest();
-const productName = manifest.short_name ?? 'Citydriver';
+const productName = manifest.short_name ?? 'City Driver';
 const backgroundColor = manifest.background_color ?? '#20323d';
 app.setName(productName);
-if (process.env.CITYDRIVER_USER_DATA) app.setPath('userData', path.resolve(process.env.CITYDRIVER_USER_DATA));
+// Saves stay in the folder named after the game's first releases. Electron would
+// otherwise follow the app's name, and players would start over.
+app.setPath('userData', process.env.CITYDRIVER_USER_DATA
+  ? path.resolve(process.env.CITYDRIVER_USER_DATA) : path.join(app.getPath('appData'), 'Citydriver'));
 
 // --- Chromium switches (must run before `ready`) ----------------------------
 if (options.softwareGl) {
@@ -217,7 +220,7 @@ app.whenReady().then(() => {
       return mainWindow.isFullScreen();
     });
   }
-  // No update feed until a Citydriver release destination is configured; this
+  // No update feed until a City Driver release destination is configured; this
   // fork never checks the original game's releases.
   ipcMain.handle('citydriver:update-get', () => undefined);
   createWindow();

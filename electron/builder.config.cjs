@@ -12,6 +12,8 @@ const manifest = read('public/manifest.webmanifest');
 const pkg = read('package.json');
 const productName = manifest.short_name;
 const executableName = pkg.name;
+// GitHub turns the spaces in a release file's name into dots.
+const fileName = productName.replaceAll(' ', '-');
 
 // By default electron-builder extracts the Electron zip into release/<target>.tmp
 // and renames it. On Windows, antivirus or search indexing can hold files in a
@@ -75,7 +77,7 @@ module.exports = {
   nodeGypRebuild: false,
   // GitHub Actions attaches packages to releases; electron-builder only builds them.
   publish: null,
-  artifactName: '${productName}-${version}-${os}-${arch}.${ext}',
+  artifactName: `${fileName}-\${version}-\${os}-\${arch}.\${ext}`,
 
   win: {
     target: [{ target: 'nsis', arch: ['x64'] }, { target: 'portable', arch: ['x64'] }],
@@ -88,9 +90,9 @@ module.exports = {
     allowToChangeInstallationDirectory: true,
     deleteAppDataOnUninstall: false,
     shortcutName: productName,
-    artifactName: '${productName}-${version}-${os}-${arch}-setup.${ext}',
+    artifactName: `${fileName}-\${version}-\${os}-\${arch}-setup.\${ext}`,
   },
-  portable: { artifactName: '${productName}-${version}-${os}-${arch}-portable.${ext}' },
+  portable: { artifactName: `${fileName}-\${version}-\${os}-\${arch}-portable.\${ext}` },
 
   linux: {
     target: [{ target: 'AppImage', arch: ['x64'] }],

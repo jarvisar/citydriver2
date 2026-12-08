@@ -14,7 +14,7 @@ export function citydriverPwa() {
         { tag: 'link', attrs: { rel: 'manifest', href: `${base}manifest.webmanifest` } },
         { tag: 'link', attrs: { rel: 'apple-touch-icon', sizes: '180x180', href: `${base}icons/apple-touch-icon.png` } },
         { tag: 'meta', attrs: { name: 'apple-mobile-web-app-capable', content: 'yes' } },
-        { tag: 'meta', attrs: { name: 'apple-mobile-web-app-title', content: 'Citydriver' } },
+        { tag: 'meta', attrs: { name: 'apple-mobile-web-app-title', content: 'City Driver' } },
         ...(config.command === 'build' ? [{
           tag: 'script', attrs: { src: `${base}pwa-register.js`, defer: true }, injectTo: 'body',
         }] : []),

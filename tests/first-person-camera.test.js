@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { FirstPersonCamera } from '../src/first-person-camera.js';
+import { NEAR } from '../src/third-person-camera.js';
 import { DrivingController } from '../src/vehicle.js';
 import { CARS } from '../src/cars.js';
 
@@ -65,22 +66,35 @@ test('cockpit depth precision increases in open air and restores close clipping 
   const car = new THREE.Object3D(), rig = new FirstPersonCamera();
   let room = 1;
   rig.clearance = () => room;
-  rig.update(car, 0); assert.equal(rig.camera.near, .1, 'normal driving stays unchanged');
+  rig.update(car, 0); assert.equal(rig.camera.near, NEAR, 'normal driving rests at the wider plane in the open');
   car.position.y = 100; car.userData.chaseDip = 1;
-  rig.update(car, 0); assert.equal(rig.camera.near, 1);
+  // (flying, up to 1 m, as far as its corners have room)
+  const slope = Math.tan(THREE.MathUtils.degToRad(rig.camera.fov) / 2), corner = Math.hypot(1, slope, slope * rig.camera.aspect);
+  rig.update(car, 0); assert.ok(Math.abs(rig.camera.near - room / corner) < 1e-9);
   const ground = new THREE.Vector3(0, .007, -150), asphalt = new THREE.Vector3(0, 0, -150);
   rig.look(0, .6); rig.update(car, 0);
   const separation = () => Math.abs(ground.clone().project(rig.camera).z - asphalt.clone().project(rig.camera).z);
   const improved = separation();
   room = .1; rig.update(car, 1 / 60);
   assert.equal(rig.camera.near, .1, 'nearby scenery restores the close plane in one frame');
-  assert.ok(improved > separation() * 9, 'thin ground layers gain depth precision');
+  assert.ok(improved > separation() * 6, 'thin ground layers gain depth precision');
   room = 1; car.userData.lid = rig.camera.position.y + .3; rig.update(car, 0);
   assert.ok(rig.camera.near <= .15 + 1e-9, 'a bridge limits the near plane too');
   car.userData.lid = null; car.userData.chaseDip = 0; rig.snap(); rig.update(car, 0);
-  assert.equal(rig.camera.near, .1, 'landing or changing to a car restores the close plane');
+  assert.equal(rig.camera.near, NEAR, 'landing or changing to a car returns to the resting plane');
   car.userData.chaseDip = 1; rig.clearance = null; rig.update(car, 0);
   assert.equal(rig.camera.near, .1, 'missing scenery information keeps conservative clipping');
+  // On the ground the corners keep inside the car's own sides and nose, where no traffic can be:
+  // the clearance knows nothing of what the car is touching
+  car.userData.chaseDip = 0; rig.clearance = () => room; rig.snap();
+  for (const eyeRoom of [1.45, .79, .65, .43, .1]) {
+    car.userData.eyeRoom = eyeRoom; rig.update(car, 0);
+    assert.ok(rig.camera.near * corner <= eyeRoom + 1e-9 || rig.camera.near === .1, `${eyeRoom} m of room: near ${rig.camera.near}`);
+    assert.ok(rig.camera.near >= Math.min(NEAR, eyeRoom / corner) - 1e-9, 'and no nearer than that asks');
+  }
+  // (flying high, the cockpit's wider plane is as it was)
+  car.userData.eyeRoom = .43; car.userData.chaseDip = 1; rig.update(car, 0);
+  assert.ok(Math.abs(rig.camera.near - room / corner) < 1e-9);
 });
 
 test('into a car through their eyes, the view turns from where they looked to the road ahead', () => {

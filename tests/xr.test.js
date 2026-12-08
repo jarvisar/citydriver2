@@ -69,7 +69,7 @@ test('long headset lists page under group headings, and left or right at an edge
 });
 
 test('pointing: a resting pointer leaves the selection alone, moving onto a row selects it, a held trigger must be released', () => {
-  const model = { id: 'title', title: 'citydriver', items: [item('Start run', { primary: true }), item('Free drive'), item('Exit VR')] };
+  const model = { id: 'title', title: 'city driver', items: [item('Start run', { primary: true }), item('Free drive'), item('Exit VR')] };
   const { rig, status, label } = panelFixture(model);
   const source = { handedness: 'right', targetRaySpace: {}, gamepad: { buttons: [{ value: 0 }] } };
   let aim = new THREE.Matrix4();
@@ -359,6 +359,18 @@ test('VR improves depth precision within the comfort mask and checks the tracked
   rig.nearLimit = null;
   pose.transform.position.z += .4; rig.update(source, pose);
   assert.equal(rig.camera.near, .1, 'leaning toward a HUD panel restores close clipping');
+});
+
+test('VR keeps the near plane\'s corners inside the clearance across both eyes\' lenses', () => {
+  const source = new THREE.PerspectiveCamera(70, 1, .5, 310), rig = new XRCameraRig();
+  const pose = { transform: { position: new THREE.Vector3(0, 1.7, 0), orientation: new THREE.Quaternion() } };
+  rig.clearance = () => .3;
+  rig.update(source, pose);
+  assert.equal(rig.camera.near, .2, 'a narrower lens keeps the cap');
+  // (as WebXR leaves it each frame: out to both eyes' outer edges)
+  rig.camera.projectionMatrix.makePerspective(-.12, .1, .1, -.11, .1, 1000);
+  rig.update(source, pose);
+  assert.ok(rig.camera.near < .2 && rig.camera.near * Math.hypot(1, 1.2, 1.1) <= .3 + 1e-9, `${rig.camera.near}`);
 });
 
 test('panels hang from an anchor that follows the game camera with yaw only', () => {

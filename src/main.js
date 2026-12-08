@@ -19,7 +19,7 @@ import { renderLocationHud, renderRunHud } from './run-hud-dom.js';
 import { taxiResultModel, demolitionResultModel } from './result-model.js';
 import { createRendering } from './rendering.js';
 import { setupCameraControls } from './camera-controls.js';
-import { DEFAULT_FOG_DISTANCE, FRAME_CAPS, Graphics, headsetBrowser } from './graphics.js';
+import { FRAME_CAPS, VIEW_DISTANCES, Graphics, headsetBrowser } from './graphics.js';
 import { JOURNEYS } from './journeys.js';
 import { CARS, GARAGE_IDS, GEAR, STARTING_CAR, ROUTE_PAINT, carEntry, carPrice, shopName } from './cars.js';
 import { TestDrive, TEST_DRIVE_WARN } from './test-drive.js';
@@ -134,10 +134,10 @@ async function boot() {
     const graphics = new Graphics({ ambientOcclusion: new URLSearchParams(window.location.search).get('ao') === '0' ? false : null });
     // How much of the route stays built is a quality setting too, so it has to
     // be in place before the first world is streamed.
-    setResidentWindow(graphics.settings.chunks);
+    setResidentWindow({ ...graphics.settings.chunks, skyline: graphics.settings.skyline });
     // The stylesheet leaves costly HUD effects out of the lighter levels.
     document.documentElement.dataset.graphics = graphics.levelId;
-    graphics.onChange(settings => { setResidentWindow(settings.chunks); document.documentElement.dataset.graphics = settings.id; });
+    graphics.onChange(settings => { setResidentWindow({ ...settings.chunks, skyline: settings.skyline }); document.documentElement.dataset.graphics = settings.id; });
     const rendering = createRendering($('#scene'), graphics, { showCarSilhouette: () => started,
       // (the page's fare arrow has its own WebGL context, which a headset can't see)
       beforeDraw: camera => { if (!vr?.active) taxiView.navigation.update(taxi, vehicle, camera); } });
@@ -270,7 +270,7 @@ async function boot() {
     const haltCar = () => { vehicle.speed = 0; vehicle.knock.x = vehicle.knock.z = vehicle.knock.spin = 0; vehicle.pilot?.stop(); vehicle.walker?.stop(); vehicle.update(0, {}); };
     const drawScene = rendering.render;
     rendering.render = (...args) => {
-      nightLighting.update(world, vehicle, traffic, weather.state.lightLevel);
+      nightLighting.update(world, vehicle, traffic, weather.state.lightLevel); world.lights.update(vehicle.car, weather.state.lightLevel, weather.state.windowGlow);
       return drawScene(...args);
     };
     // A new place pays, a new kind of place more. No toasts during a run:
@@ -543,7 +543,8 @@ async function boot() {
       const run = demolition.running ? demolition : taxi;
       if (penalty) { run.timeLeft = Math.max(0, run.timeLeft - 5); toast('Reset −5s'); }
       taxi.hold = 0;
-      world.update(vehicle.s, vehicle.u); vehicle.render(0, world.origin); rendering.snap(); needsRender = true;
+      // (the streets round the new spot at once, as ever; its skyline in the frames' budget, the far city standing in)
+      world.update(vehicle.s, vehicle.u, { skyline: false }); vehicle.render(0, world.origin); rendering.snap(); needsRender = true;
     }
     // Into car `id` where the player is (on the road nearby if they were on
     // foot or flying), unless they're already in it. The swap is a cut
@@ -1418,7 +1419,7 @@ async function boot() {
     }
     // WebXR needs a secure page, which a headset opening the dev server over
     // the local network is not; say so rather than hide Enter VR unexplained.
-    if (headsetBrowser() && !window.isSecureContext) { $('#vr-error').textContent = 'VR needs a secure page. Open Citydriver over HTTPS to play in your headset.'; $('#vr-error').hidden = false; }
+    if (headsetBrowser() && !window.isSecureContext) { $('#vr-error').textContent = 'VR needs a secure page. Open City Driver over HTTPS to play in your headset.'; $('#vr-error').hidden = false; }
     const fullscreen = createFullscreen({ button: $('#fullscreen'), state: () => ({ started, paused, vr: vr.active }), pause: () => setPaused(true), toast });
     $('#fullscreen').addEventListener('click', () => action('fullscreen'));
     const desktop = window.citydriverDesktop;
@@ -1548,7 +1549,8 @@ async function boot() {
     const softShading = $('#soft-shading'), graphicsStatus = $('#graphics-status');
     const pixelDensity = $('#pixel-density'), pixelDensityValue = $('#pixel-density-value');
     const frameCapInput = $('#frame-cap'), frameCapValue = $('#frame-cap-value');
-    const fogDistance = $('#fog-distance'), fogDistanceValue = $('#fog-distance-value');
+    const viewDistance = $('#view-distance'), viewDistanceValue = $('#view-distance-value');
+    const viewText = meters => meters >= VIEW_DISTANCES.at(-1) ? 'Whole city' : meters >= 1000 ? `${meters / 1000} km` : `${meters} m`;
     // What the cap slider says, Auto with what it has worked out (see Graphics.frameCap)
     function frameCapText() {
       const choice = graphics.capChoice, cap = graphics.cap, display = pacer.displayRate;
@@ -1568,11 +1570,11 @@ async function boot() {
       frameCapInput.value = String(capAt);
       frameCapInput.style.setProperty('--control-level', `${capAt / (FRAME_CAPS.length - 1) * 100}%`);
       frameCapValue.textContent = frameCapText(); frameCapInput.setAttribute('aria-valuetext', frameCapText());
-      const fogPercent = Math.round(settings.fogDistance * 100);
-      const fogText = `${fogPercent}%${settings.fogDistance === DEFAULT_FOG_DISTANCE ? ' · Default' : ''}`;
-      fogDistance.value = String(fogPercent);
-      fogDistance.style.setProperty('--control-level', `${fogPercent}%`);
-      fogDistanceValue.textContent = fogText; fogDistance.setAttribute('aria-valuetext', fogText);
+      const viewAt = Math.max(0, VIEW_DISTANCES.indexOf(settings.viewChoice));
+      const viewLabel = settings.viewChoice === null ? `Auto · ${viewText(settings.viewDistance)}` : viewText(settings.viewChoice);
+      viewDistance.value = String(viewAt);
+      viewDistance.style.setProperty('--control-level', `${viewAt / (VIEW_DISTANCES.length - 1) * 100}%`);
+      viewDistanceValue.textContent = viewLabel; viewDistance.setAttribute('aria-valuetext', viewLabel);
       // Show the drawing buffer, which is what the quality level changes: it
       // explains a softer picture.
       graphicsStatus.textContent = `${graphics.auto ? 'Auto · ' : ''}${settings.label} · ${renderer.domElement.width} × ${renderer.domElement.height} · soft shading ${settings.ambientOcclusion ? 'on' : 'off'}`;
@@ -1589,7 +1591,7 @@ async function boot() {
     softShading.addEventListener('click', () => action('ambientOcclusion'));
     pixelDensity.addEventListener('input', () => graphics.setDensity(Number(pixelDensity.value) / 100));
     frameCapInput.addEventListener('input', () => graphics.chooseFrameCap(FRAME_CAPS[Number(frameCapInput.value)]));
-    fogDistance.addEventListener('input', () => graphics.setFogDistance(Number(fogDistance.value) / 100));
+    viewDistance.addEventListener('input', () => graphics.chooseViewDistance(VIEW_DISTANCES[Number(viewDistance.value)]));
     const weatherSelect = $('#city-weather');
     weatherSelect.innerHTML = WEATHER_CHOICES.map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
     weatherSelect.value = weather.mode;
@@ -2036,7 +2038,7 @@ async function boot() {
     $('#paint-note').textContent = `Paint applies to all cars. A new color is ${money(PAINT_PRICE)}, and each car's own color is free.`;
     buildCarCards(); paintCards(); buildPaintSwatches(); updateCarUi();
     vehicle.render(0, world.origin); traffic.render(1, world.origin); rendering.update(vehicle.car, 1, world.origin); updateHud(); updateJourneyUi(); updateViewUi(); updateGraphicsUi();
-    nightLighting.update(world, vehicle, traffic, weather.state.lightLevel);
+    nightLighting.update(world, vehicle, traffic, weather.state.lightLevel); world.lights.update(vehicle.car, weather.state.lightLevel, weather.state.windowGlow);
     prepareWorldMap();
     // The menus and the HUD's states, drawn once out of sight so the first
     // pause, garage, boost or drift doesn't wait on the browser's own shaders.
@@ -2088,6 +2090,6 @@ async function boot() {
     if (import.meta.env.DEV) window.__citydriver = { seed: SEED, city: CITY, nav: navGraph(), lanePose, roadAt, nearestLanePose, vehicle, onFoot, pigeons, traffic, props, nightLighting, weather, autodrive, audio, graphics, vr, vrStatus, currentMenuModel, stunts, emergency, keepDriving, endRun, cityGuide, taxi, taxiView, beginTaxi, beginFree, demolition, demolitionView, beginDemolition, testDrive, jetTrial, startTestDrive, buyCar, get gameMode() { return gameMode; }, world, rendering, input, action,
       // (review kits stage any car through this, so it hands the car over first, as the garage once did)
       chooseCar: id => { if (CARS[id]) taxi.fleet.owned.add(id); chooseCar(id); }, applyPaint, get carId() { return carId; }, get paint() { return paint; }, get journey() { return journey; }, get changingJourney() { return changingJourney; }, get paused() { return paused; }, get started() { return started; } };
-  } catch (error) { console.error('Could not start Citydriver:', error); $('#loading').classList.add('loaded'); $('#error p').textContent = startupErrorMessage(error); $('#error').hidden = false; $('#error button').focus(); }
+  } catch (error) { console.error('Could not start City Driver:', error); $('#loading').classList.add('loaded'); $('#error p').textContent = startupErrorMessage(error); $('#error').hidden = false; $('#error button').focus(); }
 }
 boot();

@@ -169,7 +169,7 @@ try {
         v.wheelSpin = 0; v.bodyPitch = 0; v.bodyRoll = 0; v.steer = 0;
         v.update(0, {});
         g.world.update(v.s, v.u);
-        while (g.world.pending.length || g.world.distantPending.length) g.world.update(v.s, v.u);
+        while (g.world.pending.length || g.world.distantPending.length) g.world.update(v.s, v.u); g.world.far.buildAll(); g.world.update(v.s, v.u);
         g.weather.update(0, v, g.world.origin); g.rendering.setWeather(g.weather.state, 0);
         g.world.setWetness(g.weather.state.wetness); g.world.setWindowGlow(g.weather.state.windowGlow); v.setLights(g.weather.state.lightLevel);
         g.rendering.setView(p.view); g.rendering.snap(); v.render(0, g.world.origin);
@@ -178,7 +178,7 @@ try {
       }, pose);
       await page.waitForTimeout(250);
       const { data, counts, medianRenderMs } = await page.evaluate(timing => {
-        const r = window.__citydriver.rendering; r.render();
+        const r = window.__citydriver.rendering; r.render(); r.render();
         const times = [];
         if (timing) {
           const gl = r.renderer.getContext();
@@ -203,7 +203,7 @@ try {
       const v = g.vehicle;
       v.s = p.s; v.u = p.u; v.heading = p.heading; v.speed = 0; v.update(0, {});
       g.world.update(v.s, v.u);
-      while (g.world.pending.length || g.world.distantPending.length) g.world.update(v.s, v.u);
+      while (g.world.pending.length || g.world.distantPending.length) g.world.update(v.s, v.u); g.world.far.buildAll(); g.world.update(v.s, v.u);
       g.rendering.setView(2); g.rendering.snap();
       g.weather.setMode('clear', { immediate: true });
       g.traffic.setEnabled(true, g.vehicle);

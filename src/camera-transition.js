@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 
 const DURATION = .4;
-const direction = new THREE.Vector3(), baseline = new THREE.Vector3();
+const direction = new THREE.Vector3(), baseline = new THREE.Vector3(), bounds = new THREE.Box3();
 const yaw = vector => Math.atan2(vector.x, -vector.z);
 const pitch = vector => Math.atan2(vector.y, Math.hypot(vector.x, vector.z));
 
@@ -38,10 +38,24 @@ export class CameraTransition {
     camera.position.copy(subject.position).add(this.offset).lerp(target.position, t);
     camera.quaternion.copy(this.rotation).slerp(target.quaternion, t);
     camera.fov = THREE.MathUtils.lerp(this.fov, target.fov, t);
-    camera.aspect = target.aspect; camera.near = Math.min(this.near, target.near); camera.far = target.far;
+    camera.aspect = target.aspect; camera.far = target.far;
+    this.limit = Math.min(this.near, target.near);
+    bounds.setFromObject(subject);
+    camera.near = this.fitted();
     camera.userData.widestFov = Math.max(this.widestFov, target.userData.widestFov ?? target.fov);
     camera.updateProjectionMatrix(); camera.updateMatrixWorld();
     if (this.elapsed >= DURATION) this.cancel();
+  }
+  // The lens glides into or out of a body that is drawn until the lens is
+  // all but inside it: the corners keep clear of its bounds till then
+  fitted() {
+    const camera = this.camera, slope = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+    return Math.min(this.limit, Math.max(.1, bounds.distanceToPoint(camera.position) / Math.hypot(1, slope, slope * camera.aspect)));
+  }
+  // and again where something has moved the lens since (a wall pulls it in toward the car: see rendering.js)
+  fit() {
+    const near = this.fitted();
+    if (near !== this.camera.near) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
   }
   cancel() { this.active = false; this.subject = null; }
 }

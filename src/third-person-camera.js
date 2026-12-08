@@ -30,6 +30,26 @@ const ZOOM_RATE = 10;
 // However it is turned, it keeps this far over the ground under it (and
 // this far under a bridge's deck, see `lid`)
 const GROUND_CLEAR = .6, LID_CLEAR = .5;
+// Depth precision at every distance goes with the near plane, so it rests at
+// NEAR (five times finer than .1) where the camera is told what stands round
+// it (`clearance`), and at .1 where it is not: under a bridge, whose piers it
+// knows nothing of, and through the eyes of someone on foot, whom cars and
+// people walk right up to. Following someone on foot, the lens is low among
+// them, so its corners keep above FIGURES (as high as the sight line counts a
+// car: see sightLine).
+export const NEAR = .5;
+const FIGURES = 2.1;
+// The most a lens's near plane can be, up to `wanted`: its corners stay
+// within `room` of the lens in any direction, and within `below` and `above`
+// straight down and up
+export function nearPlane(camera, wanted, room, below = Infinity, above = Infinity) {
+  const slope = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), upright = Math.hypot(1, slope);
+  return Math.max(.1, Math.min(wanted, room / Math.hypot(upright, slope * camera.aspect), Math.min(below, above) / upright));
+}
+// (a drop is taken at once; a rise under 2 cm is not worth a new projection)
+export function setNear(camera, near) {
+  if (near < camera.near || near - camera.near > .02) { camera.near = near; camera.updateProjectionMatrix(); }
+}
 // Someone on foot (see Walker) says how much closer and lower to frame them,
 // as a share of a car's distances (`chaseScale`), which the camera eases to
 // on a spring at SCALE_RATE as they get out or in, so it starts and ends
@@ -306,14 +326,13 @@ export class ThirdPersonCamera {
     this.camera.userData.glide = dt > 0 ? Math.max(0, this.reachDistance - before) / dt : 0;
     const floor = (this.ground?.(this.camera.position.x, this.camera.position.z) ?? -Infinity) + GROUND_CLEAR;
     // Zoomed out or flying, give thin road and paving layers more depth precision.
-    // Fit after collision/ground clamps so a wall pulling us in cannot clip the car.
-    const wantedNear = .1 + (this.dip < .005 ? 0 : this.dip * .9) + Math.max(0, this.zoom - 1) * .5;
-    const groundRoom = this.camera.position.y - floor + GROUND_CLEAR;
-    const roofRoom = lid != null ? lid - this.camera.position.y : Infinity;
-    const slope = Math.tan(THREE.MathUtils.degToRad(this.camera.fov) / 2);
-    const lensRoom = wantedNear > .1 ? (this.clearance?.(this.camera.position) ?? Infinity) / Math.hypot(1, slope, slope * this.camera.aspect) : Infinity;
-    const near = Math.max(.1, Math.min(wantedNear, this.camera.position.distanceTo(this.pivot) * .1, groundRoom * .5, roofRoom * .5, lensRoom));
-    if (near < this.camera.near || near - this.camera.near > .02) { this.camera.near = near; this.camera.updateProjectionMatrix(); }
+    // Fit after collision/ground clamps so a wall pulling us in cannot clip the car:
+    // the corners reach no further than a tenth of the way to the pivot.
+    const rest = this.clearance && lid == null ? NEAR : .1;
+    const wantedNear = Math.max(rest, .1 + (this.dip < .005 ? 0 : this.dip * .9) + Math.max(0, this.zoom - 1) * .5);
+    const room = Math.min(wantedNear > .1 ? this.clearance?.(this.camera.position) ?? Infinity : Infinity, this.camera.position.distanceTo(this.pivot) * .1);
+    const height = this.camera.position.y - floor + GROUND_CLEAR, below = Math.min(height * .5, car.userData.leash ? height - FIGURES : Infinity);
+    setNear(this.camera, nearPlane(this.camera, wantedNear, room, below, lid != null ? (lid - this.camera.position.y) * .5 : Infinity));
     this.camera.lookAt(this.target);
     this.camera.updateMatrixWorld();
   }

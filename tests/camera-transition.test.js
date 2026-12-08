@@ -48,6 +48,35 @@ test('zoom glide starts at the drawn lens and settles at the destination at diff
   }
 });
 
+test('gliding into or out of a body that is drawn, the near plane keeps its corners clear of it', () => {
+  const body = new THREE.Group(), shell = new THREE.Mesh(new THREE.BoxGeometry(1.8, 1.5, 4.2));
+  shell.position.y = .75; body.add(shell);
+  const chase = new THREE.PerspectiveCamera(50, 16 / 9, .5, 1200), eyes = new THREE.PerspectiveCamera(70, 16 / 9, .5, 1200);
+  chase.position.set(0, 4, 12); chase.lookAt(0, 2, -4); eyes.position.set(0, 1.3, -.6); eyes.updateMatrixWorld();
+  let outside = 0;
+  for (const [from, to] of [[chase, eyes], [eyes, chase]]) {
+    const glide = new CameraTransition(); glide.start(from, body);
+    for (let frame = 0; frame < 30; frame++) {
+      glide.update(to, body, frame ? 1 / 60 : 0);
+      const camera = glide.camera, bounds = new THREE.Box3().setFromObject(body), slope = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+      // (the body is hidden once the lens is all but inside it: see draw in rendering.js)
+      if (bounds.clone().expandByScalar(.2).containsPoint(camera.position)) continue;
+      outside++;
+      assert.ok(camera.near <= .1 + 1e-9 || camera.near * Math.hypot(1, slope, slope * camera.aspect) <= bounds.distanceToPoint(camera.position) + 1e-9);
+    }
+  }
+  assert.ok(outside > 20);
+  const glide = new CameraTransition(); glide.start(chase, body); glide.update(eyes, body, 0);
+  assert.equal(glide.camera.near, .5, 'clear of it, the wider plane');
+  // A wall can pull the lens in toward the body after the glide has placed it: fitted again, its corners still clear
+  const lens = glide.camera, bounds = new THREE.Box3().setFromObject(body), slope = Math.tan(THREE.MathUtils.degToRad(lens.fov) / 2);
+  lens.position.set(0, 1.8, 2.5); glide.fit();
+  assert.ok(lens.near < .5 && lens.near >= .1);
+  assert.ok(lens.near * Math.hypot(1, slope, slope * lens.aspect) <= bounds.distanceToPoint(lens.position) + 1e-9);
+  const projected = lens.projectionMatrix.clone(); lens.updateProjectionMatrix();
+  assert.deepEqual(lens.projectionMatrix.elements, projected.elements, 'and its projection with it');
+});
+
 test('reversing a glide starts from the current lens and follows movement and world rebasing', () => {
   const car = new THREE.Object3D(), source = new THREE.PerspectiveCamera(45), target = new THREE.PerspectiveCamera(70);
   source.position.set(0, 4, 7); target.position.set(0, 1.7, -1);

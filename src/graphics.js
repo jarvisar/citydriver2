@@ -30,12 +30,38 @@
 // trees, vehicles and tall posts cast: people, short street furniture and
 // facade trim (window frames, sills, courses), whose shadows are a texel or
 // two wide, do not (see SMALL_CASTERS in citydriver-world.js).
+//
+// The city is drawn in three tiers: furnished blocks round the car (`chunks`:
+// two cells out on High and Balanced, one on Smooth and Basic), then a ring
+// of skyline blocks `skyline` cells deep (windows and trim, no furniture),
+// then the far city (see city-far.js), merged into a draw a tile, out to
+// `view` meters. Past that nothing is drawn, and the haze has closed by then
+// (see PlayerFog): a nearer limit is a hazier day, never a wall.
+//
+// Draw calls are what the tiers cost, and a furnished block is 15 to 35 of
+// them against a skyline block's 6 and a far tile's 1. While fog hid
+// everything past 205 m (310 on High) most of the furnished blocks were built
+// and never seen. With the long view they all draw: High with three cells of
+// them drew twice what it had, so it has two, which still reaches further
+// than the fog let anyone see. Smooth and Basic have one: 160 to 320 m of
+// furniture, where the fog ended at 205.
 export const QUALITY_LEVELS = [
-  { id: 'high', label: 'High', summary: 'Full detail · sharp shadows', density: 1, shadowMap: 2048, shadowDistance: 100, shadowDetail: true, chunks: { behind: 3, ahead: 5 }, antialias: true, aoQuality: 'high' },
-  { id: 'balanced', label: 'Balanced', summary: '85% resolution · medium shadows', density: .85, shadowMap: 1536, shadowDistance: 80, shadowDetail: true, chunks: { behind: 2, ahead: 4 }, antialias: true, aoQuality: 'high' },
-  { id: 'smooth', label: 'Smooth', summary: '70% resolution · nearer shadows', density: .7, shadowMap: 1024, shadowDistance: 60, shadowDetail: false, chunks: { behind: 2, ahead: 4 }, antialias: true, aoQuality: 'low' },
-  { id: 'basic', label: 'Basic', summary: '50% resolution · near shadows · nearby detail', density: .5, shadowMap: 512, shadowDistance: 45, shadowDetail: false, chunks: { behind: 1, ahead: 3 }, antialias: false, aoQuality: 'low' },
+  { id: 'high', label: 'High', summary: 'Full detail · sharp shadows', density: 1, shadowMap: 2048, shadowDistance: 100, shadowDetail: true, chunks: { behind: 2, ahead: 4 }, skyline: 2, view: 6000, antialias: true, aoQuality: 'high' },
+  { id: 'balanced', label: 'Balanced', summary: '85% resolution · medium shadows', density: .85, shadowMap: 1536, shadowDistance: 80, shadowDetail: true, chunks: { behind: 2, ahead: 4 }, skyline: 1, view: 4000, antialias: true, aoQuality: 'high' },
+  { id: 'smooth', label: 'Smooth', summary: '70% resolution · nearer shadows · nearby detail', density: .7, shadowMap: 1024, shadowDistance: 60, shadowDetail: false, chunks: { behind: 1, ahead: 3 }, skyline: 1, view: 2000, antialias: true, aoQuality: 'low' },
+  { id: 'basic', label: 'Basic', summary: '50% resolution · near shadows · nearby detail', density: .5, shadowMap: 512, shadowDistance: 45, shadowDetail: false, chunks: { behind: 1, ahead: 3 }, skyline: 1, view: 1000, antialias: false, aoQuality: 'low' },
 ];
+// Below High a phone, a tablet or a standalone headset furnishes one cell out
+// at every level: draw calls are what they have least of, and a furnished
+// block that far off is a few pixels of lamp posts on their screens.
+export const MOBILE_CHUNKS = { behind: 1, ahead: 3 };
+// The view distance's settings, as the pause menu's slider has them: null is
+// Auto (the level's `view`, less on a phone or a standalone headset) and the
+// last is the whole city, with the sea beyond it.
+export const VIEW_DISTANCES = [null, 500, 1000, 2000, 4000, 6000];
+// Without a choice, a phone or tablet draws no further than this, and a
+// standalone headset (two eyes, a phone's chip) no further than that.
+export const MOBILE_VIEW = 3000, HEADSET_VIEW = 1500;
 // On a graphics card of its own (see dedicatedGpu) High's shadows reach to the
 // fog and stay sharper. A headset draws every frame twice and can look any
 // way: its shadows reach round the head (see fitSunShadowAround), and a
@@ -50,19 +76,20 @@ export const HEADSET_SHADOWS = {
 // shadows) and the share of each eye's framebuffer drawn (XRView.requestViewportScale).
 // .7 of each side is half the pixels, about a Quest's own resolution under the
 // 1.5 framebuffer scale. A standalone headset stops at Balanced, since High draws
-// half as far again for both eyes, and it starts one rung down. Smooth is left out
-// because in a headset it draws the same city as Balanced. A pinned level only
-// adapts the scale.
+// the whole city for both eyes, and it starts one rung down. Its ladder leaves
+// Smooth out: with a headset's own blocks, view and shadows, Smooth draws the
+// same city there as Balanced. On a graphics card Smooth is a rung, a cell
+// of furnished blocks less and half the view, before Basic's kilometer. A
+// pinned level only adapts the scale.
 export const HEADSET_LADDERS = {
   standalone: [['balanced', 1], ['balanced', .85], ['basic', .85], ['basic', .7]],
-  dedicated: [['high', 1], ['balanced', 1], ['balanced', .85], ['basic', .85], ['basic', .7]],
+  dedicated: [['high', 1], ['balanced', 1], ['balanced', .85], ['smooth', .85], ['basic', .85], ['basic', .7]],
 };
 const HEADSET_SCALES = [1, .85, .7];
 // The frame-rate cap's settings, as the pause menu's slider has them: null is
 // Auto (see frameCap) and 0 uncapped, which in a browser is the display's own
 // rate, the most requestAnimationFrame gives
 export const FRAME_CAPS = [null, 30, 60, 72, 90, 120, 144, 0];
-export const DEFAULT_FOG_DISTANCE = .25;
 // A headset's refresh rate when the player hasn't picked one, and the rate it
 // drops to if even the lowest rung can't hold it (see judgeHeadset)
 export const HEADSET_RATE = 90, HEADSET_FALLBACK_RATE = 72;
@@ -248,7 +275,9 @@ export class Graphics {
     // The default proved too slow here, so the next visit starts without it.
     this.aoDropped = stored.aoDropped === true;
     this.densityOverride = Number.isFinite(stored.density) && stored.density >= MIN_DENSITY && stored.density <= 1 ? stored.density : null;
-    this.fogDistance = Number.isFinite(stored.fogDistance) && stored.fogDistance >= 0 && stored.fogDistance <= 1 ? stored.fogDistance : DEFAULT_FOG_DISTANCE;
+    // The player's view distance in meters, null for none (Auto). Saves from
+    // when this was the fog's distance (a share of 310 m at most) hold none.
+    this.viewChoice = stored.viewDistance !== null && VIEW_DISTANCES.includes(stored.viewDistance) ? stored.viewDistance : null;
     // The player's frame-rate cap and headset refresh rate, null for none (Auto)
     this.capChoice = FRAME_CAPS.includes(stored.frameCap) ? stored.frameCap : null;
     this.rateChoice = Number.isFinite(stored.headsetRate) && stored.headsetRate > 0 ? stored.headsetRate : null;
@@ -267,8 +296,22 @@ export class Graphics {
   // On only because it is the default: the one thing the controller may take.
   get aoByDefault() { return this.aoVisit === null && this.aoChoice === null && this.ambientOcclusion; }
   get settings() {
-    return { ...QUALITY_LEVELS[this.level], ...this.shadows, density: this.densityOverride ?? QUALITY_LEVELS[this.level].density,
-      customDensity: this.densityOverride !== null, ambientOcclusion: this.ambientOcclusion, fogDistance: this.fogDistance };
+    return { ...QUALITY_LEVELS[this.level], ...this.shadows, chunks: this.chunks, density: this.densityOverride ?? QUALITY_LEVELS[this.level].density,
+      customDensity: this.densityOverride !== null, ambientOcclusion: this.ambientOcclusion, viewDistance: this.viewDistance, viewChoice: this.viewChoice };
+  }
+  // How many cells of furnished blocks (see MOBILE_CHUNKS)
+  get chunks() {
+    const level = QUALITY_LEVELS[this.level];
+    // (a standalone headset whose browser does not say it is one counts once it is in VR, as for its view and shadows)
+    return (this.mobile || (this.headset && !this.dedicated)) && level.id !== 'high' ? MOBILE_CHUNKS : level.chunks;
+  }
+  // How far the city is drawn (m): the player's choice, else the level's,
+  // nearer on a phone and nearer still in a standalone headset.
+  get viewDistance() {
+    if (this.viewChoice !== null) return this.viewChoice;
+    const view = QUALITY_LEVELS[this.level].view;
+    if (this.headset && !this.dedicated) return Math.min(view, HEADSET_VIEW);
+    return this.mobile ? Math.min(view, MOBILE_VIEW) : view;
   }
   // The level's shadow, sharpened on a dedicated card, lightened in a headset
   // (see HEADSET_SHADOWS): never more than the level's own. Below High a phone
@@ -297,7 +340,7 @@ export class Graphics {
   // AO is saved as the player's choice (null for none), never the default.
   save() {
     writeStored(this.storage, { mode: this.mode, level: QUALITY_LEVELS[this.page?.level ?? this.level].id, density: this.densityOverride, ambientOcclusion: this.aoChoice, aoDropped: this.aoDropped,
-      frameCap: this.capChoice, headsetRate: this.rateChoice, fogDistance: this.fogDistance });
+      frameCap: this.capChoice, headsetRate: this.rateChoice, viewDistance: this.viewChoice });
   }
 
   // The card drawing the game, as its own context names it (see gpuName): made
@@ -449,11 +492,13 @@ export class Graphics {
     return true;
   }
 
-  setFogDistance(distance) {
-    if (!Number.isFinite(distance)) return false;
-    this.fogDistance = Math.max(0, Math.min(1, distance));
+  // (a new distance is another amount to draw: measure again from here)
+  chooseViewDistance(distance) {
+    if (!VIEW_DISTANCES.includes(distance)) return false;
+    this.viewChoice = distance;
+    this.suspend();
     this.save();
-    this.announce('fog');
+    this.announce('view');
     return true;
   }
 

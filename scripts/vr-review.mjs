@@ -114,7 +114,9 @@ try {
   // A fare: stop in the lane by a waiting passenger, the camera behind along the street
   await page.evaluate(() => {
     const game = window.__citydriver, rider = game.taxi.customers.find(rider => rider.passengers === 1 && rider.id !== game.taxi.blockedPickup?.id) ?? game.taxi.customers[0];
-    const pose = game.nearestLanePose(rider.s, rider.u, game.vehicle.heading);
+    // (the lane on the rider's side: after that drive the cab can be square to this street, and the lane going the other way is outside the ring)
+    const [pose] = [0, Math.PI].map(turn => game.nearestLanePose(rider.s, rider.u, game.vehicle.heading + turn))
+      .sort((a, b) => Math.hypot(a.s - rider.s, a.u - rider.u) - Math.hypot(b.s - rider.s, b.u - rider.u));
     Object.assign(game.vehicle, { s: pose.s, u: pose.u, heading: pose.heading, speed: 0 }); game.vehicle.knock.x = game.vehicle.knock.z = game.vehicle.knock.spin = 0;
     game.rendering.snap();
   });

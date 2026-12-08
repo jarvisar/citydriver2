@@ -1,4 +1,4 @@
-name: Validate and deploy Citydriver
+name: Validate and deploy City Driver
 
 on:
   push:

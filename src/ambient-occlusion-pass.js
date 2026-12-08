@@ -70,14 +70,15 @@ export class AmbientOcclusion {
     this.quad = new FullScreenQuad(this.material);
     // Bound once: this runs over every visible object on every rendered frame.
     this.hideOverlay = object => {
-      if (!object.isMesh) return;
       // Background layers still draw; they just stay out of the AO prepass,
-      // which is a second pass over the whole scene's geometry.
+      // which is a second pass over the whole scene's geometry. A group so
+      // marked takes everything in it out.
       if (object.userData.ambientOcclusion === false) {
         this.hidden.push(object);
         object.visible = false;
         return;
       }
+      if (!object.isMesh) return;
       const material = object.material;
       if (Array.isArray(material) ? material.every(item => !item.depthWrite) : !material.depthWrite) {
         this.hidden.push(object);

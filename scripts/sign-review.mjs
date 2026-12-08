@@ -84,7 +84,7 @@ try {
         const v = g.vehicle;
         v.s = spot.s; v.u = spot.u; v.speed = 0; v.update(0, {});
         g.world.update(v.s, v.u);
-        while (g.world.pending.length || g.world.distantPending.length) g.world.update(v.s, v.u);
+        while (g.world.pending.length || g.world.distantPending.length) g.world.update(v.s, v.u); g.world.far.buildAll(); g.world.update(v.s, v.u);
         const r = g.rendering;
         r.setView(2); r.snap(); v.render(0, g.world.origin); r.update(v.car, 1, g.world.origin);
         r.scene.updateMatrixWorld(true);

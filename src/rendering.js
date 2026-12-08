@@ -66,8 +66,8 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   // vehicles, cameras and streamed blocks update their own dirty matrices.
   scene.matrixAutoUpdate = false;
   const carSilhouette = new CarSilhouette(scene);
-  const clouds = new SkyClouds(scene);
   const drivingFog = fogMaterials ? new PlayerFog('#c2e2db') : new THREE.Fog('#c2e2db', 100, 205);
+  const clouds = new SkyClouds(scene, drivingFog.isPlayerFog ? drivingFog : null);
   // The overhead views have no fog to see, but draw with the same one pushed
   // out of reach (to OUT_OF_REACH m). Three keys every program on whether the
   // scene has fog: without one the title compiled a second copy of every
@@ -85,7 +85,10 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   // before the camera's and the sun's passes walk it, with both their frustums.
   const cullers = new Set();
   scene.onBeforeRender = (renderer, scene, camera) => {
-    if (!cullers.size) return;
+    // (not in a pass that draws the scene again in one material, the soft
+    // shading's depth: it follows a render through the same lens, and a
+    // culler showing a mesh again would undo what that pass hides)
+    if (!cullers.size || scene.overrideMaterial) return;
     sun.shadow.updateMatrices(sun);
     const shadow = renderer.shadowMap.enabled && sun.castShadow ? sun.shadow.getFrustum() : null;
     for (const cull of cullers) cull(camera, shadow, scene.fog);
@@ -164,24 +167,27 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   let initialized = false; let view = touchScreen.matches ? 1 : 0; let viewHeight = views[view].height; let previousOrigin = 0;
   let weatherFog = null;
   const weatherSun = new THREE.Vector3();
-  const cityFog = { thirdNear: 190, thirdFar: 420 };
+  const cityFog = { thirdNear: 190, thirdFar: 420, visibility: 9500 };
   function updateFog() {
     // Overhead cameras turn distance fog into a wash across the top of the city.
     // Only perspective views need fog to conceal the distant streaming boundary.
     scene.fog = drivingFog;
-    if (!activeCamera().isPerspectiveCamera) { drivingFog.near = OUT_OF_REACH; drivingFog.far = 2 * OUT_OF_REACH; return; }
     const profile = weatherFog ?? cityFog;
     // Matching the sky exactly lets fully faded terrain disappear without a seam.
     scene.fog.color.copy(scene.background);
-    const settings = graphics.settings;
     if (drivingFog.isPlayerFog) {
-      drivingFog.setRange(profile.thirdNear, profile.thirdFar, settings.chunks.ahead >= 5, settings.fogDistance);
       if (followedCar) drivingFog.origin.copy(followedCar.position);
-    } else {
+      // (the weather's haze, drawn no further than the view distance: see PlayerFog)
+      if (activeCamera().isPerspectiveCamera) drivingFog.setHaze(profile.visibility, graphics.settings.viewDistance);
+      else drivingFog.clear(OUT_OF_REACH);
+      drivingFog.sun.copy(sunOffset).normalize();
+      drivingFog.update(renderer.outputColorSpace);
+    } else if (!activeCamera().isPerspectiveCamera) { drivingFog.near = OUT_OF_REACH; drivingFog.far = 2 * OUT_OF_REACH; return; }
+    else {
       drivingFog.far = Math.min(profile.thirdFar, 205);
       drivingFog.near = Math.min(profile.thirdNear, drivingFog.far * .5);
     }
-    fitFogDistance(activeCamera(), scene.fog);
+    if (activeCamera().isPerspectiveCamera) fitFogDistance(activeCamera(), scene.fog);
   }
   function resize() {
     const { width, height } = viewSize();
@@ -217,6 +223,7 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
         const open = thirdPerson.sight?.(eye, lens.position) ?? 1;
         lens.position.sub(eye).multiplyScalar(open).add(eye);
         thirdPerson.clampHeight(lens.position, thirdPerson.lid);
+        cameraTransition.fit();
         lens.updateMatrixWorld();
       }
     }
@@ -240,8 +247,11 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
     // render fade also keeps camera switches and lighting adjustments soft;
     // a paused redraw (dt=0) displays the selected conditions immediately.
     const blend = !weatherFog || dt <= 0 ? 1 : 1 - Math.exp(-Math.min(dt, 1) * 4);
-    weatherFog ??= { thirdNear: state.drivingFogNear, thirdFar: state.drivingFogFar };
+    weatherFog ??= { thirdNear: state.drivingFogNear, thirdFar: state.drivingFogFar, visibility: state.visibility };
     scene.background.lerp(state.background, blend);
+    if (drivingFog.isPlayerFog) { drivingFog.zenith.lerp(state.zenith, blend); drivingFog.glow.lerp(state.sunGlow, blend); }
+    // (by its logarithm: haze thickens evenly to the eye)
+    weatherFog.visibility *= (state.visibility / weatherFog.visibility) ** blend;
     clouds.setWeather(state, scene.background, blend, dt);
     weatherFog.thirdNear += (state.drivingFogNear - weatherFog.thirdNear) * blend;
     weatherFog.thirdFar += (state.drivingFogFar - weatherFog.thirdFar) * blend;
@@ -301,8 +311,7 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   function precompile(warmupObjects = []) {
     const warmup = new THREE.Group(), fog = scene.fog, lens = activeCamera(), pending = [];
     for (const object of [...warmupObjects, carSilhouette.warmup]) warmup.add(object);
-    const parallel = renderer.extensions.has('KHR_parallel_shader_compile'), skyVisible = clouds.group.visible, starsVisible = clouds.stars.visible;
-    clouds.group.visible = clouds.stars.visible = true;
+    const parallel = renderer.extensions.has('KHR_parallel_shader_compile'), showSky = clouds.reveal();
     try {
       scene.fog = drivingFog;
       for (const target of [scene, warmup]) {
@@ -310,7 +319,7 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
         if (parallel) pending.push(renderer.compileAsync(target, lens, scene));
         else renderer.compile(target, lens, scene);
       }
-    } finally { scene.fog = fog; clouds.group.visible = skyVisible; clouds.stars.visible = starsVisible; }
+    } finally { scene.fog = fog; showSky(); }
     precompileShadowPrograms(renderer, scene, [scene, warmup], lens);
     // Upload textures now too. Otherwise the 4096 px sign atlas and its mipmaps
     // upload in the first frame that shows a sign.
@@ -338,7 +347,9 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
         renderer.setViewport(0, 0, 1, 1); renderer.setScissor(0, 0, 1, 1); renderer.setScissorTest(true);
         // Allocate real shadow maps before the stand-ins sample them. A null
         // map binds a color fallback, which is invalid for a shadow sampler.
-        renderer.shadowMap.needsUpdate = true; renderer.render(scene, lens);
+        // (the whole sky too, whatever the weather now: its first draws as well)
+        const showSky = clouds.reveal();
+        try { renderer.shadowMap.needsUpdate = true; renderer.render(scene, lens); } finally { showSky(); }
         renderer.shadowMap.autoUpdate = renderer.shadowMap.needsUpdate = false;
         scene.traverseVisible(object => {
           if (!object.isLight) return;

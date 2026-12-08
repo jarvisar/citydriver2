@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import { CITY, cityCell, CITY_CELL, cityStyleDistrict } from './city.js';
 import { ROAD_LEVEL, PAVEMENT_LEVEL, WATER_LEVEL, DECK_UNDERSIDE, surfaceAt } from './city-route.js';
 import { HarbourBoats } from './city-boats.js';
+import { FarCity } from './city-far.js';
+import { CityLights, LAMP_HEAD } from './city-lights.js';
 import { FountainJets } from './fountain-jets.js';
 import { beachBall, BEACH_BALL } from './venue-props.js';
 import { Ducks } from './city-ducks.js';
@@ -54,13 +56,15 @@ const dryRoad = new THREE.Color('#666c70'), wetRoad = new THREE.Color('#424e58')
 const dayWindow = new THREE.Color().setRGB(.023, .032, .057), nightWindow = new THREE.Color(1, 1, 1);
 const GREENS = ['#63924d', '#80a85c', '#4f8054', '#93ab65'];
 const SIGNAL_GREEN = new THREE.Color('#62d996'), SIGNAL_AMBER = new THREE.Color('#ffd571'), SIGNAL_RED = new THREE.Color('#ed654b'), SIGNAL_OFF = new THREE.Color('#293538');
-// Distant chunks further than this many cells from the car are not drawn at all.
-const DISTANT_VISIBLE = 4;
+
 // A detailed chunk this near the car is built at once, whatever the frame
 // budget: a venue's grounds put colliders up to ~65 m beyond their own cell.
 // The ring a car crosses into starts a whole cell away, so there is time to
 // build it over several frames before it gets this close.
 const URGENT_REACH = 80;
+// Skyline chunks stay built this many cells past the ring they are drawn in
+// (see streamSkyline): one cell is the time to build the next row.
+const SKYLINE_KEEP = 1;
 // The static streets are cut into tiles this size, so the renderer can leave
 // out the tiles off screen instead of drawing the whole island every frame.
 const STATIC_TILE = CITY_CELL * 3;
@@ -96,7 +100,7 @@ const SHOP_GLOW = .8;
 function batchFlags(key, material, distant = false) {
   const flags = {
     castShadow: !key.startsWith('surface-') && !key.startsWith('public-water') && !['road', 'water', 'lit', 'signal-lens', 'detail-clock', 'glass', 'grass-fringe', 'distant-glass', 'distant-lit'].includes(key)
-      && !(distant && key.startsWith('tree-')),
+      && !(distant && (key.startsWith('tree-') || key.startsWith('boat'))),
     receiveShadow: !['lit', 'signal-lens', 'detail-clock'].includes(key), ambientOcclusion: true,
   };
   // (signs take the shade of what stands round them, but cast none, and
@@ -221,8 +225,20 @@ class Bodies extends Surface {
     return Type === Float32Array ? column.slice(0, this.size) : new Type(column.subarray(0, this.size));
   }
 }
-function finishBatchMesh(mesh, { castShadow, receiveShadow, ambientOcclusion }, structure) {
-  mesh.renderOrder = structure ? -2 : 0;
+// Where one flat thing lies on another a few centimeters under it, the depth
+// buffer can't tell them apart from far off, and the tie goes to whichever
+// is drawn later. So what lies on top is drawn after what it lies on: panes
+// after their walls, and a lot's slabs after the ground under them (the
+// streets' layers the same way: see buildStatic). Buildings still all draw
+// before the residents' mask at -1 (see createWalkerAlert).
+const PANES = /glass|(^|-)lit$/;
+function drawOrder(key, structure) {
+  const pane = PANES.test(key);
+  // (and a building's boxes, its frames, sills and trim, after the walls they stand out from)
+  return structure ? (pane ? -1.5 : key === 'solid' ? -1.75 : -2) : key.startsWith('surface-') ? 1 : pane ? .5 : 0;
+}
+function finishBatchMesh(mesh, { castShadow, receiveShadow, ambientOcclusion }, structure, key = '') {
+  mesh.renderOrder = drawOrder(key, structure);
   mesh.castShadow = castShadow; mesh.receiveShadow = receiveShadow;
   if (!ambientOcclusion) mesh.userData.ambientOcclusion = false;
   stableShadowDepth(mesh);
@@ -314,12 +330,14 @@ function* mergeBatchSteps(entries, east, start, small = () => false) {
   const position = new Float32Array(vertexCount * 3), normal = new Int16Array(vertexCount * 3), color = new Uint16Array(vertexCount * 3);
   const index = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
   let vertex = 0, next = 0;
-  const record = {}, wakeable = [];
+  // (and where each batch lies in it: its first corner and index, and how many of each an item has)
+  const record = {}, ranges = {}, wakeable = [];
   let shadowFrom;
   for (const [batchKey, { geometry, items }] of entries) {
     if (shadowFrom === undefined && small(batchKey)) shadowFrom = next;
     const matrices = record[batchKey] = new Float32Array(items.length * 16);
     const count = geometry.attributes.position.count, source = geometry.index?.array;
+    ranges[batchKey] = { vertex, each: count, index: next, eachIndex: source ? source.length : count };
     const p = vectors(geometry.attributes.position), n = vectors(geometry.attributes.normal), c = vectors(geometry.attributes.color);
     for (let k = 0; k < items.length; k++) {
       const item = items[k], matrix = cityItemMatrix(item, east, start, transform.matrix);
@@ -338,7 +356,7 @@ function* mergeBatchSteps(entries, east, start, small = () => false) {
   geometry.setAttribute('color', new THREE.BufferAttribute(color, 3, true));
   geometry.setIndex(new THREE.BufferAttribute(index, 1));
   const mesh = new THREE.Mesh(geometry, mergedMaterials.get(batches[0].material));
-  mesh.name = 'citydriver-merged'; mesh.userData.batches = record;
+  mesh.name = 'citydriver-merged'; mesh.userData.batches = record; mesh.userData.ranges = ranges;
   castFrom(mesh, shadowFrom);
   for (const render of wakeable) render.mesh = mesh;
   mesh.dispose = mergedDisposal(mesh);
@@ -412,14 +430,15 @@ function* renderBatchSteps(group, batches, east = 0, start = 0, distant = false)
       if (key === 'residents') setWalkerAppearance(mesh, i, item.appearance);
     }
     const flags = batchFlags(key, material, distant);
-    finishBatchMesh(mesh, flags, structure);
+    finishBatchMesh(mesh, flags, structure, key);
     if (flags.castShadow) castFrom(mesh, smallCaster(key) ? 0 : trimFrom === -1 ? undefined : trimFrom);
     group.add(mesh);
     yield;
   }
   for (const { keys, flags, structure } of merges.values()) {
     const mesh = yield* mergeBatchSteps(keys.map(key => [key, batches.get(key)]), east, start, flags.castShadow ? smallBatch : undefined);
-    group.add(finishBatchMesh(mesh, flags, structure));
+    // (batches merge only with others that cast as they do, so a lot's slabs with each other)
+    group.add(finishBatchMesh(mesh, flags, structure, keys.every(key => key.startsWith('surface-')) ? keys[0] : ''));
     yield;
   }
 }
@@ -864,10 +883,11 @@ export class CityChunk {
       }
       else if (piece.kind === 'lantern') { const lantern = this.prop('lantern', x, s); this.post(x, s, .2); this.knockable([lantern], [{ kind: 'lantern', geometry: cityAssets.lantern }]); }
       // A boat's hull in its own paint, like a parked car's shell, and the
-      // line to the quay of one moored alongside
-      else if (piece.kind === 'boat' && !this.distant) {
+      // line to the quay of one moored alongside. From afar the hull is in
+      // the props' material too, so a block's boats merge into one draw.
+      else if (piece.kind === 'boat') {
         const model = boatModels[piece.model];
-        this.item(`boat-paint-${piece.model}`, model.paint, this.materials.solid, [x, WATER_LEVEL, -s], [1, 1, 1], piece.paint, piece.yaw);
+        this.item(`boat-paint-${piece.model}`, model.paint, this.distant ? this.materials.props : this.materials.solid, [x, WATER_LEVEL, -s], [1, 1, 1], piece.paint, piece.yaw);
         this.item(`boat-${piece.model}`, model.detail, this.materials.props, [x, WATER_LEVEL, -s], [1, 1, 1], '#ffffff', piece.yaw);
       }
       else if (piece.kind === 'mooring') this.prop('mooring-line', x, s, piece.yaw, WATER_LEVEL, [piece.span / 1.45, 1, 1]);
@@ -996,7 +1016,7 @@ export class CityChunk {
       const point = head.clone().applyMatrix4(matrix);
       return { kind: key, x: point.x + this.east, y: point.y, z: point.z - this.start, ground: point.y - drop, yaw: Math.atan2(matrix.elements[8], matrix.elements[10]), item };
     });
-    this.features.lamps = [...lights('lamp', new THREE.Vector3(-1.75, 7.36, 0), 7.36), ...lights('lantern', new THREE.Vector3(0, LANTERN_HEIGHT, 0), LANTERN_HEIGHT)];
+    this.features.lamps = [...lights('lamp', LAMP_HEAD, LAMP_HEAD.y), ...lights('lantern', new THREE.Vector3(0, LANTERN_HEIGHT, 0), LANTERN_HEIGHT)];
     // The cell's building bodies are one flat-shaded mesh, with the edges of its thin paving
     faceSlabEdges(this); yield;
     if (!this.bodies.empty) {
@@ -1120,12 +1140,18 @@ export class CitydriverWorld {
     scene.add(this.staticGroup);
     this.buildStatic(); this.staticGroup.updateMatrix();
     this.distantGroup = new THREE.Group(); this.distantGroup.name = 'citydriver-distant-city'; this.distantGroup.matrixAutoUpdate = false;
+    // (soft shading is a couple of meters wide: on a block 300 m off and more it shows in no pixel, and drew the ring twice)
+    this.distantGroup.userData.ambientOcclusion = false;
     scene.add(this.distantGroup);
     this.distant = new Map(); this.distantPending = [];
+    // Past the skyline, the far city (see city-far.js), and the lights of the whole of it by night
+    this.far = new FarCity(this, scene); this.lights = new CityLights(this, scene);
     // Detailed chunks the car has left, kept out of the scene for a while, and
     // the ones built ahead of it: crossing back over a cell edge, or into the
     // cell it was heading for, needs no build at all
     this.spare = new Map(); this.prefetching = null;
+    // The skyline chunk being built in the frame budget, and the cells whose lit windows the lights have read
+    this.distantBuilding = null; this.litCells = new Set();
     this.shadowDetail = true;
     for (let ix = CITY.ix0; ix <= CITY.ix1; ix++) for (let iz = CITY.iz0; iz <= CITY.iz1; iz++) this.distantPending.push({ ix, iz, key: `${ix},${iz}` });
   }
@@ -1259,11 +1285,13 @@ export class CitydriverWorld {
   buildStatic() {
     const ground = new Surface(), roads = new Surface(), paths = new Surface(), water = new Surface(), walls = new Surface();
     // The big surfaces are tiled (see STATIC_TILE); paths and water are small
-    const add = (surface, material, { castShadow = false, receiveShadow = true, ambientOcclusion = true, name = 'static', tiled = false } = {}) => {
+    // (`order`: the roads and the paths lie on the land and the lawns, and
+    // draw after them: see drawOrder)
+    const add = (surface, material, { castShadow = false, receiveShadow = true, ambientOcclusion = true, name = 'static', tiled = false, order = 0 } = {}) => {
       if (surface.empty) return null;
       const meshes = (tiled ? surface.tiles(STATIC_TILE) : [surface.build()]).map(geometry => {
         const mesh = new THREE.Mesh(geometry, material);
-        mesh.name = `citydriver-${name}`; mesh.castShadow = castShadow; mesh.receiveShadow = receiveShadow;
+        mesh.name = `citydriver-${name}`; mesh.castShadow = castShadow; mesh.receiveShadow = receiveShadow; mesh.renderOrder = order;
         if (!ambientOcclusion) mesh.userData.ambientOcclusion = false;
         stableShadowDepth(mesh); mesh.matrixAutoUpdate = false; mesh.updateMatrix();
         this.staticGroup.add(mesh);
@@ -1273,8 +1301,8 @@ export class CitydriverWorld {
     };
     buildStreetSurfaces({ ground, roads, paths, water, walls }, this.nav, this.bridges);
     add(ground, this.materials.ground, { name: 'ground', tiled: true });
-    add(roads, this.materials.road, { name: 'roads', tiled: true });
-    add(paths, this.materials.ground, { name: 'paths' });
+    add(roads, this.materials.road, { name: 'roads', tiled: true, order: 1 });
+    add(paths, this.materials.ground, { name: 'paths', order: 1 });
     this.waterMesh = add(water, this.materials.water, { name: 'water', ambientOcclusion: false });
     add(walls, this.materials.ground, { name: 'walls', castShadow: true, tiled: true });
   }
@@ -1282,15 +1310,19 @@ export class CitydriverWorld {
   // screen can say which it is building)
   update(s, u, { budgetMs = Infinity, skyline = true } = {}) {
     const deadline = performance.now() + budgetMs;
+    // (in a frame's budget one chunk or far tile is drawn for the first time, at most: see skylineShown)
+    this.reveals = Number.isFinite(budgetMs) ? 1 : Infinity;
     const cell = cityCell(s, u), window = residentWindow();
     const radius = window.ahead >= 5 ? 3 : window.ahead >= 4 ? 2 : 1;
+    // (skyline blocks are drawn this many cells out, and the far city beyond)
+    const near = radius + window.skyline;
     this.track(s, u);
-    if (this.center !== cell.key || this.radius !== radius) {
+    if (this.center !== cell.key || this.radius !== radius || this.near !== near) {
       // After a jump (the first frame, a reset, a new route) the whole
       // collision neighborhood is built before the car moves
       const last = this.centerCell;
       this.jumped = !last || Math.max(Math.abs(last.ix - cell.ix), Math.abs(last.iz - cell.iz)) > 1;
-      this.center = cell.key; this.centerCell = cell; this.radius = radius;
+      this.center = cell.key; this.centerCell = cell; this.radius = radius; this.near = near;
       for (const [key, chunk] of this.chunks) {
         if (Math.abs(chunk.ix - cell.ix) > radius || Math.abs(chunk.iz - cell.iz) > radius) {
           this.chunks.delete(key); chunk.group.removeFromParent(); this.spare.set(key, chunk);
@@ -1300,8 +1332,9 @@ export class CitydriverWorld {
       for (let ix = cell.ix - radius; ix <= cell.ix + radius; ix++) for (let iz = cell.iz - radius; iz <= cell.iz + radius; iz++) {
         const key = `${ix},${iz}`;
         if (!this.inCity(ix, iz) || this.chunks.has(key)) continue;
+        // (one kept from before is back as it was: one built ahead has yet to be drawn, and waits its turn below)
         const spare = this.spare.get(key);
-        if (spare) { this.spare.delete(key); this.place(spare); continue; }
+        if (spare?.drawn) { this.spare.delete(key); this.place(spare); continue; }
         this.pending.push({ ix, iz, key, distance: Math.max(Math.abs(ix - cell.ix), Math.abs(iz - cell.iz)), gap: this.gap(ix, iz, s, u) });
       }
       this.pending.sort((a, b) => a.distance - b.distance || a.gap - b.gap || a.iz - b.iz || a.ix - b.ix);
@@ -1315,42 +1348,65 @@ export class CitydriverWorld {
       const ahead = this.prefetching;
       if (ahead && !this.pending.some(next => next.key === ahead.index) && !this.prefetchable(ahead.ix, ahead.iz)) { ahead.dispose(); this.prefetching = null; }
       this.trimSpare(s, u);
+      this.streamSkyline(cell, near);
       // The skyline fills in from the car outward, and is only drawn where the fog can show it
       this.distantPending.sort((a, b) => Math.hypot(a.ix - cell.ix, a.iz - cell.iz) - Math.hypot(b.ix - cell.ix, b.iz - cell.iz));
-      for (const chunk of this.distant.values()) this.showDistant(chunk, !this.chunks.has(chunk.index) && Math.max(Math.abs(chunk.ix - cell.ix), Math.abs(chunk.iz - cell.iz)) <= radius + DISTANT_VISIBLE);
+      // (what is out of the ring now goes at once; one to be shown for the first time waits for revealSkyline)
+      for (const chunk of this.distant.values()) this.showDistant(chunk, this.skylineShown(chunk, false));
     }
     let built = 0;
     // A chunk the car is about to reach is built now, whatever the budget
     for (let i = 0; i < this.pending.length; i++) {
       const next = this.pending[i];
       if (next.distance > 1 || !(this.jumped || this.gap(next.ix, next.iz, s, u) < URGENT_REACH)) continue;
-      const chunk = this.claim(next.key) ?? new CityChunk(this, next.ix, next.iz, false, true);
-      chunk.buildUntil();
+      const chunk = this.spare.get(next.key) ?? this.claim(next.key) ?? new CityChunk(this, next.ix, next.iz, false, true);
+      this.spare.delete(next.key); chunk.buildUntil();
       this.pending.splice(i--, 1); this.place(chunk); built++;
+      // (it is the frame's first draw, if it has not been drawn before: nothing else is shown for the first time with it)
+      if (chunk.fresh === 1) this.reveals--;
     }
     this.jumped = false;
-    // and the rest nearest first, within the budget
-    while (this.pending.length) {
-      const next = this.pending[0];
+    // and the rest nearest first, within the budget. A chunk built ahead, or
+    // built just now, goes in as it is in a frame of its own: a cell crossed
+    // brings a row of them, each a megabyte or two of buffers the graphics
+    // card gets in its first render (see cull). Until its turn it waits
+    // among the spare chunks, its skyline chunk standing, and the building
+    // goes on to the next.
+    for (let at = 0; at < this.pending.length;) {
+      const next = this.pending[at];
       if (built > 0 && performance.now() >= deadline) break;
-      if (this.building?.index !== next.key) {
-        const started = this.claim(next.key);
-        this.building?.dispose(); this.building = started ?? new CityChunk(this, next.ix, next.iz, false, true);
+      let chunk = this.spare.get(next.key);
+      if (!chunk) {
+        if (this.building?.index !== next.key) {
+          const started = this.claim(next.key);
+          this.building?.dispose(); this.building = started ?? new CityChunk(this, next.ix, next.iz, false, true);
+        }
+        if (!this.building.buildUntil(deadline)) break;
+        chunk = this.building; this.building = null;
+        this.spare.set(next.key, chunk);
       }
-      if (!this.building.buildUntil(deadline)) break;
-      this.pending.shift();
-      const chunk = this.building; this.building = null;
+      if (this.reveals <= 0) { at++; continue; }
+      this.reveals--; this.spare.delete(next.key); this.pending.splice(at, 1);
       this.place(chunk); built++;
     }
     // then, in what time is left, the chunks the car is heading for
     if (!this.pending.length && Number.isFinite(budgetMs)) this.prefetch(s, u, deadline);
-    while (skyline && this.distantPending.length && (!Number.isFinite(budgetMs) || performance.now() < deadline)) {
-      const next = this.distantPending.shift();
-      const chunk = new CityChunk(this, next.ix, next.iz, true);
+    // (in steps within the budget, as the detailed chunks are: one the ring
+    // is coming to is built while driving, see streamSkyline)
+    while (skyline && (this.distantBuilding || this.distantPending.length) && (!Number.isFinite(budgetMs) || performance.now() < deadline)) {
+      if (!this.distantBuilding) { const next = this.distantPending.shift(); this.distantBuilding = new CityChunk(this, next.ix, next.iz, true, true); }
+      if (!this.distantBuilding.buildUntil(Number.isFinite(budgetMs) ? deadline : Infinity)) break;
+      const chunk = this.distantBuilding; this.distantBuilding = null;
       chunk.group.position.set(chunk.east, 0, -chunk.start); chunk.group.updateMatrix();
-      this.distant.set(next.key, chunk);
-      this.showDistant(chunk, !this.chunks.has(next.key) && Math.max(Math.abs(chunk.ix - cell.ix), Math.abs(chunk.iz - cell.iz)) <= radius + DISTANT_VISIBLE);
+      this.distant.set(chunk.index, chunk);
+      this.far.add(chunk);
+      // (its lit windows are the lights' from the first time it is built)
+      if (!this.litCells.has(chunk.index)) { this.litCells.add(chunk.index); this.lights.add(chunk); }
+      this.showDistant(chunk, this.skylineShown(chunk, false));
     }
+    this.revealSkyline();
+    this.far.update(cell, near, deadline);
+    if (this.farRevision !== this.far.revision) { this.farRevision = this.far.revision; this.streamSkyline(cell, near); }
   }
   // How far a point is from a cell's square
   gap(ix, iz, s, u) {
@@ -1362,7 +1418,70 @@ export class CitydriverWorld {
     chunk.group.position.set(chunk.east, 0, -chunk.start); chunk.group.updateMatrix();
     chunk.group.visible = true; applyShadowDetail(chunk.group, this.shadowDetail);
     this.chunks.set(chunk.index, chunk); this.scene.add(chunk.group);
+    // (its buffers go to the graphics card in its first render, wherever the lens points: see cull)
+    if (!chunk.drawn) { chunk.drawn = true; chunk.fresh = 1; }
     const distant = this.distant.get(chunk.index); if (distant) this.showDistant(distant, false);
+    // (the far city drew its cell, if its skyline chunk was not built yet)
+    else this.far.stale = true;
+  }
+  // Skyline chunks are kept only within SKYLINE_KEEP cells of their ring,
+  // once the far city has their cells: the rest were a hundred megabytes of
+  // buffers that nothing draws. One the ring is coming to is built again in
+  // the frame budget, and the far city goes on drawing its cell until then.
+  streamSkyline(cell, near) {
+    const keep = near + SKYLINE_KEEP, off = at => Math.max(Math.abs(at.ix - cell.ix), Math.abs(at.iz - cell.iz));
+    for (const [key, chunk] of this.distant) {
+      if (off(chunk) <= keep || !this.far.has(chunk.ix, chunk.iz)) continue;
+      this.distant.delete(key); this.far.remove(chunk); chunk.dispose();
+    }
+    const building = this.distantBuilding;
+    if (building && off(building) > keep && this.far.has(building.ix, building.iz)) { building.dispose(); this.distantBuilding = null; }
+    this.distantPending = this.distantPending.filter(next => off(next) <= keep || !this.far.has(next.ix, next.iz));
+    const waiting = new Set(this.distantPending.map(next => next.key));
+    for (let ix = cell.ix - keep; ix <= cell.ix + keep; ix++) for (let iz = cell.iz - keep; iz <= cell.iz + keep; iz++) {
+      const key = `${ix},${iz}`;
+      if (this.inCity(ix, iz) && !this.distant.has(key) && !waiting.has(key) && this.distantBuilding?.index !== key) this.distantPending.push({ ix, iz, key });
+    }
+  }
+  // A skyline chunk is drawn where no detailed chunk is, within the ring of
+  // them round the car. Past it is the far city's, which builds in the first
+  // seconds, nearest first: until a tile is built there are only its streets.
+  // (Standing in for it with skyline chunks drew every one in view, about
+  // 1,400 draws a frame for as long as the building took: ten seconds on a
+  // phone.)
+  //
+  // A chunk's buffers go to the graphics card the first time the renderer
+  // comes to it, a few hundred kilobytes each, and a cell crossed brings a
+  // row of them into the ring. So one is shown for the first time a frame
+  // (the far city draws the others' cells meanwhile), unculled for that one
+  // render (`fresh`, see cull) so it is then and not when the lens first
+  // turns to a row of them. Which one is revealSkyline's to say (`reveal`
+  // false leaves a chunk not yet drawn for it): after the frame's detailed
+  // chunks, and the nearest first. Asked in the order the chunks were made,
+  // one four cells behind the car took the frame's first draw from a row
+  // of furnished blocks ready ahead of it.
+  skylineShown(chunk, reveal = true) {
+    if (this.chunks.has(chunk.index)) return false;
+    const cell = this.centerCell;
+    if (Math.max(Math.abs(chunk.ix - cell.ix), Math.abs(chunk.iz - cell.iz)) > this.near) return false;
+    if (chunk.drawn) return true;
+    // (with no budget everything is shown at once: the loading screen, tests and kits)
+    if (this.reveals !== Infinity && (!reveal || this.reveals <= 0)) { this.unshown = true; this.far.stale = true; return false; }
+    this.reveals--; chunk.drawn = true; chunk.fresh = 1;
+    return true;
+  }
+  // The nearest skyline chunk waiting to be shown for the first time, if the frame has a first draw left
+  revealSkyline() {
+    if (!this.unshown || this.reveals <= 0) return;
+    const cell = this.centerCell;
+    let best = null, gap = Infinity;
+    for (const chunk of this.distant.values()) {
+      if (chunk.drawn || this.chunks.has(chunk.index) || Math.max(Math.abs(chunk.ix - cell.ix), Math.abs(chunk.iz - cell.iz)) > this.near) continue;
+      const d = Math.hypot(chunk.ix - cell.ix, chunk.iz - cell.iz);
+      if (d < gap) { best = chunk; gap = d; }
+    }
+    this.unshown = Boolean(best);
+    if (best) { this.showDistant(best, this.skylineShown(best)); this.far.stale = true; }
   }
   // A skyline chunk out of range or under a detailed chunk leaves the scene,
   // so the renderer does not walk its meshes every frame
@@ -1399,7 +1518,9 @@ export class CitydriverWorld {
     const cell = this.centerCell;
     const spares = [...this.spare.values()].map(chunk => ({ chunk, gap: this.gap(chunk.ix, chunk.iz, s, u) })).sort((a, b) => a.gap - b.gap);
     spares.forEach(({ chunk }, i) => {
-      if (i < this.spareLimit && Math.max(Math.abs(chunk.ix - cell.ix), Math.abs(chunk.iz - cell.iz)) <= this.radius + 2) return;
+      const off = Math.max(Math.abs(chunk.ix - cell.ix), Math.abs(chunk.iz - cell.iz));
+      // (one inside the square is waiting its turn to be placed)
+      if (off <= this.radius || (i < this.spareLimit && off <= this.radius + 2)) return;
       this.spare.delete(chunk.index); chunk.dispose();
     });
   }
@@ -1443,8 +1564,27 @@ export class CitydriverWorld {
       return (view.intersectsSphere(cullSphere) && (!fog?.isPlayerFog || fog.intersectsSphere(cullSphere)))
         || Boolean(shadow?.intersectsSphere(cullSphere));
     };
-    for (const chunk of this.chunks.values()) chunk.group.visible = seen(chunk);
-    for (const chunk of this.distant.values()) if (chunk.group.parent) chunk.group.visible = seen(chunk);
+    // A chunk in the scene for the first time goes through this one render
+    // with no mesh of it culled, and is culled as the rest from the next. The
+    // renderer sends a mesh's buffers to the graphics card when it first
+    // comes to it: that is now, a megabyte or so as each chunk is placed,
+    // behind the loading screen for the first of them. Left to the lens,
+    // every chunk behind the car went up in the frame it first turned round
+    // (21 MB at once, with the long view: the fog used to keep most of them
+    // undrawn).
+    const fresh = chunk => {
+      if (chunk.fresh === 1) {
+        chunk.fresh = chunk.group.children.filter(mesh => mesh.frustumCulled);
+        for (const mesh of chunk.fresh) mesh.frustumCulled = false;
+        chunk.group.visible = true;
+        return true;
+      }
+      if (chunk.fresh) { for (const mesh of chunk.fresh) mesh.frustumCulled = true; chunk.fresh = null; }
+      return false;
+    };
+    for (const chunk of this.chunks.values()) if (!fresh(chunk)) chunk.group.visible = seen(chunk);
+    for (const chunk of this.distant.values()) if (chunk.group.parent && !fresh(chunk)) chunk.group.visible = seen(chunk);
+    this.far.cull(view, fog);
   }
   setWindowGlow(amount) {
     const glow = Math.max(0, Math.min(1, amount));
@@ -1479,7 +1619,7 @@ export class CitydriverWorld {
   }
   animate(time, signalTime = time, camera = null, contacts = null) {
     this.materials.water.userData.time.value = time;
-    this.harbour.update(time, camera);
+    this.harbour.update(time, camera, this.scene.fog?.reach);
     this.fountainJets.update(time, this.chunks.values(), camera, this.origin);
     this.ducks.update(time, camera, this.origin);
     // (where people can stand, shoved, diving or walking back, and where the taxi's fares wait)
@@ -1508,14 +1648,16 @@ export class CitydriverWorld {
       const mesh = new THREE.InstancedMesh(boxGeometry, material, 1);
       mesh.setColorAt(0, tint.setRGB(1, 1, 1));
       return mesh;
-    }), ...this.fountainJets.warmupObjects(), ...this.ducks.warmupObjects()];
+    }), ...this.fountainJets.warmupObjects(), ...this.ducks.warmupObjects(), ...this.far.warmupObjects(), ...this.lights.warmupObjects()];
   }
   dispose() {
     for (const chunk of this.chunks.values()) chunk.dispose(); this.chunks.clear(); this.pending = [];
     for (const chunk of this.spare.values()) chunk.dispose(); this.spare.clear();
     this.building?.dispose(); this.building = null; this.prefetching?.dispose(); this.prefetching = null;
     for (const chunk of this.distant.values()) chunk.dispose(); this.distant.clear(); this.distantPending = [];
+    this.distantBuilding?.dispose(); this.distantBuilding = null;
     this.distantGroup.removeFromParent(); this.harbour.dispose(); this.fountainJets.dispose(); this.ducks.dispose(); this.busStops.dispose();
+    this.far.dispose(); this.lights.dispose();
     for (const mesh of this.staticGroup.children) if (!mesh.isInstancedMesh) mesh.geometry.dispose(); else mesh.dispose();
     this.staticGroup.removeFromParent();
     for (const material of Object.values(this.materials)) { material.map?.dispose(); material.dispose(); }

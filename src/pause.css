@@ -147,7 +147,7 @@ body:not([data-mode=free]) .pause-panel :is(#autodrive, #traffic) { display: non
    other columns they are already last in theirs. */
 .pause-settings .notebook-panel { order: 1; }
 .pause-settings > .controller-hint { order: 2; }
-/* The last row, under every column: Install Citydriver (web only) and Buy
+/* The last row, under every column: Install City Driver (web only) and Buy
    me a coffee, the link sized like the install button. */
 .pause-settings > .pause-links { order: 3; display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 12px; }
 /* (the install instructions wrap onto a line of their own under both) */

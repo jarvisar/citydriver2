@@ -184,7 +184,7 @@ CARS.demolition = { ...CARS.rig, name: 'Demolition truck', job: 'demolition', pa
 // The wheeled fleet, which the handling is built for, and the garage, which
 // has the flying machines too. Neither has the demolition truck, a copy of the Truck.
 export const CAR_IDS = Object.keys(CARS).filter(id => !CARS[id].flies && !CARS[id].job);
-// Citydriver 1's wagons, one per old route, and the plain Default card are
+// City Driver 1's wagons, one per old route, and the plain Default card are
 // near copies of the Surf Wagon. They still drive (the handling and audio
 // tests use the Default as their baseline) but the garage leaves them out.
 const RETIRED = new Set(['auto', 'desert', 'snow', 'jungle', 'plains', 'city']);
@@ -221,7 +221,7 @@ export const garageGroup = id => {
   return entry.taxi ? 'cab' : entry.flies ? 'air' : ['special', 'formula'].includes(entry.kind) ? 'special' : 'car';
 };
 export const DEFAULT_CAR = 'auto';
-// What a new player has: the Taxi for shifts, and Citydriver 1's Surf Wagon
+// What a new player has: the Taxi for shifts, and City Driver 1's Surf Wagon
 // for free drive. Free drive used to start in the cab, with fares waiting all
 // round it, which read as a taxi shift that hadn't been asked for.
 export const STARTING_CAB = 'taxi', STARTING_CAR = 'coast';

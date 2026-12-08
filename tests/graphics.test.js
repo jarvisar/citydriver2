@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEDICATED_HIGH_SHADOWS, FRAME_CAPS, Graphics, HEADSET_LADDERS, HEADSET_RATE, HEADSET_SHADOWS, QUALITY_LEVELS, dedicatedGpu, detectLevel, gpuName, headsetBrowser, levelIndex, renderScale } from '../src/graphics.js';
+import { DEDICATED_HIGH_SHADOWS, FRAME_CAPS, Graphics, HEADSET_LADDERS, HEADSET_RATE, HEADSET_SHADOWS, HEADSET_VIEW, MOBILE_CHUNKS, MOBILE_VIEW, QUALITY_LEVELS, VIEW_DISTANCES, dedicatedGpu, detectLevel, gpuName, headsetBrowser, levelIndex, renderScale } from '../src/graphics.js';
 
 function memoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial));
@@ -47,12 +47,88 @@ test('quality levels get cheaper in every dimension, from high down to basic', (
     assert.ok(Number(level.shadowDetail) <= Number(previous.shadowDetail), `${level.id} shadow casters`);
     assert.ok(level.chunks.behind <= previous.chunks.behind, `${level.id} chunks behind`);
     assert.ok(level.chunks.ahead <= previous.chunks.ahead, `${level.id} chunks ahead`);
+    assert.ok(level.skyline <= previous.skyline && level.skyline >= 1, `${level.id} skyline ring`);
+    assert.ok(level.view < previous.view, `${level.id} view distance`);
     assert.ok(Number(level.antialias) <= Number(previous.antialias), `${level.id} antialiasing`);
     assert.ok(AO_COST[level.aoQuality] <= AO_COST[previous.aoQuality], `${level.id} AO budget`);
   }
   // The top level must draw everything, at the density the display asks for.
   assert.deepEqual({ ...QUALITY_LEVELS[0], id: undefined, label: undefined, summary: undefined },
-    { id: undefined, label: undefined, summary: undefined, density: 1, shadowMap: 2048, shadowDistance: 100, shadowDetail: true, chunks: { behind: 3, ahead: 5 }, antialias: true, aoQuality: 'high' });
+    { id: undefined, label: undefined, summary: undefined, density: 1, shadowMap: 2048, shadowDistance: 100, shadowDetail: true, chunks: { behind: 2, ahead: 4 }, skyline: 2, view: 6000, antialias: true, aoQuality: 'high' });
+  // (the whole city: the island is 3.6 km from corner to corner)
+  assert.ok(QUALITY_LEVELS[0].view === VIEW_DISTANCES.at(-1) && QUALITY_LEVELS[0].view > 3600);
+});
+
+test('a phone furnishes one cell of blocks below High, and a computer what its level says', () => {
+  for (const level of QUALITY_LEVELS) {
+    const desktop = graphicsAt(levelIndex(level.id), { mobile: false }), phone = graphicsAt(levelIndex(level.id), { mobile: true });
+    assert.deepEqual(desktop.settings.chunks, level.chunks);
+    assert.deepEqual(phone.settings.chunks, level.id === 'high' ? level.chunks : MOBILE_CHUNKS);
+    assert.ok(phone.settings.chunks.ahead <= desktop.settings.chunks.ahead);
+    assert.equal(phone.settings.skyline, level.skyline);
+  }
+  // (a standalone headset's ladder stops at Balanced: one cell of furnished blocks for both eyes)
+  const headset = graphicsAt(1, { mobile: true });
+  headset.setHeadset(true, { frameRate: 72 });
+  assert.deepEqual(headset.settings.chunks, MOBILE_CHUNKS);
+  // (and one whose browser does not say what it is, once it is in VR: as its view and shadows go)
+  const unnamed = graphicsAt(1, { mobile: false });
+  assert.deepEqual(unnamed.settings.chunks, QUALITY_LEVELS[1].chunks);
+  unnamed.setHeadset(true, { frameRate: 72 });
+  assert.deepEqual(unnamed.settings.chunks, MOBILE_CHUNKS);
+  assert.equal(unnamed.viewDistance, HEADSET_VIEW);
+  unnamed.setHeadset(false);
+  assert.deepEqual(unnamed.settings.chunks, QUALITY_LEVELS[1].chunks);
+  // A headset on a PC's card keeps its level's blocks, and steps down through Smooth
+  const card = capableAt(1, { mobile: false });
+  card.setHeadset(true, { frameRate: 90 });
+  assert.deepEqual(card.settings.chunks, QUALITY_LEVELS[levelIndex(card.levelId)].chunks);
+  assert.deepEqual(HEADSET_LADDERS.dedicated.map(([id]) => id), ['high', 'balanced', 'balanced', 'smooth', 'basic', 'basic']);
+  assert.ok(!HEADSET_LADDERS.standalone.some(([id]) => id === 'smooth' || id === 'high'));
+});
+
+test('the view distance follows the level and the device until the player chooses one', () => {
+  for (const level of QUALITY_LEVELS) {
+    const desktop = graphicsAt(levelIndex(level.id), { mobile: false }), phone = graphicsAt(levelIndex(level.id), { mobile: true });
+    assert.equal(desktop.viewDistance, level.view);
+    assert.equal(desktop.settings.viewDistance, level.view); assert.equal(desktop.settings.viewChoice, null);
+    assert.equal(phone.viewDistance, Math.min(level.view, MOBILE_VIEW), 'a phone draws no further than its limit');
+  }
+  // A standalone headset draws less far, and one on a graphics card of its own as far as the page
+  const standalone = graphicsAt(0, { mobile: true });
+  standalone.setHeadset(true, { frameRate: 72 });
+  assert.ok(standalone.viewDistance <= HEADSET_VIEW);
+  standalone.setHeadset(false);
+  assert.equal(standalone.viewDistance, MOBILE_VIEW);
+  const tethered = capableAt(0, { mobile: false });
+  tethered.setHeadset(true, { frameRate: 90 });
+  assert.equal(tethered.viewDistance, QUALITY_LEVELS[levelIndex(tethered.levelId)].view);
+  // A choice stands on every device and level, in a headset too, and is saved
+  for (const choice of VIEW_DISTANCES.slice(1)) for (const mobile of [false, true]) {
+    const storage = memoryStorage(), graphics = new Graphics({ storage, detect: () => 3, mobile });
+    const heard = [];
+    graphics.onChange((settings, reason) => heard.push([reason, settings.viewDistance]));
+    assert.equal(graphics.chooseViewDistance(choice), true);
+    assert.deepEqual(heard, [['view', choice]]);
+    assert.equal(stored(storage).viewDistance, choice);
+    graphics.setMode('high'); assert.equal(graphics.viewDistance, choice);
+    graphics.setHeadset(true, { frameRate: 72 }); assert.equal(graphics.viewDistance, choice);
+    const again = new Graphics({ storage, detect: () => 0, mobile });
+    assert.equal(again.viewDistance, choice); assert.equal(again.settings.viewChoice, choice);
+    // and Auto gives the choice up
+    assert.equal(again.chooseViewDistance(null), true);
+    assert.equal(stored(storage).viewDistance, null);
+    assert.equal(new Graphics({ storage, detect: () => 3, mobile: false }).viewDistance, QUALITY_LEVELS[levelIndex(again.levelId)].view);
+  }
+  const graphics = graphicsAt(0, { mobile: false });
+  for (const bad of [0, 750, -1, NaN, '2000', undefined]) assert.equal(graphics.chooseViewDistance(bad), false);
+  assert.equal(graphics.viewDistance, QUALITY_LEVELS[0].view);
+  // A save from when the setting was the fog's distance, or a malformed one, holds no choice
+  for (const old of [{ fogDistance: 1 }, { fogDistance: .25, viewDistance: 300 }, { viewDistance: 'far' }, { viewDistance: null }]) {
+    const restored = new Graphics({ storage: memoryStorage({ 'citydriver.graphics': JSON.stringify({ mode: 'balanced', ...old }) }), detect: () => 0, mobile: false });
+    assert.equal(restored.settings.viewChoice, null);
+    assert.equal(restored.viewDistance, QUALITY_LEVELS[levelIndex('balanced')].view);
+  }
 });
 
 test('every level removes pixels, on a 1x panel as much as on a dense one', () => {
@@ -202,7 +278,7 @@ test('a chosen level is pinned, adapts to nothing, and is remembered', () => {
   assert.equal(graphics.levelId, 'high');
   new Device(graphics, 8).run(120);
   assert.equal(graphics.levelId, 'high', 'a pinned level stays pinned');
-  assert.deepEqual(stored(storage), { mode: 'high', level: 'high', density: null, ambientOcclusion: null, aoDropped: false, frameCap: null, headsetRate: null, fogDistance: .25 });
+  assert.deepEqual(stored(storage), { mode: 'high', level: 'high', density: null, ambientOcclusion: null, aoDropped: false, frameCap: null, headsetRate: null, viewDistance: null });
 
   const next = new Graphics({ storage, detect: () => levelIndex('basic') });
   assert.equal(next.mode, 'high');
@@ -217,7 +293,7 @@ test('auto remembers the level it settled on so the next visit starts there', ()
   const graphics = new Graphics({ storage, detect: () => levelIndex('high') });
   new Device(graphics, [22, 31, 43, 61]).run(60);
   assert.equal(graphics.levelId, 'basic');
-  assert.deepEqual(stored(storage), { mode: 'auto', level: 'basic', density: null, ambientOcclusion: null, aoDropped: false, frameCap: null, headsetRate: null, fogDistance: .25 }, 'no AO choice is saved as none');
+  assert.deepEqual(stored(storage), { mode: 'auto', level: 'basic', density: null, ambientOcclusion: null, aoDropped: false, frameCap: null, headsetRate: null, viewDistance: null }, 'no AO choice is saved as none');
   const next = new Graphics({ storage, detect: () => levelIndex('high') });
   assert.equal(next.auto, true);
   assert.equal(next.levelId, 'basic');
@@ -436,7 +512,7 @@ test('AO on by default is the first thing given up for frame rate, and stays giv
   const device = new Device(graphics, 61, 40).run(120);
   assert.deepEqual(device.steps, ['high-ao'], 'the level is kept');
   assert.equal(graphics.settings.ambientOcclusion, false);
-  assert.deepEqual(stored(storage), { mode: 'auto', level: 'high', density: null, ambientOcclusion: null, aoDropped: true, frameCap: null, headsetRate: null, fogDistance: .25 },
+  assert.deepEqual(stored(storage), { mode: 'auto', level: 'high', density: null, ambientOcclusion: null, aoDropped: true, frameCap: null, headsetRate: null, viewDistance: null },
     'remembered as the default giving way, not as a choice');
   const next = capableAt(0, { storage });
   assert.equal(next.ambientOcclusion, false, 'the next visit starts without it');

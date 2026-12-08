@@ -25,7 +25,8 @@ try {
     const renderer = new THREE.WebGLRenderer({ canvas: document.querySelector('canvas') });
     renderer.setSize(129, 129);
     const scene = new THREE.Scene(); scene.background = new THREE.Color('white');
-    scene.fog = new PlayerFog('white'); scene.fog.near = 80; scene.fog.far = 220;
+    // (a hazy day cut short, so the points span clear air, haze and the closing band)
+    scene.fog = new PlayerFog('white'); scene.fog.setHaze(900, 400);
     const owner = installPlayerFog(renderer), camera = new THREE.PerspectiveCamera(50, 1, .1, 1000);
     const geometry = new THREE.PlaneGeometry(60, 60), material = new THREE.MeshBasicMaterial({ color: 'black', side: THREE.DoubleSide, toneMapped: false });
     const mesh = new THREE.Mesh(geometry, material), instances = new THREE.InstancedMesh(geometry, material, 1);
@@ -34,12 +35,12 @@ try {
     const gl = renderer.getContext(), pixel = new Uint8Array(4), matrix = new THREE.Matrix4();
     const rows = [], target = new THREE.Vector3();
     for (const shift of [0, 20000]) {
-      scene.fog.origin.set(31, 20, -shift);
+      scene.fog.origin.set(31, 20, -shift); scene.fog.update();
       for (const kind of ['mesh', 'instance']) {
         mesh.visible = kind === 'mesh'; instances.visible = !mesh.visible;
-        for (const point of [[0, 0, -60], [75, 0, -115], [-130, 15, -130], [0, 0, -240]]) {
+        for (const point of [[0, 0, -20], [0, 0, -60], [75, 0, -115], [-130, 15, -130], [0, 60, -240], [0, -12, -240], [0, 0, -330], [0, 0, -410]]) {
           target.fromArray(point).add(scene.fog.origin);
-          const expected = Math.round(THREE.MathUtils.smoothstep(Math.hypot(...point), scene.fog.near, scene.fog.far) * 255);
+          const expected = Math.round(scene.fog.haze(Math.hypot(...point), point[1]) * 255);
           const values = [];
           for (const pose of [[0, 4, 14], [0, 20, 84], [70, 40, 0], [-35, 90, 24]]) {
             camera.position.fromArray(pose).add(scene.fog.origin); camera.lookAt(target); camera.updateMatrixWorld();

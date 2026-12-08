@@ -9,7 +9,7 @@ export function createWaterMaterial() {
   const time = { value: 0 }, origin = { value: 0 };
   material.userData.time = time;
   material.userData.origin = origin;
-  material.customProgramCacheKey = () => 'citydriver-water-v1';
+  material.customProgramCacheKey = () => 'citydriver-water-v2';
   material.onBeforeCompile = shader => {
     shader.uniforms.riverTime = time;
     shader.uniforms.riverOrigin = origin;
@@ -65,10 +65,13 @@ export function createWaterMaterial() {
       diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.36, 0.57, 0.58), current.y * 0.12);
     `).replace('#include <normal_fragment_maps>', `
       #include <normal_fragment_maps>
-      vec2 slope = vec2(0.18, 0.24) * 0.075
+      // (the waves calm where a pixel takes in a good part of one: far off
+      // they would shimmer in rings)
+      float riverCalm = 1.0 - smoothstep(2.0, 7.0, length(fwidth(vRiverPosition)));
+      vec2 slope = (vec2(0.18, 0.24) * 0.075
         * cos(dot(vRiverPosition, vec2(0.18, 0.24)) - riverTime * 0.72)
         + vec2(-0.32, 0.16) * 0.045
-        * cos(dot(vRiverPosition, vec2(-0.32, 0.16)) - riverTime * 0.53);
+        * cos(dot(vRiverPosition, vec2(-0.32, 0.16)) - riverTime * 0.53)) * riverCalm;
       normal = normalize(mat3(viewMatrix) * vec3(-slope.x, 1.0, -slope.y));
       nonPerturbedNormal = normal;
       vec3 riverView = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(vViewPosition);

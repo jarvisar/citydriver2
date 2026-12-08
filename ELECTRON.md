@@ -52,6 +52,6 @@ npm version patch
 git push --follow-tags
 ```
 
-Pushing a `v*` tag runs the `Build Citydriver desktop` workflow. Once the builds finish, the packages are published under Releases. Existing tags won't rebuild automatically.
+Pushing a `v*` tag runs the `Build City Driver desktop` workflow. Once the builds finish, the packages are published under Releases. Existing tags won't rebuild automatically.
 
 Manual workflow runs and local builds don't publish a release. The app doesn't update itself.
