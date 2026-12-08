@@ -5,6 +5,7 @@ import { WATER_LEVEL } from './city-route.js';
 import { harbourRoutes } from './city-streets.js';
 import { boatModels } from './city-assets.js';
 import { randomAt } from './route.js';
+import { stableShadowDepth } from './shadow-depth.js';
 
 // A few boats going about the harbor: launches and workboats at a slow
 // few meters a second round the loops off the sea walls (see city-streets.js),
@@ -12,8 +13,10 @@ import { randomAt } from './route.js';
 // little on the water. Where each is follows from the game's clock alone, so
 // they stop when it does. Only those within the haze's reach of the camera
 // are drawn (RANGE at least): a paint and a detail batch for each kind, four
-// draws at most.
-const MODELS = ['launch', 'work'], SPEED = { launch: 4.2, work: 3.1 }, RANGE = 480;
+// draws at most. They cast shadows and take soft shading only while one is
+// within NEAR of the camera: from further off, where they mostly are now the
+// view is long, each batch was three draws a frame for nothing that shows.
+const MODELS = ['launch', 'work'], SPEED = { launch: 4.2, work: 3.1 }, RANGE = 480, NEAR = 180;
 const HULLS = { launch: [6, 2.3], work: [7.6, 2.7] };
 
 // Its wake, flat on the water a little above it (the boat rises and falls
@@ -49,6 +52,7 @@ function along(route, distance) {
   return { x: a.x + (b.x - a.x) * t, y: a.y + (b.y - a.y) * t };
 }
 
+const WHITE = new THREE.Color(1, 1, 1);
 export class HarbourBoats {
   constructor(scene, materials) {
     const routes = harbourRoutes().map(route => {
@@ -71,6 +75,11 @@ export class HarbourBoats {
       const detail = new THREE.InstancedMesh(mergeGeometries([boatModels[model].detail, wake(...HULLS[model])]), materials.props, count);
       for (const mesh of [paint, detail]) { mesh.name = `citydriver-harbour-${model}`; mesh.castShadow = mesh.receiveShadow = true; mesh.count = 0; this.group.add(mesh); }
       paint.setColorAt(0, this.boats.find(boat => boat.model === model).paint);
+      // (the detail carries instance colors too, all white: a material drawn
+      // by batches with and without them has its program looked up again at
+      // every switch, and the props' material is the blocks' as well)
+      detail.setColorAt(0, WHITE);
+      for (const mesh of [paint, detail]) stableShadowDepth(mesh);
       this.meshes[model] = { paint, detail };
     }
     scene.add(this.group);
@@ -79,11 +88,14 @@ export class HarbourBoats {
   }
   update(time, camera = null, reach = 0) {
     const counts = {}, range = Math.max(RANGE, reach || 0);
+    // (an overhead view's lens stands hundreds of meters off what it shows)
+    let near = !camera || camera.isOrthographicCamera === true;
     if (camera) camera.getWorldPosition(this.eye);
     for (const boat of this.boats) {
       const meshes = this.meshes[boat.model], d = boat.start + time * boat.speed;
-      const here = along(boat.route, d);
-      if (camera && Math.hypot(here.x - this.eye.x, -here.y - this.eye.z) > range) continue;
+      const here = along(boat.route, d), away = camera ? Math.hypot(here.x - this.eye.x, -here.y - this.eye.z) : 0;
+      if (away > range) continue;
+      near ||= away < NEAR;
       // (heading along the loop a little either side, so it turns smoothly at the ends)
       const behind = along(boat.route, d - 5), ahead = along(boat.route, d + 5), dx = ahead.x - behind.x, dy = ahead.y - behind.y;
       this.position.set(here.x, WATER_LEVEL + .04 * Math.sin(time * 1.3 + boat.bob), -here.y);
@@ -97,6 +109,7 @@ export class HarbourBoats {
       const count = (counts[model] ?? -1) + 1;
       for (const mesh of [paint, detail]) {
         mesh.count = count; mesh.visible = count > 0;
+        mesh.castShadow = near; mesh.userData.ambientOcclusion = near;
         if (!count) continue;
         mesh.instanceMatrix.needsUpdate = true;
         mesh.computeBoundingSphere();

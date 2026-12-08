@@ -45,15 +45,22 @@ const tent = `vec2 place = shadowCoord.xy * shadowMapSize - 0.5, cell = floor(pl
     shadow = lo.x * lo.y * texture(shadowMap, vec3(a, shadowCoord.z)) + hi.x * lo.y * texture(shadowMap, vec3(b.x, a.y, shadowCoord.z))
       + lo.x * hi.y * texture(shadowMap, vec3(a.x, b.y, shadowCoord.z)) + hi.x * hi.y * texture(shadowMap, vec3(b, shadowCoord.z));
     vec2 edge = abs(shadowCoord.xy * 2.0 - 1.0);
-    shadow = mix(shadow, 1.0, smoothstep(${SHADOW_FADE.toFixed(3)}, 1.0, max(edge.x, edge.y)));`;
+    float beyond = 0.0;
+    if (shadowFade.z > 0.0) { edge = abs(shadowCoord.xy - shadowFade.xy) / shadowFade.zw; beyond = float(shadowCoord.z > shadowFadeFar); }
+    shadow = mix(shadow, 1.0, max(beyond, smoothstep(${SHADOW_FADE.toFixed(3)}, 1.0, max(edge.x, edge.y))));`;
+// When the map holds more than the view needs (see ShadowCache), the view's
+// own shadows end where its own map would have: `shadowFade` is where they
+// lie in the map (middle and half size), `shadowFadeFar` the depth of their
+// far side. They fade at the map's edges otherwise (z 0).
+const pcfShadow = 'float getShadow( sampler2DShadow shadowMap, vec2 shadowMapSize, float shadowIntensity, float shadowBias, float shadowRadius, vec4 shadowCoord ) {';
 
 export function patchShadowShader(source, revision = THREE.REVISION) {
   checkThree(revision);
   requireCompatible(typeof source === 'string', 'Missing shadowmap_pars_fragment');
   source = source.replaceAll('\r\n', '\n');
-  requireCompatible(source.split(rotation).length === 3 && source.split(pcf).length === 2,
+  requireCompatible(source.split(rotation).length === 3 && source.split(pcf).length === 2 && source.split(pcfShadow).length === 2,
     'Shadow shader changed (expected two rotations and one five-tap PCF block)');
-  return source.replaceAll(rotation, '0.0').replace(pcf, tent);
+  return source.replaceAll(rotation, '0.0').replace(pcf, tent).replace(pcfShadow, `uniform vec4 shadowFade;\nuniform float shadowFadeFar;\n${pcfShadow}`);
 }
 
 const shadowOwners = new WeakMap();
@@ -137,6 +144,96 @@ export function precompileShadowPrograms(renderer, scene, roots, lens) {
   }
 }
 
+// What never moves in the sun's map is kept between its redraws (see
+// ShadowCache) in a depth buffer of its own, of the map's size and format,
+// and blitted back into the map before what moves is drawn. Null where that
+// can't be done, and prepare, save and restore false if it fails, each with
+// one warning: the caller then lets three draw every caster again.
+const DEPTH_FORMATS = { [THREE.UnsignedIntType]: 'DEPTH_COMPONENT24', [THREE.UnsignedShortType]: 'DEPTH_COMPONENT16', [THREE.FloatType]: 'DEPTH_COMPONENT32F' };
+
+// The sun's shadow map as three r186 makes its own, but for its color: PCF
+// shadows sample the map's depth and nothing reads the color three attaches,
+// four bytes a texel (64 MB of a 4,096 map). One byte here. Three uses a map
+// it is given. Null for any other version or kind of shadow, which then
+// makes its own.
+export function createShadowMap(renderer, size, revision = THREE.REVISION) {
+  if (revision !== RENDERING_COMPAT.three || renderer?.shadowMap?.type !== THREE.PCFShadowMap) return null;
+  const map = new THREE.WebGLRenderTarget(size, size, { format: THREE.RedFormat, type: THREE.UnsignedByteType });
+  const depth = map.depthTexture = new THREE.DepthTexture(size, size, THREE.UnsignedIntType);
+  depth.format = THREE.DepthFormat;
+  depth.compareFunction = renderer.state?.buffers?.depth?.getReversed?.() ? THREE.GreaterEqualCompare : THREE.LessEqualCompare;
+  depth.minFilter = depth.magFilter = THREE.LinearFilter;
+  return map;
+}
+export function createDepthCopy(renderer, { revision = THREE.REVISION, warn = console.warn } = {}) {
+  const fail = error => {
+    if (!(error instanceof RenderingCompatibilityError)) throw error;
+    warnOnce('Cached static shadows', error, warn);
+    return false;
+  };
+  let gl;
+  try {
+    checkThree(revision);
+    gl = renderer.getContext();
+    requireCompatible(typeof gl?.blitFramebuffer === 'function' && typeof gl.renderbufferStorage === 'function', 'No WebGL2 depth blits');
+    requireCompatible(typeof renderer.state?.bindFramebuffer === 'function' && typeof renderer.properties?.get === 'function'
+      && typeof renderer.clear === 'function', 'Renderer state, properties or clear changed');
+  } catch (error) { fail(error); return null; }
+  let owner = null, framebuffer = null, renderbuffer = null, map = null, width = 0, height = 0, format = 0;
+  const checked = { save: false, restore: false };
+  function release() {
+    // (a restored context comes with new renderer properties: the old buffers went with the lost one)
+    if (owner === renderer.properties && !gl.isContextLost()) { gl.deleteFramebuffer(framebuffer); gl.deleteRenderbuffer(renderbuffer); }
+    framebuffer = renderbuffer = null; width = height = format = 0;
+  }
+  function blit(read, draw, check, x0 = 0, y0 = 0, x1 = width, y1 = height) {
+    const { state } = renderer;
+    // (the first blit each way is checked, after any error left from before)
+    for (let i = 0; !checked[check] && i < 8 && gl.getError() !== gl.NO_ERROR; i++);
+    state.bindFramebuffer(gl.READ_FRAMEBUFFER, read); state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, draw);
+    gl.blitFramebuffer(x0, y0, x1, y1, x0, y0, x1, y1, gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+    state.bindFramebuffer(gl.READ_FRAMEBUFFER, null);
+    // (the shadow pass goes on drawing into the map)
+    state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, map);
+    if (checked[check]) return true;
+    checked[check] = true;
+    return gl.getError() === gl.NO_ERROR || fail(new RenderingCompatibilityError('Shadow depth blit failed'));
+  }
+  return {
+    // Ready for the shadow map being drawn: 'fresh' if its buffer is new and holds nothing yet
+    prepare(target) {
+      if (gl.isContextLost()) return false;
+      try {
+        const depth = target?.depthTexture, name = depth?.isDepthTexture && depth.format === THREE.DepthFormat ? DEPTH_FORMATS[depth.type] : null;
+        requireCompatible(name, 'Shadow map depth format changed');
+        map = renderer.properties.get(target).__webglFramebuffer;
+        requireCompatible(typeof WebGLFramebuffer === 'undefined' || map instanceof WebGLFramebuffer, 'Shadow map framebuffer changed');
+        if (owner !== renderer.properties) { framebuffer = renderbuffer = null; width = height = format = 0; }
+        if (framebuffer && width === target.width && height === target.height && format === gl[name]) return 'kept';
+        release();
+        owner = renderer.properties; width = target.width; height = target.height; format = gl[name];
+        renderbuffer = gl.createRenderbuffer(); framebuffer = gl.createFramebuffer();
+        gl.bindRenderbuffer(gl.RENDERBUFFER, renderbuffer); gl.renderbufferStorage(gl.RENDERBUFFER, format, width, height); gl.bindRenderbuffer(gl.RENDERBUFFER, null);
+        renderer.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, framebuffer);
+        gl.framebufferRenderbuffer(gl.DRAW_FRAMEBUFFER, gl.DEPTH_ATTACHMENT, gl.RENDERBUFFER, renderbuffer);
+        const complete = gl.checkFramebufferStatus(gl.DRAW_FRAMEBUFFER) === gl.FRAMEBUFFER_COMPLETE;
+        renderer.state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, map);
+        requireCompatible(complete, 'Shadow depth copy is incomplete');
+        return 'fresh';
+      } catch (error) { return fail(error); }
+    },
+    // The map's depth into the copy, and back (all of it, or texels x0 to x1, y0 to y1 from the bottom left)
+    save() { return blit(map, framebuffer, 'save'); },
+    restore(x0, y0, x1, y1) { return blit(framebuffer, map, 'restore', x0, y0, x1, y1); },
+    // Draws three's shadow pass over what the map holds: it clears it first otherwise
+    drawOver(draw) {
+      const clear = renderer.clear;
+      renderer.clear = () => {};
+      try { draw(); } finally { renderer.clear = clear; }
+    },
+  };
+}
+
 const FOG_MIX = 'gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );';
 // How much haze lies between the player and a fragment (see hazeAmount), and
 // its color: the sky's, the way the fragment is seen. Exponential with
@@ -181,10 +278,12 @@ export function patchPlayerFogShader(shader, chunks = THREE.ShaderChunk, revisio
 }
 
 // The haze of a PlayerFog, to every material with fog: one set of uniforms,
-// whose values are the fog's own objects (see PlayerFog)
+// whose values are the fog's own objects (see PlayerFog). The sun's shadow
+// fade rides with them (see shadowFade), every lit material having fog.
 const hazeUniforms = () => ({ playerFog: { value: false }, playerFogOrigin: { value: new THREE.Vector3() },
   hazeRange: { value: new THREE.Vector4(0, 0, 1, 2) }, hazeHeight: { value: new THREE.Vector2(0, 1) },
-  hazeHorizon: { value: new THREE.Vector3() }, hazeZenith: { value: new THREE.Vector3() }, hazeGlow: { value: new THREE.Vector3() }, hazeSun: { value: new THREE.Vector3(0, 1, 0) } });
+  hazeHorizon: { value: new THREE.Vector3() }, hazeZenith: { value: new THREE.Vector3() }, hazeGlow: { value: new THREE.Vector3() }, hazeSun: { value: new THREE.Vector3(0, 1, 0) },
+  shadowFade: { value: new THREE.Vector4() }, shadowFadeFar: { value: 1 } });
 function setHazeUniforms(uniforms, fog) {
   uniforms.playerFog.value = Boolean(fog?.isPlayerFog);
   if (!uniforms.playerFog.value) return;
@@ -193,6 +292,7 @@ function setHazeUniforms(uniforms, fog) {
 }
 
 const fogMaterials = new WeakMap(), fogRenderers = new WeakMap(), HAZE_UNIFORMS = hazeUniforms();
+export const shadowFade = HAZE_UNIFORMS.shadowFade.value, shadowFadeFar = HAZE_UNIFORMS.shadowFadeFar;
 function bindPlayerFog(material, uniforms) {
   if (!material.fog) return false;
   if (fogMaterials.has(material)) return true;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEDICATED_HIGH_SHADOWS, FRAME_CAPS, Graphics, HEADSET_LADDERS, HEADSET_RATE, HEADSET_SHADOWS, HEADSET_VIEW, MOBILE_CHUNKS, MOBILE_VIEW, QUALITY_LEVELS, VIEW_DISTANCES, dedicatedGpu, detectLevel, gpuName, headsetBrowser, levelIndex, renderScale } from '../src/graphics.js';
+import { DEDICATED_HIGH_SHADOWS, Graphics, lateLimit, HEADSET_LADDERS, HEADSET_RATE, HEADSET_SHADOWS, HEADSET_VIEW, MOBILE_CHUNKS, MOBILE_VIEW, QUALITY_LEVELS, VIEW_DISTANCES, dedicatedGpu, detectLevel, gpuName, headsetBrowser, levelIndex, renderScale } from '../src/graphics.js';
 
 function memoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial));
@@ -619,34 +619,129 @@ test('High sharpens its shadows on a dedicated card, and a headset never draws m
   assert.deepEqual(plain.shadows, { shadowMap: 2048, shadowDistance: 100, shadowDetail: true }, 'back on the page');
 });
 
-test('Auto caps a machine without a card of its own at an even share near 60, and a chosen cap wins', () => {
+test('Auto draws a machine without a card of its own at an even share near 60, and a chosen rate wins', () => {
   const laptop = graphicsAt(levelIndex('balanced'));
-  assert.equal(laptop.frameCap(null), null, 'nothing until the display is measured');
-  assert.equal(laptop.frameCap(60), null);
-  assert.equal(laptop.frameCap(90), null, 'a 90 Hz display is left alone');
-  assert.equal(laptop.frameCap(120), 60);
-  assert.equal(laptop.frameCap(144), 72);
-  assert.equal(laptop.frameCap(240), 60);
-  assert.equal(capableAt(0).frameCap(144), null, 'a card of its own draws at the display rate');
+  assert.equal(laptop.pace(null), 1, 'every refresh until the display is measured');
+  assert.equal(laptop.pace(60), 1);
+  assert.equal(laptop.pace(90), 1, 'a 90 Hz display is left alone');
+  assert.equal(laptop.pace(120), 2); assert.equal(laptop.frameRate, 60);
+  assert.equal(laptop.pace(144), 2); assert.equal(laptop.frameRate, 72);
+  assert.equal(laptop.pace(240), 4); assert.equal(laptop.frameRate, 60);
+  assert.equal(capableAt(0).pace(144), 1, 'a card of its own draws at the display rate');
   const storage = memoryStorage(), chosen = new Graphics({ storage, detect: () => 1 });
-  assert.deepEqual(FRAME_CAPS, [null, 30, 60, 72, 90, 120, 144, 0]);
-  assert.equal(chosen.chooseFrameCap(30), true);
-  assert.equal(chosen.frameCap(144), 30);
+  assert.equal(chosen.chooseFrameRate(30), true);
+  assert.equal(chosen.pace(60), 2);
+  assert.equal(chosen.pace(120), 4);
   assert.equal(stored(storage).frameCap, 30);
-  chosen.chooseFrameCap(0);
-  assert.equal(chosen.frameCap(120), null, 'uncapped');
-  assert.equal(chosen.chooseFrameCap(55), false, 'only the slider\'s stops');
+  // A rate the display can't show evenly is the nearest it can, under it
+  chosen.chooseFrameRate(144);
+  assert.equal(chosen.pace(240), 2); assert.equal(chosen.frameRate, 120);
+  assert.equal(chosen.pace(144), 1);
+  assert.equal(chosen.pace(165), 2);
+  chosen.chooseFrameRate(60);
+  assert.equal(chosen.pace(144), 3, '48, never 72 and 48 by turns');
+  assert.equal(chosen.pace(59.94), 1);
+  chosen.chooseFrameRate(0);
+  assert.equal(chosen.pace(120), 1, 'the display\'s own rate');
+  assert.equal(chosen.frameRate, 120);
+  for (const bad of [55.5 / 0, -30, 5, 'fast', undefined]) assert.equal(chosen.chooseFrameRate(bad), false, String(bad));
   assert.equal(new Graphics({ storage, detect: () => 1 }).capChoice, 0, 'remembered');
   chosen.setMode('high');
   assert.equal(chosen.capChoice, 0, 'a preset leaves it alone');
+  // Saves from the old slider (30 to 144, and 0 for Uncapped) are still choices
+  for (const saved of [30, 60, 72, 90, 120, 144, 0]) {
+    const old = memoryStorage(); old.setItem('citydriver.graphics', JSON.stringify({ frameCap: saved }));
+    assert.equal(new Graphics({ storage: old, detect: () => 1 }).capChoice, saved);
+  }
+  const junk = memoryStorage(); junk.setItem('citydriver.graphics', JSON.stringify({ frameCap: 'fast' }));
+  assert.equal(new Graphics({ storage: junk, detect: () => 1 }).capChoice, null);
+  // A change is news, for the settings to say
+  const seen = [];
+  const listening = capableAt(0); listening.onChange((settings, reason) => seen.push(reason));
+  listening.pace(240); listening.pace(240); listening.chooseFrameRate(120); listening.pace(240);
+  assert.deepEqual(seen, ['frame-cap', 'frame-cap', 'frame-cap'], 'the display measured, the choice, the new rate');
+  // The display's rate read again leaves the level's measuring alone: only a new share of it starts that over
+  const steady = graphicsAt(levelIndex('high'));
+  const device = new Device(steady, 30);
+  steady.pace(60);
+  for (let i = 0; i < 40 && !device.changes; i++) { device.run(.5); steady.pace(i % 2 ? 60 : 59); }
+  assert.ok(device.changes > 0, 'a slow device still steps down while the display is read as 60 and 59 by turns');
 });
 
 test('a cap under the target becomes it: 30 held is not slow', () => {
   const capped = graphicsAt(levelIndex('high'));
-  capped.chooseFrameCap(30); capped.frameCap(60);
+  capped.chooseFrameRate(30); capped.pace(60);
   assert.equal(new Device(capped, 30).run(60).changes, 0);
   const uncapped = graphicsAt(levelIndex('high'));
   assert.ok(new Device(uncapped, 30).run(60).changes > 0, 'without the cap 30 is slow');
+});
+
+// A display of `hz` showing the game's frames: `late(every)` is the share of frames that miss their refresh
+// at that many refreshes a frame, and `work(every)` the ms a frame takes on the page's thread.
+class Screen {
+  constructor(graphics, hz, late = () => 0, work = () => 1) { this.graphics = graphics; this.hz = hz; this.late = late; this.work = work; this.time = 0; this.frame = 0; this.rates = []; }
+  run(seconds) {
+    for (let remaining = seconds * 1000; remaining > 0;) {
+      const every = this.graphics.pace(this.hz), share = this.late(every);
+      // (late frames spread evenly, each a refresh longer)
+      const late = share > 0 && Math.floor(++this.frame * share) !== Math.floor((this.frame - 1) * share);
+      const step = (every + (late ? 1 : 0)) * 1000 / this.hz;
+      this.time += step; remaining -= step;
+      this.graphics.sample(this.time, true, late, this.work(every));
+      if (this.rates.at(-1) !== this.graphics.frameRate) this.rates.push(this.graphics.frameRate);
+    }
+    return this;
+  }
+}
+
+test('Auto holds the display rate while frames make their refreshes, and an even share of it when they do not', () => {
+  assert.ok(lateLimit(1000 / 240) > .2 && lateLimit(1000 / 240) <= .25, 'a late frame at 240 Hz is 4 ms longer');
+  assert.ok(Math.abs(lateLimit(1000 / 120) - .06) < .002, '8 ms at 120');
+  assert.ok(lateLimit(1000 / 144) > lateLimit(1000 / 120) && lateLimit(1000 / 144) < .1);
+  assert.equal(lateLimit(1000 / 60), .03, 'and 17 ms at 60');
+  // Late frames are not worth half the rate while the page runs nearer the
+  // display's rate than half of it: 185 and 160 at 240 Hz, 104 at 120 stay
+  assert.deepEqual(new Screen(capableAt(0), 240, () => .3).run(120).rates, [240]);
+  assert.deepEqual(new Screen(capableAt(0), 240, () => .5).run(120).rates, [240]);
+  assert.deepEqual(new Screen(capableAt(0), 120, () => .15).run(120).rates, [120]);
+  // Nearer the half: 71 at 120 Hz becomes an even 60, 80 at 144 an even 72
+  const busy = capableAt(0);
+  assert.deepEqual(new Screen(busy, 120, every => every === 1 ? .7 : 0, () => 8).run(120).rates, [120, 60]);
+  assert.equal(busy.levelId, 'high', 'the picture is left alone');
+  assert.deepEqual(new Screen(capableAt(0), 144, every => every === 1 ? .8 : 0, () => 8).run(120).rates, [144, 72]);
+  // and so on while it is behind, never under an even 55 or so: under that the level goes instead
+  assert.deepEqual(new Screen(capableAt(0), 240, () => 1, () => 20).run(120).rates, [240, 120, 80, 60]);
+  assert.deepEqual(new Screen(capableAt(0), 144, () => 1, () => 20).run(120).rates, [144, 72]);
+  assert.deepEqual(new Screen(capableAt(0), 60, () => 1).run(120).rates, [60], 'half of 60 is not offered');
+  assert.deepEqual(new Screen(capableAt(0), 90, () => 1).run(120).rates, [90]);
+  // A rate the player chose is theirs
+  const chosen = capableAt(0); chosen.chooseFrameRate(0);
+  assert.deepEqual(new Screen(chosen, 240, () => 1).run(60).rates, [240]);
+});
+
+test('Auto tries the display rate again when the work would fit, and waits longer each time it fails', () => {
+  // Frames that take 3.9 ms have no room at 240 Hz: nothing is tried
+  const heavy = capableAt(0);
+  assert.deepEqual(new Screen(heavy, 240, every => every === 1 ? 1 : 0, () => 3.9).run(600).rates, [240, 120]);
+  // The work fits but the card can't keep up (only the late frames say so): tried after 15 s, 30 s, 60 s, ...
+  const card = capableAt(0);
+  const tries = new Screen(card, 240, every => every === 1 ? 1 : 0, () => 1.5).run(200).rates;
+  assert.deepEqual(tries.slice(0, 5), [240, 120, 240, 120, 240]);
+  assert.ok(tries.filter(rate => rate === 240).length <= 5, `${tries.length} changes in 200 s`);
+  // What made frames late goes away: back at the display rate, and it stays
+  const eased = capableAt(0);
+  let load = 1;
+  const back = new Screen(eased, 240, every => every === 1 ? load : 0, () => 1.5).run(20);
+  assert.equal(eased.frameRate, 120);
+  load = 0; back.run(60);
+  assert.equal(eased.frameRate, 240);
+  assert.equal(back.rates.at(-1), 240);
+  // A cheaper level is a reason to try at once
+  const relaxed = capableAt(0);
+  const waiting = new Screen(relaxed, 240, every => every === 1 ? load : 0, () => 1.5);
+  load = 1; waiting.run(12); assert.equal(relaxed.frameRate, 120);
+  load = 0; relaxed.setMode('balanced'); waiting.run(12);
+  assert.equal(relaxed.frameRate, 240);
 });
 
 test('a headset asks for 90 Hz unless the player picks a rate, and drops to 72 only when no rung holds 90', () => {

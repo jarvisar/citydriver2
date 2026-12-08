@@ -119,6 +119,23 @@ Phones and tablets leave small objects out below High. Their shadows are a texel
 
 In VR the shadows cover the area around the headset in every direction. Standalone headsets like the Meta Quest use a 1024 map, 50 m and no small objects. Headsets on a dedicated graphics card use a 2048 map and 90 m.
 
+### Cached Shadows
+
+The city doesn't move, so its shadows are drawn once and kept. Each frame the kept depth is copied back into the shadow map and only what moves is drawn over it: the player's car, traffic, residents, the boats going by and loose pieces.
+
+| Preset | Shadow pass draws a frame, before | After |
+| --- | ---: | ---: |
+| High | 180 to 260 | 26 to 42 |
+| Balanced | 117 to 142 | 25 to 30 |
+| Smooth | 70 to 87 | 13 to 17 |
+| Basic | 61 to 73 | 12 to 13 |
+
+The kept shadows are drawn again when the view's shadows leave the area the map covers, when a block streams in or out of that area, and when something in it is knocked over. While a change of weather turns the sun, every shadow is drawn each frame as before, and kept again once the sun stops. Driving at 30 m/s that is about 3 times a second, and turning the camera quickly about 5. A redraw draws what every frame used to, and the rest of the map's margin fills in 32 objects a frame after it.
+
+The map is a fifth wider each way than the view needs, at the same texel size, so shadows look as they did and still end where they did. That and the kept copy take memory: 54 MB at High (34 before), 31 MB at Balanced (19), 14 MB at Smooth (8) and 3 MB at Basic (2). The map's unused color target is one byte a texel instead of four, which pays for part of it. With a dedicated graphics card at High the map is 4916 wide and takes 218 MB (134 before).
+
+This relies on the shadow pass of three.js r186. With any other version, or if the depth copy fails, every caster is drawn each frame as before.
+
 ## Rendering
 
 - The island-wide ground, roads and quay walls are split into 480 m tiles so the parts off screen can be culled.
@@ -143,7 +160,7 @@ In VR the shadows cover the area around the headset in every direction. Standalo
 
 ## Streaming
 
-The 3x3 blocks around the car are needed for collision, so they're built straight away after a jump (the start, a reset or a new route) or when the car gets within 80 m of a block. Everything else is built in the background with a 3 ms budget per frame, and blocks aren't added to the scene until they're finished.
+The 3x3 blocks around the car are needed for collision, so they're built straight away after a jump (the start, a reset or a new route) or when the car gets within 80 m of a block. Everything else is built in the background in the time a frame has left, and blocks aren't added to the scene until they're finished. At 60 fps that is 3 ms a frame. A shorter frame gets what the rest of its work leaves, and never less than the same share of its time (0.75 ms at 240 Hz), so a fast display builds as much per second without spending most of each frame on it.
 
 Blocks the car leaves are kept in a spare cache, up to 2 × (2r + 1) blocks for a detail radius r. Spare frame time is used to build the next ring of blocks ahead of the car, so crossing into a new block usually doesn't need to build anything.
 
@@ -157,11 +174,20 @@ A build step can't be interrupted, so each one has to stay well under the budget
 
 The simulation runs in fixed 1/120 s steps and the display interpolates between them, so motion stays smooth at any frame rate.
 
-The Frame rate slider in the Display settings caps how often the page draws: Auto, 30, 60, 72, 90, 120, 144 or Uncapped. A browser never draws faster than the display refreshes, so Uncapped means the display's own rate. The choice is saved.
+A browser shows each frame for a whole number of the display's refreshes. The only frame rates a display shows evenly are its own rate divided by a whole number: 240, 120, 80 and 60 on a 240 Hz display. Any other rate is a mix of shorter and longer frames, which looks like stutter (144 on a 240 Hz display alternates one and two refreshes). So the game draws every refresh, every second, every third and so on, and never a rate in between. Apple's display link, Android's frame pacing library and Unity on phones work the same way.
 
-On Auto, a computer with a dedicated graphics card draws at the display's rate. Everything else (phones, tablets, built-in graphics) gets an even share of a fast display near 60: 60 fps on a 120 Hz display and 72 on 144 Hz. Without it the quality controller, which aims for 60, would settle on a level running somewhere between 60 and 120, and those frames arrive at a mix of 8 and 17 ms, which looks like stutter and heats the phone. A 90 Hz display is left alone, since 60 there can only come out as alternating 11 and 22 ms frames.
+The display's rate is measured from the browser's frame times, as the mean gap over half a second with late frames left out. One gap is not enough: browsers round those times to 0.1 ms, so at 240 Hz the gaps read 4.1 and 4.2 ms. A faster rate is taken at once. A slower one (another monitor, a battery saver) is taken only after a second in which the game drew nothing, such as the pause menu: a game that can't keep up with its display has the same frame times as a slower display.
 
-A cap that divides the display's rate is held exactly (60 on 120 Hz draws every other frame). Any other cap averages out without going over it, so 60 on a 144 Hz display alternates two and three refreshes. The quality controller measures against the cap when it's under 60, so a steady 30 isn't treated as slow.
+The Frame rate slider in the Display settings offers Auto and the rates the current display shows evenly: 30, 60, 80, 120 and 240 on a 240 Hz display, 36, 48, 72 and 144 on 144 Hz, 30 and 60 on 60 Hz. The choice is saved as frames per second. On another display it becomes the nearest even rate at or below it, so a saved 144 is 120 on a 240 Hz display. The top stop always draws every refresh.
+
+On Auto:
+
+- A computer with a dedicated graphics card draws every refresh while frames keep up. When too many miss their refresh and the game already runs closer to the next even rate down, it draws every second refresh, then every third, and no slower than about 55 fps. So 70 fps on a 120 Hz display becomes an even 60, and 100 fps stays 100. Under 55, the quality level drops instead.
+- How many frames may be late depends on the display, since a late frame is one refresh longer: 4 ms at 240 Hz, which is hard to see, and 8 ms at 120 Hz, which shows as judder. About a quarter of the frames may be late at 240 Hz, 9% at 144 Hz and 6% at 120 Hz.
+- The faster rate is tried again once the page's own work per frame would fit it. If the try fails, the wait before the next doubles, from 15 seconds up to 4 minutes. A change of quality level, view distance or resolution allows a new try at once.
+- Everything else (phones, tablets, built-in graphics) gets an even share of a fast display near 60: 60 fps on a 120 Hz display and 72 on 144 Hz. Without it the quality controller, which aims for 60, would settle on a level running somewhere between 60 and 120, which looks like stutter and heats the phone. A 90 Hz display is left alone, since half of it is 45.
+
+The quality controller measures against the frame rate in use when it's under 60, so a steady 30 isn't treated as slow.
 
 ## VR
 

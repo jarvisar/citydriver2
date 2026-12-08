@@ -19,7 +19,7 @@ import { renderLocationHud, renderRunHud } from './run-hud-dom.js';
 import { taxiResultModel, demolitionResultModel } from './result-model.js';
 import { createRendering } from './rendering.js';
 import { setupCameraControls } from './camera-controls.js';
-import { FRAME_CAPS, VIEW_DISTANCES, Graphics, headsetBrowser } from './graphics.js';
+import { VIEW_DISTANCES, Graphics, headsetBrowser } from './graphics.js';
 import { JOURNEYS } from './journeys.js';
 import { CARS, GARAGE_IDS, GEAR, STARTING_CAR, ROUTE_PAINT, carEntry, carPrice, shopName } from './cars.js';
 import { TestDrive, TEST_DRIVE_WARN } from './test-drive.js';
@@ -66,7 +66,7 @@ import { MouseLook } from './mouse-look.js';
 import { createFullscreen } from './fullscreen.js';
 import { DriveAudio } from './audio.js';
 import { setupAudioMixer } from './audio/mixer.js';
-import { FrameClock, FramePacer, PHYSICS_STEP } from './timing.js';
+import { FrameClock, FramePacer, PHYSICS_STEP, STREAM_BUDGET, frameRates, streamBudget } from './timing.js';
 import { setupControlHelp, controlHelpDismissed, updateControlHelp } from './control-help.js';
 import { BrowserVR } from './vr.js';
 import { VRStatus } from './vr-status.js';
@@ -86,6 +86,8 @@ const STICK_LOOK = 2.4;
 let paused = false, started = false, time = 0, hudTime = 0, gameMode = 'taxi';
 document.body.dataset.mode = gameMode;
 const frameClock = new FrameClock(), pacer = new FramePacer();
+// The last frame's time on the page's thread (ms), and what a frame takes apart from streaming, smoothed
+let frameWork = 0, otherWork = 0;
 let toastTimer, toastShown = -Infinity; let sceneReady = false;
 // The chosen car outlives the visit, positions and mileage do not. It is
 // free drive's car, so a cab is never kept as it (cabs are the shift's: see
@@ -1551,11 +1553,22 @@ async function boot() {
     const frameCapInput = $('#frame-cap'), frameCapValue = $('#frame-cap-value');
     const viewDistance = $('#view-distance'), viewDistanceValue = $('#view-distance-value');
     const viewText = meters => meters >= VIEW_DISTANCES.at(-1) ? 'Whole city' : meters >= 1000 ? `${meters / 1000} km` : `${meters} m`;
-    // What the cap slider says, Auto with what it has worked out (see Graphics.frameCap)
-    function frameCapText() {
-      const choice = graphics.capChoice, cap = graphics.cap, display = pacer.displayRate;
-      if (choice === null) return cap ? `Auto · ${Math.round(cap)} fps` : display ? `Auto · ${Math.round(display)} fps` : 'Auto';
-      return choice ? `${choice} fps` : 'Uncapped';
+    // The frame rate slider's stops: Auto, then the rates this display shows
+    // evenly, slowest first (see frameRates), with the one in use if it is
+    // none of those. Until the display's rate is measured, a chosen rate is
+    // its own stop.
+    function frameStops() {
+      const display = graphics.display, choice = graphics.capChoice;
+      if (!display) return choice === null ? [null] : [null, { every: null, fps: choice }];
+      const stops = frameRates(display);
+      if (choice !== null && !stops.some(stop => stop.every === graphics.every)) stops.push({ every: graphics.every, fps: display / graphics.every });
+      return [null, ...stops.sort((a, b) => a.fps - b.fps)];
+    }
+    // What the slider says: the frames a second drawn, with Auto before it when Auto chose them (see Graphics.pace)
+    function frameRateText() {
+      const choice = graphics.capChoice, rate = graphics.frameRate;
+      if (choice === null) return rate ? `Auto · ${Math.round(rate)} fps` : 'Auto';
+      return rate ? `${Math.round(rate)} fps` : choice ? `${choice} fps` : 'Display rate';
     }
     function updateGraphicsUi(settings = graphics.settings) {
       for (const button of qualityButtons) button.setAttribute('aria-checked', String(button.dataset.quality === graphics.mode));
@@ -1566,10 +1579,11 @@ async function boot() {
       pixelDensity.style.setProperty('--control-level', `${(densityPercent - 50) * 2}%`);
       pixelDensityValue.textContent = `${densityPercent}%${settings.customDensity ? (densityPercent === 100 ? ' · Native' : '') : ' · Preset limit'}`;
       pixelDensity.setAttribute('aria-valuetext', `${densityPercent}% of native resolution${settings.customDensity ? '' : ', capped by the preset'}`);
-      const capAt = Math.max(0, FRAME_CAPS.indexOf(graphics.capChoice));
+      const stops = frameStops(), capAt = graphics.capChoice === null ? 0 : Math.max(1, stops.findIndex(stop => stop && stop.every === (graphics.display ? graphics.every : null)));
+      frameCapInput.max = String(Math.max(1, stops.length - 1)); frameCapInput.disabled = stops.length < 2;
       frameCapInput.value = String(capAt);
-      frameCapInput.style.setProperty('--control-level', `${capAt / (FRAME_CAPS.length - 1) * 100}%`);
-      frameCapValue.textContent = frameCapText(); frameCapInput.setAttribute('aria-valuetext', frameCapText());
+      frameCapInput.style.setProperty('--control-level', `${capAt / Math.max(1, stops.length - 1) * 100}%`);
+      frameCapValue.textContent = frameRateText(); frameCapInput.setAttribute('aria-valuetext', frameRateText());
       const viewAt = Math.max(0, VIEW_DISTANCES.indexOf(settings.viewChoice));
       const viewLabel = settings.viewChoice === null ? `Auto · ${viewText(settings.viewDistance)}` : viewText(settings.viewChoice);
       viewDistance.value = String(viewAt);
@@ -1590,7 +1604,11 @@ async function boot() {
     for (const button of qualityButtons) button.addEventListener('click', () => graphics.setMode(button.dataset.quality));
     softShading.addEventListener('click', () => action('ambientOcclusion'));
     pixelDensity.addEventListener('input', () => graphics.setDensity(Number(pixelDensity.value) / 100));
-    frameCapInput.addEventListener('input', () => graphics.chooseFrameCap(FRAME_CAPS[Number(frameCapInput.value)]));
+    // (every refresh is saved as 0, the display's own rate whatever display that is, and any other as its frames a second)
+    frameCapInput.addEventListener('input', () => {
+      const stop = frameStops()[Number(frameCapInput.value)];
+      graphics.chooseFrameRate(!stop ? null : stop.every === 1 ? 0 : Math.round(stop.fps));
+    });
     viewDistance.addEventListener('input', () => graphics.chooseViewDistance(VIEW_DISTANCES[Number(viewDistance.value)]));
     const weatherSelect = $('#city-weather');
     weatherSelect.innerHTML = WEATHER_CHOICES.map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
@@ -1933,8 +1951,11 @@ async function boot() {
       if (later) setTimeout(() => { if (demolition.running && !paused) { toast(later, 'goal'); audio.cue('goal'); } }, 1300);
     }
     function frame(timestamp, xrFrame) {
-      // The page's frame-rate cap (see Graphics.frameCap). A headset sets its own rate.
-      if (pacer.skip(timestamp, vr.active ? null : graphics.frameCap(pacer.displayRate))) return;
+      // The page draws every so many of the display's refreshes (see Graphics.pace). A headset sets its own rate.
+      const every = vr.active ? 1 : graphics.pace(pacer.displayRate);
+      if (!vr.active && pacer.skip(timestamp, every, paused && !needsRender)) return;
+      const began = performance.now();
+      let streamed = 0;
       vrStatus.update(vr.active ? currentMenuModel() : null);
       // (in free drive, a headset's Y gets in and out of cars)
       const freeDrive = started && gameMode === 'free';
@@ -1967,7 +1988,10 @@ async function boot() {
         }
         hintMouseLook(dt); showHints(performance.now());
         if (input.touchStick.lookPointer !== null && looking()) rendering.look(0, 0);
-        world.update(vehicle.s, vehicle.u, { budgetMs: 3 });
+        // (in what the frame has left: see streamBudget)
+        const streaming = performance.now();
+        world.update(vehicle.s, vehicle.u, { budgetMs: vr.active || !pacer.interval ? STREAM_BUDGET : streamBudget(pacer.interval * every, otherWork) });
+        streamed = performance.now() - streaming;
         // (what can come loose in the chunks just built, made ready before a car reaches it: see LooseProps.warm)
         props.warm(world.chunks);
         vehicle.render(frameClock.alpha, world.origin); onFoot.render(frameClock.alpha, world.origin);
@@ -2012,7 +2036,7 @@ async function boot() {
       hudTime += dt; if (hudTime > .1) { updateHud(); hudTime = 0; }
       // Only frames while driving say anything about performance. In a headset
       // they're measured against its refresh rate (see Graphics.setHeadset).
-      rendering.recordFrame(timestamp, !paused && !changingJourney && (vr.active ? vr.visible && started : !document.hidden && document.hasFocus()));
+      rendering.recordFrame(timestamp, !paused && !changingJourney && (vr.active ? vr.visible && started : !document.hidden && document.hasFocus()), !vr.active && pacer.late, frameWork);
       // A paused desktop canvas only redraws when invalidated. In VR, keep
       // drawing every headset frame so head tracking continues while stopped.
       const rendered = vr.active ? Boolean(xrFrame) : !document.hidden && (!paused || needsRender);
@@ -2027,6 +2051,7 @@ async function boot() {
         if (!sceneReady) { sceneReady = true; $('#loading').classList.add('loaded'); $('#error').hidden = true; }
       }
       updateFPS(timestamp, rendered);
+      frameWork = performance.now() - began; otherWork += (frameWork - streamed - otherWork) * .1;
     }
     // The streets round the car, then the skyline, each named on the loading screen
     await loadingStage('buildings');

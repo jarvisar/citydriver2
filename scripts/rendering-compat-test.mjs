@@ -133,7 +133,8 @@ try {
           const fog = Boolean(args[1].fog), modes = drawn.get(args[2]) ?? new Set();
           modes.add(fog); drawn.set(args[2], modes);
         }
-        if (!args[1].fog) fogless++;
+        // (the sun's pass draws with no scene, and no fog in any program)
+        if (args[1] && !args[1].fog) fogless++;
         return direct.apply(this, args);
       };
       const has = renderer.extensions.has.bind(renderer.extensions);

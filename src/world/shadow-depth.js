@@ -40,3 +40,37 @@ export function stableShadowDepth(object) {
   if (Array.isArray(material) || needsOwnVariant(material)) return;
   object.customDepthMaterial = depthMaterial(object, material);
 }
+
+// The casters that never move: the city's buildings, furniture and walls.
+// While a cache keeps their depth (see ShadowCache) three's own shadow pass
+// leaves them out, castShadow reading false, and only the cache's redraws
+// draw them. What castShadow is set to is kept, and read back otherwise.
+// `changed` says one has changed (a sphere round it, or null for anywhere):
+// the cache draws them again if it lies in the region it holds.
+const holders = new WeakMap();
+export class StaticShadows {
+  static of(scene) { return scene.userData.staticShadows ??= new StaticShadows(); }
+  constructor() { this.cached = false; this.drawing = false; this.dirty = true; this.frustum = null; }
+  hold(mesh) {
+    if (holders.has(mesh)) return;
+    holders.set(mesh, this);
+    const shadows = this;
+    let casts = mesh.castShadow;
+    Object.defineProperty(mesh, 'castShadow', { configurable: true, enumerable: true,
+      get() { return casts && (shadows.drawing || !shadows.cached); },
+      set(value) { if (value !== casts) { casts = value; shadows.changed(); } } });
+  }
+  held(object) { return holders.get(object) === this; }
+  changed(sphere = null) {
+    if (!sphere || !this.frustum || this.frustum.intersectsSphere(sphere)) this.dirty = true;
+  }
+}
+// (a static mesh's instances or corners moved: a knocked lamp loses its
+// shadow at once, and one put back 150 m off is nothing the map holds. An
+// instanced mesh's bounds are its instances' as last culled, which take in
+// the one just moved; not culled yet, anywhere counts.)
+const moved = new THREE.Sphere();
+export function shadowChanged(mesh) {
+  const bounds = mesh.isInstancedMesh ? mesh.boundingSphere : mesh.geometry?.boundingSphere;
+  holders.get(mesh)?.changed(bounds ? moved.copy(bounds).applyMatrix4(mesh.matrixWorld) : null);
+}

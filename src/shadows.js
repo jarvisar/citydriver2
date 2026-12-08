@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { SHADOW_FADE } from './rendering-compat.js';
 export { SHADOW_FADE, stabilizeShadowFiltering } from './rendering-compat.js';
 
-const bounds = new THREE.Box3(), point = new THREE.Vector3(), direction = new THREE.Vector3(), toSun = new THREE.Vector3();
+const bounds = new THREE.Box3(), point = new THREE.Vector3(), direction = new THREE.Vector3(), toSun = new THREE.Vector3(), fitted = {};
 
 // The highest anything can cast from: the tallest towers (110-120 m) and the
 // helicopter at its ceiling.
@@ -12,11 +12,12 @@ export const CASTER_TOP = 130;
 // shadows off the ground: the tires), and a few centimeters towards the sun.
 const NORMAL_BIAS = 1.15, DEPTH_BIAS = .035;
 
-// The shadow camera round `bounds` (in the light's frame), with the fade band
-// beyond it (and a texel over, which snapping may take), and the biases for
-// its texels and depth. Returns a texel's size in meters.
-function frame(sun, worldOrigin) {
-  const lightCamera = sun.shadow.camera, { x: across, y: up } = sun.shadow.mapSize;
+// The shadow camera round `bounds` (in the light's frame, see shadowBounds),
+// with the fade band beyond it (and a texel over, which snapping may take):
+// its extent and depth, and its texel's size in meters, into `out`. For a
+// map of `size` texels a side, the sun's own otherwise.
+export function shadowFrame(sun, bounds, worldOrigin = 0, out = {}, size = sun.shadow.mapSize) {
+  const lightCamera = sun.shadow.camera, { x: across, y: up } = size;
   const width = Math.ceil((bounds.max.x - bounds.min.x) / SHADOW_FADE * (1 + 2 / across) * 16) / 16;
   const height = Math.ceil((bounds.max.y - bounds.min.y) / SHADOW_FADE * (1 + 2 / up) * 16) / 16;
   const texelX = width / across, texelY = height / up;
@@ -25,22 +26,32 @@ function frame(sun, worldOrigin) {
   point.set(0, 0, worldOrigin).applyMatrix4(lightCamera.matrixWorldInverse);
   const centerX = point.x + Math.round(((bounds.min.x + bounds.max.x) / 2 - point.x) / texelX) * texelX;
   const centerY = point.y + Math.round(((bounds.min.y + bounds.max.y) / 2 - point.y) / texelY) * texelY;
-  lightCamera.left = centerX - width / 2;
-  lightCamera.right = centerX + width / 2;
-  lightCamera.bottom = centerY - height / 2;
-  lightCamera.top = centerY + height / 2;
+  out.left = centerX - width / 2;
+  out.right = centerX + width / 2;
+  out.bottom = centerY - height / 2;
+  out.top = centerY + height / 2;
+  out.width = width; out.height = height;
   // Depth: from as far towards the sun as anything covered can have a caster
   // (out of view, so a tower's evening shadow still reaches in; the low sun
   // needs more than the 250 m this once was, a high one far less) to the far
   // side of what is covered, past which nothing can shadow it.
   const rise = toSun.setFromMatrixPosition(sun.matrixWorld).sub(direction.setFromMatrixPosition(sun.target.matrixWorld)).normalize().y;
-  lightCamera.near = -bounds.max.z - CASTER_TOP / Math.max(.15, rise);
-  lightCamera.far = -bounds.min.z + 1;
+  out.near = -bounds.max.z - CASTER_TOP / Math.max(.15, rise);
+  out.far = -bounds.min.z + 1;
+  out.texel = Math.max(texelX, texelY);
+  return out;
+}
+
+// The shadow camera set to a frame, with the biases for its texels and depth.
+// Returns a texel's size in meters.
+export function applyShadowFrame(sun, frame) {
+  const lightCamera = sun.shadow.camera;
+  lightCamera.left = frame.left; lightCamera.right = frame.right; lightCamera.bottom = frame.bottom; lightCamera.top = frame.top;
+  lightCamera.near = frame.near; lightCamera.far = frame.far;
   lightCamera.updateProjectionMatrix();
-  const texel = Math.max(texelX, texelY);
-  sun.shadow.normalBias = THREE.MathUtils.clamp(texel * NORMAL_BIAS, .05, .2);
+  sun.shadow.normalBias = THREE.MathUtils.clamp(frame.texel * NORMAL_BIAS, .05, .2);
   sun.shadow.bias = -DEPTH_BIAS / (lightCamera.far - lightCamera.near);
-  return texel;
+  return frame.texel;
 }
 
 function lightFrame(sun) {
@@ -55,9 +66,14 @@ function lightFrame(sun) {
 // to a local elevation datum; translating them preserves the shadow map's
 // texel density. Returns the shadow texel's size in meters.
 export function fitSunShadow(camera, sun, heightOrigin = 0, worldOrigin = 0, distance = 100) {
+  return applyShadowFrame(sun, shadowFrame(sun, shadowBounds(camera, sun, heightOrigin, distance, bounds), worldOrigin, fitted));
+}
+
+// What fitSunShadow covers: a box in the light's frame, into `out`
+export function shadowBounds(camera, sun, heightOrigin = 0, distance = 100, out = new THREE.Box3()) {
   camera.updateMatrixWorld();
   const toLight = lightFrame(sun);
-  bounds.makeEmpty();
+  out.makeEmpty();
   if (camera.isPerspectiveCamera) {
     // Enclose the nearby chase frustum in a sphere. Its size depends only on
     // the widest the lens gets (it opens with speed), so steering, pitching
@@ -73,25 +89,29 @@ export function fitSunShadow(camera, sun, heightOrigin = 0, worldOrigin = 0, dis
     const radius = Math.ceil(Math.hypot(halfHeight * camera.aspect, halfHeight, far - middle) * 16) / 16;
     camera.getWorldDirection(point).multiplyScalar(middle).add(camera.position);
     point.applyMatrix4(toLight);
-    bounds.min.copy(point).addScalar(-radius);
-    bounds.max.copy(point).addScalar(radius);
+    out.min.copy(point).addScalar(-radius);
+    out.max.copy(point).addScalar(radius);
   } else {
     camera.getWorldDirection(direction);
     for (const x of [-1, 1]) for (const y of [-1, 1]) for (const height of [-40, 180]) {
       point.set(x, y, -1).unproject(camera);
       point.addScaledVector(direction, (heightOrigin + height - point.y) / direction.y);
-      bounds.expandByPoint(point.applyMatrix4(toLight));
+      out.expandByPoint(point.applyMatrix4(toLight));
     }
   }
-  return frame(sun, worldOrigin);
+  return out;
 }
 
 // A headset can look any way at any moment, so its shadows reach `distance`
 // every way round the head. The head turning changes nothing, and moving it
 // shifts the map by whole texels. Returns the texel's size in meters.
 export function fitSunShadowAround(position, sun, distance, worldOrigin = 0) {
+  return applyShadowFrame(sun, shadowFrame(sun, shadowBoundsAround(position, sun, distance, bounds), worldOrigin, fitted));
+}
+
+export function shadowBoundsAround(position, sun, distance, out = new THREE.Box3()) {
   point.copy(position).applyMatrix4(lightFrame(sun));
-  bounds.min.copy(point).addScalar(-distance);
-  bounds.max.copy(point).addScalar(distance);
-  return frame(sun, worldOrigin);
+  out.min.copy(point).addScalar(-distance);
+  out.max.copy(point).addScalar(distance);
+  return out;
 }

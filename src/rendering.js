@@ -1,5 +1,6 @@
 import * as THREE from 'three';
-import { fitSunShadow, fitSunShadowAround } from './shadows.js';
+import { shadowBounds, shadowBoundsAround } from './shadows.js';
+import { ShadowCache } from './shadow-cache.js';
 import { stabilizeShadowFiltering, rendererPrograms, precompileShadowPrograms, installPlayerFog } from './rendering-compat.js';
 import { PlayerFog, fitFogDistance } from './player-fog.js';
 import { CAMERA_VIEWS, CAMERA_ZOOM_MIN, CameraPreferences } from './camera-preferences.js';
@@ -55,7 +56,7 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   }
   resizeCanvas();
   // Frame times only describe the scene while it is actually drawing it.
-  const recordFrame = (timestamp, active) => graphics.sample(timestamp, active);
+  const recordFrame = (timestamp, active, late, work) => graphics.sample(timestamp, active, late, work);
   document.addEventListener('visibilitychange', () => graphics.suspend());
   window.addEventListener('blur', () => graphics.suspend());
   renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap;
@@ -136,31 +137,37 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
       programs.warm();
     } finally { scene.fog = fog; }
   }
+  const target = new THREE.Vector3(), head = new THREE.Vector3();
+  const sunOffset = new THREE.Vector3(-110, 240, 100);
+  // The sun follows the view, and its shadow keeps what never moves between
+  // fits (see ShadowCache: it needs the haze's uniforms for its fade). The
+  // fit sets the shadow's biases too (see shadows.js). In a headset the fit
+  // is round the head, in render.
+  const shadowCache = new ShadowCache(renderer, scene, sun, { toSun: sunOffset, enabled: Boolean(fogMaterials),
+    place() { sun.position.copy(target).add(sunOffset); sun.target.position.copy(target); } });
   // Resolution, the sun shadow's size and reach, and the AO budget follow the
   // quality level; whether AO is on at all is the player's choice, else the
-  // device's default. A new shadow map size only takes effect once the old
-  // texture is released.
+  // device's default.
   let shadowDistance;
   function applyQuality(settings) {
     ambientOcclusion.enabled = settings.ambientOcclusion;
     ambientOcclusion.setQuality(settings.aoQuality);
-    if (sun.shadow.mapSize.x !== settings.shadowMap) {
-      sun.shadow.mapSize.set(settings.shadowMap, settings.shadowMap);
-      sun.shadow.map?.dispose(); sun.shadow.map = null;
-    }
+    shadowCache.setMapSize(settings.shadowMap);
     shadowDistance = settings.shadowDistance;
     resizeCanvas();
   }
-  // (the fit sets the shadow's biases too: see shadows.js)
-  function fitShadow(lens, origin) { fitSunShadow(lens, sun, 0, origin, shadowDistance); }
   applyQuality(graphics.settings);
   graphics.onChange(applyQuality);
-  const target = new THREE.Vector3(), head = new THREE.Vector3();
   // (the overhead views glide from one body to the next too, getting in or out)
   const overhead = new Handoff();
   const cameraOffset = new THREE.Vector3(-220, 245, 260);
   const touchScreen = window.matchMedia('(any-pointer: coarse)');
-  const sunOffset = new THREE.Vector3(-110, 240, 100);
+  let fitLens = camera;
+  const measureLens = bounds => shadowBounds(fitLens, sun, 0, shadowDistance, bounds), measureHead = bounds => shadowBoundsAround(head, sun, shadowDistance, bounds);
+  function fitShadow(lens, origin) {
+    if (renderer.xr.isPresenting) return;
+    fitLens = lens; shadowCache.fit(measureLens, origin);
+  }
   const views = CAMERA_VIEWS;
   const perspectiveCamera = () => views[view].firstPerson ? firstPerson.camera : thirdPerson.camera;
   const activeCamera = () => cameraTransition.active ? cameraTransition.camera : views[view].firstPerson || views[view].thirdPerson ? perspectiveCamera() : camera;
@@ -230,7 +237,6 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
     shakeTime += dt;
     if ((views[view].thirdPerson || views[view].firstPerson) && !renderer.xr.isPresenting && !reducedMotion) shakeCamera(activeCamera(), car.userData.trauma ?? 0, shakeTime, views[view].firstPerson ? .6 : 1);
     updateFog();
-    sun.position.copy(target).add(sunOffset); sun.target.position.copy(target);
     fitShadow(activeCamera(), origin);
   }
   // The box changes without a window resize too (entering fullscreen, the
@@ -262,10 +268,8 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
     sun.intensity += (state.sunIntensity + state.flash * 1.5 - sun.intensity) * blend;
     weatherSun.set(state.sunX, state.sunY, state.sunZ);
     sunOffset.lerp(weatherSun, blend);
-    if (dt <= 0 && initialized) {
-      sun.position.copy(target).add(sunOffset); sun.target.position.copy(target);
-      fitShadow(activeCamera(), previousOrigin);
-    }
+    // (shown at once: the sun's shadow too)
+    if (dt <= 0 && initialized) fitShadow(activeCamera(), previousOrigin);
     renderer.toneMappingExposure += (state.exposure + state.flash * .12 - renderer.toneMappingExposure) * blend;
     updateFog();
   }
@@ -298,7 +302,7 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
       beforeXRRender?.();
       if (!renderer.xr.isPresenting) { draw(activeCamera()); return; }
       // The head can turn anywhere between frames: its shadows reach all round it.
-      fitSunShadowAround(head.setFromMatrixPosition(vrCamera.camera.matrixWorld), sun, shadowDistance, previousOrigin);
+      head.setFromMatrixPosition(vrCamera.camera.matrixWorld); shadowCache.fit(measureHead, previousOrigin);
       // The AO compositor is a monoscopic screen pass. Render the scene
       // directly so Three.js draws both headset eyes with their own lenses.
       draw(vrCamera.camera, true);
@@ -320,7 +324,9 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
         else renderer.compile(target, lens, scene);
       }
     } finally { scene.fog = fog; showSky(); }
-    precompileShadowPrograms(renderer, scene, [scene, warmup], lens);
+    // (the static casters too, which three's own pass leaves to the shadow cache)
+    shadowCache.statics.drawing = true;
+    try { precompileShadowPrograms(renderer, scene, [scene, warmup], lens); } finally { shadowCache.statics.drawing = false; }
     // Upload textures now too. Otherwise the 4096 px sign atlas and its mipmaps
     // upload in the first frame that shows a sign.
     const textures = new Set();
@@ -466,7 +472,7 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
     }
   };
   const stencil = renderer.getContext().getContextAttributes()?.stencil === true;
-  return { renderer, scene, graphics, ambientOcclusion, vrCamera, stencil, render, precompile, warmView, addCuller, setSightLine, setGround, setCameraClearance, look, zoom, setZoom, recenter, cameraPreferences, useCameraProfile,
+  return { renderer, scene, graphics, ambientOcclusion, vrCamera, stencil, shadowCache, render, precompile, warmView, addCuller, setSightLine, setGround, setCameraClearance, look, zoom, setZoom, recenter, cameraPreferences, useCameraProfile,
     get cameraMode() { return cameraMode; }, get viewIndex() { return view; }, get zoomLevel() { return thirdPerson.zoomTarget; },
     enterVR, exitVR, setView, toggleAO() { return graphics.toggleAmbientOcclusion(); }, get camera() { return activeCamera(); }, update, resize, recordFrame, setWeather, get viewLabel() { return views[view].label; }, get chaseView() { return Boolean(views[view].thirdPerson); }, get firstPersonView() { return Boolean(views[view].firstPerson); }, toggleView() { return setView((view + 1) % views.length, true); }, snap };
 }

@@ -1,3 +1,5 @@
+import { refreshesFor } from './timing.js';
+
 // Graphics quality: what each level renders, how a device's starting level is
 // guessed, and the adaptive controller that keeps the frame rate near the
 // display's refresh rate.
@@ -86,10 +88,29 @@ export const HEADSET_LADDERS = {
   dedicated: [['high', 1], ['balanced', 1], ['balanced', .85], ['smooth', .85], ['basic', .85], ['basic', .7]],
 };
 const HEADSET_SCALES = [1, .85, .7];
-// The frame-rate cap's settings, as the pause menu's slider has them: null is
-// Auto (see frameCap) and 0 uncapped, which in a browser is the display's own
-// rate, the most requestAnimationFrame gives
-export const FRAME_CAPS = [null, 30, 60, 72, 90, 120, 144, 0];
+// Auto's frame rate (see Graphics.pace). A display is drawn at its own rate
+// or a whole share of it, never in between (see timing.js). Auto gives up a
+// share when too many frames miss their refresh and the page already runs
+// nearer the next share down than this one (under display / (every +
+// PACE_NEAR) frames a second): 70 on a 120 Hz display becomes an even 60,
+// and 100 stays 100. Halving 185 to 120 for evenness lost more than it
+// bought. No further than PACE_FLOOR frames a second: under that the
+// quality level goes instead.
+// How many may miss depends on what a miss looks like. A late frame is one
+// refresh longer than the rest: 4 ms on a 240 Hz display, which is hard to
+// see, 8 ms at 120 Hz, which shows as judder in a steady pan, and 17 ms at
+// 60, a stutter. The share allowed falls with the square of that step
+// (LATE_JUDDER, ms squared): a quarter of the frames at 240 Hz, 9% at 144,
+// 6% at 120, between LATE_LEAST and LATE_MOST.
+const PACE_FLOOR = 55, PACE_NEAR = .6, LATE_JUDDER = 4.2, LATE_LEAST = .03, LATE_MOST = .25;
+// A faster rate is tried again once the frames' own work would fit it
+// (under WORK_FITS of its interval, in all but WORK_MISSES of them) for
+// PACE_CLEAR windows, and no sooner than PACE_RETRY ms after it last failed,
+// doubling up to PACE_RETRY_MOST each time it fails again. The try is over
+// after PACE_TRIAL windows without too many late.
+const WORK_FITS = .8, WORK_MISSES = .02, PACE_LATE = 2, PACE_CLEAR = 4, PACE_TRIAL = 3, PACE_RETRY = 15000, PACE_RETRY_MOST = 240000;
+export const lateLimit = interval => Math.min(LATE_MOST, Math.max(LATE_LEAST, LATE_JUDDER / (interval * interval)));
+const validFrameRate = fps => fps === 0 || (Number.isFinite(fps) && fps >= 10 && fps <= 1000);
 // A headset's refresh rate when the player hasn't picked one, and the rate it
 // drops to if even the lowest rung can't hold it (see judgeHeadset)
 export const HEADSET_RATE = 90, HEADSET_FALLBACK_RATE = 72;
@@ -278,10 +299,14 @@ export class Graphics {
     // The player's view distance in meters, null for none (Auto). Saves from
     // when this was the fog's distance (a share of 310 m at most) hold none.
     this.viewChoice = stored.viewDistance !== null && VIEW_DISTANCES.includes(stored.viewDistance) ? stored.viewDistance : null;
-    // The player's frame-rate cap and headset refresh rate, null for none (Auto)
-    this.capChoice = FRAME_CAPS.includes(stored.frameCap) ? stored.frameCap : null;
+    // The player's frame rate (frames a second, 0 for the display's own) and headset refresh rate, null for none (Auto)
+    this.capChoice = validFrameRate(stored.frameCap) ? stored.frameCap : null;
     this.rateChoice = Number.isFinite(stored.headsetRate) && stored.headsetRate > 0 ? stored.headsetRate : null;
-    this.cap = null;
+    // `every` is the display's refreshes a frame is shown for, `cap` the
+    // frames a second that comes to (null at the display's own rate), and
+    // `paceStep` the refreshes Auto has added to hold an even rate
+    this.cap = null; this.display = null; this.every = 1;
+    this.resetPace();
     // Never probe above the level a downgrade settled on, so quality ratchets
     // one way and the picture cannot flicker between two levels all drive.
     this.ceiling = 0;
@@ -385,26 +410,87 @@ export class Graphics {
     this.save();
     this.announce('headset-rate');
   }
-  // The page's frame-rate cap in fps, or null for the display's own rate.
-  // Without a choice, a machine with no graphics card of its own (phones,
-  // tablets, built-in graphics) draws an even share of a fast display near 60:
-  // 60 on 120 Hz, 72 on 144. A 90 Hz display is left alone, since 60 there
-  // comes out as alternating 11 and 22 ms frames. A card of its own draws at
-  // the display's rate. `display` is the measured refresh rate, if known yet.
-  frameCap(display) {
-    let cap = this.capChoice === null ? null : this.capChoice || null;
-    if (this.capChoice === null && !this.dedicated && display) {
-      for (let n = 2; display / n >= 55; n++) if (cap === null || Math.abs(display / n - 60) < Math.abs(cap - 60)) cap = display / n;
-    }
-    if (cap !== this.cap) { this.cap = cap; this.suspend(); this.announce('frame-cap'); }
-    return cap;
+  // How many of the display's refreshes the page shows a frame for (see
+  // FramePacer). `display` is the measured refresh rate, if known yet. A
+  // chosen rate is the nearest the display shows evenly at or under it: 144
+  // on a 240 Hz display is 120. Without a choice, a card of its own draws
+  // every refresh while it can keep that up (see judgePace), and a machine
+  // without one (phones, tablets, built-in graphics) an even share of a fast
+  // display near 60: 60 on 120 Hz, 72 on 144. A 90 Hz display is left alone,
+  // since half of it is 45.
+  pace(display) {
+    const measured = display !== this.display;
+    if (measured) this.readDisplay(display);
+    let every = 1;
+    if (display && this.capChoice !== null) every = refreshesFor(this.capChoice, display);
+    else if (display) every = this.autoRefreshes(display) + this.paceStep;
+    const changed = every !== this.every;
+    // (a new share of the display is a new thing to measure: the display's rate read again is not)
+    if (changed) { this.every = every; this.suspend(); }
+    this.cap = every > 1 ? display / every : null;
+    if (changed || measured) this.announce('frame-cap');
+    return every;
   }
-  chooseFrameCap(cap) {
-    if (!FRAME_CAPS.includes(cap)) return false;
-    this.capChoice = cap;
+  // The display's rate read anew. Auto keeps the frames a second it had
+  // settled on, as the nearest whole share of the new reading, and its wait
+  // before it tries faster. A page too slow for its display reads as a
+  // slower display until it skips refreshes, and then as the display it is:
+  // starting again from every refresh at each new reading went round in
+  // circles (100 changes in three minutes on a 240 Hz display with 10 ms
+  // frames, the review's model).
+  readDisplay(display) {
+    const was = this.display, every = was ? this.autoRefreshes(was) + this.paceStep : 0;
+    this.display = display;
+    if (!was || !display || this.capChoice !== null) return this.resetPace();
+    const base = this.autoRefreshes(display);
+    let step = Math.max(0, Math.round(display * every / was) - base);
+    while (step > 0 && display / (base + step) < PACE_FLOOR) step--;
+    this.paceStep = step; this.paceTrial = 0; this.lateRun = 0; this.clearRun = 0;
+  }
+  autoRefreshes(display) {
+    let every = 1;
+    if (!this.dedicated) for (let n = 2; display / n >= PACE_FLOOR; n++) if (Math.abs(display / n - 60) < Math.abs(display / every - 60) || every === 1) every = n;
+    return every;
+  }
+  // The frames a second being drawn, once the display's rate is known
+  get frameRate() { return this.display ? this.display / this.every : null; }
+  // null for Auto, 0 for the display's own rate, else frames a second
+  chooseFrameRate(fps) {
+    if (fps !== null && !validFrameRate(fps)) return false;
+    this.capChoice = fps;
+    this.resetPace();
     this.suspend();
     this.save();
     this.announce('frame-cap');
+    return true;
+  }
+  // Auto's frame rate starts again from the display's own: a new display, a
+  // new choice, or a change to what a frame costs
+  resetPace() { this.paceStep = 0; this.paceRetry = PACE_RETRY; this.paceAfter = 0; this.paceTrial = 0; this.lateRun = 0; this.clearRun = 0; }
+  // One window of frames in Auto: `late` of them missed their refresh and
+  // `heavy` took longer on the page's own thread than the next faster rate
+  // has room for. Too many late twice running (once, while a faster rate is
+  // being tried) gives up a share of the display's rate, down to PACE_FLOOR.
+  // The faster rate is tried again when the work would fit and it has been
+  // long enough since it last failed. Only the work on this thread is known:
+  // a graphics card that can't keep up shows only as late frames, which is
+  // what the try finds out.
+  judgePace(late, heavy, frames, timestamp, fps = Infinity) {
+    if (this.capChoice !== null || !this.display || this.headset || !frames) return false;
+    const every = this.autoRefreshes(this.display) + this.paceStep;
+    if (late / frames > lateLimit(1000 / this.display) && fps <= this.display / (every + PACE_NEAR)) {
+      this.clearRun = 0;
+      if (++this.lateRun < (this.paceTrial ? 1 : PACE_LATE) || this.display / (every + 1) < PACE_FLOOR) return false;
+      if (this.paceTrial) this.paceRetry = Math.min(PACE_RETRY_MOST, this.paceRetry * 2);
+      this.paceStep++; this.paceTrial = 0; this.lateRun = 0; this.paceAfter = timestamp + this.paceRetry;
+      return true;
+    }
+    this.lateRun = 0;
+    if (this.paceTrial && --this.paceTrial === 0) this.paceRetry = PACE_RETRY;
+    if (!this.paceStep || this.paceTrial) return false;
+    this.clearRun = heavy / frames <= WORK_MISSES ? this.clearRun + 1 : 0;
+    if (this.clearRun < PACE_CLEAR || timestamp < this.paceAfter) return false;
+    this.paceStep--; this.paceTrial = PACE_TRIAL; this.clearRun = 0;
     return true;
   }
   // Start on the ladder at the page's level or below. A standalone headset starts
@@ -476,7 +562,7 @@ export class Graphics {
     this.densityOverride = null;
     if (index !== -1) page.level = index;
     if (this.headset) this.climbHeadset();
-    this.suspend();
+    this.relaxPace(); this.suspend();
     this.save();
     this.announce('mode');
     return true;
@@ -486,7 +572,7 @@ export class Graphics {
     if (!Number.isFinite(density)) return false;
     // Keep an explicit choice even if Auto later changes the underlying level.
     this.densityOverride = Math.max(MIN_DENSITY, Math.min(1, density));
-    this.suspend();
+    this.relaxPace(); this.suspend();
     this.save();
     this.announce('density');
     return true;
@@ -496,7 +582,7 @@ export class Graphics {
   chooseViewDistance(distance) {
     if (!VIEW_DISTANCES.includes(distance)) return false;
     this.viewChoice = distance;
-    this.suspend();
+    this.relaxPace(); this.suspend();
     this.save();
     this.announce('view');
     return true;
@@ -506,7 +592,7 @@ export class Graphics {
   toggleAmbientOcclusion() {
     const enabled = !this.ambientOcclusion;
     this.aoChoice = enabled; this.aoVisit = null;
-    this.suspend();
+    this.relaxPace(); this.suspend();
     this.save();
     this.announce('ambient-occlusion');
     return enabled;
@@ -530,7 +616,7 @@ export class Graphics {
     this.aoDropped = aoDropped;
     this.ceiling = next;
     if (!changed) return false;
-    this.suspend();
+    this.relaxPace(); this.suspend();
     this.save();
     this.announce('auto');
     return true;
@@ -549,26 +635,37 @@ export class Graphics {
   // Pause measuring: after a change, and whenever the drive is not running.
   suspend(settle = SETTLE_MS) {
     this.settle = settle; this.startedAt = null; this.windowStart = null;
-    this.frames = 0; this.slow = 0; this.fast = 0;
+    this.frames = 0; this.slow = 0; this.fast = 0; this.lateFrames = 0; this.heavyFrames = 0;
   }
+  // What a frame costs has changed (a level, the view, the resolution): a
+  // faster rate Auto had given up may be tried without the wait
+  relaxPace() { this.paceAfter = 0; this.paceRetry = PACE_RETRY; }
 
   // One sample per displayed frame. `active` is false while paused, hidden or
   // changing route, when frame times say nothing about how the scene performs.
   // A pinned level adapts to nothing, but AO that is only the default still
-  // goes if it proves too slow.
-  sample(timestamp, active) {
-    if (!this.headset && !this.auto && !this.aoByDefault && !this.cascade) return false;
-    if (!active) { this.startedAt = null; this.windowStart = null; this.frames = 0; return false; }
+  // goes if it proves too slow, and Auto's frame rate follows what the
+  // display is shown (see judgePace): `late` is whether the frame before
+  // this one missed its refresh, `work` the ms it took on the page's thread.
+  sample(timestamp, active, late = false, work = 0) {
+    const quality = this.headset || this.auto || this.aoByDefault || Boolean(this.cascade);
+    const paced = !this.headset && this.capChoice === null && Boolean(this.display);
+    if (!quality && !paced) return false;
+    if (!active) { this.startedAt = null; this.windowStart = null; this.frames = 0; this.lateFrames = 0; this.heavyFrames = 0; return false; }
     this.startedAt ??= timestamp;
     if (timestamp - this.startedAt < this.settle) return false;
-    if (this.windowStart === null) { this.windowStart = timestamp; this.frames = 0; return false; }
+    if (this.windowStart === null) { this.windowStart = timestamp; this.frames = 0; this.lateFrames = 0; this.heavyFrames = 0; return false; }
     this.frames++;
+    if (late) this.lateFrames++;
+    if (paced && this.every > 1 && work > WORK_FITS * (this.every - 1) * 1000 / this.display) this.heavyFrames++;
     const elapsed = timestamp - this.windowStart;
     if (elapsed < WINDOW_MS) return false;
-    const fps = this.frames * 1000 / elapsed;
-    this.windowStart = timestamp; this.frames = 0;
+    const fps = this.frames * 1000 / elapsed, frames = this.frames, lateFrames = this.lateFrames, heavy = this.heavyFrames;
+    this.windowStart = timestamp; this.frames = 0; this.lateFrames = 0; this.heavyFrames = 0;
     this.fps = fps;
-    return this.judge(fps);
+    // (a new rate is a new measure: the level is judged from the next window)
+    if (paced && this.judgePace(lateFrames, heavy, frames, timestamp, fps)) return true;
+    return quality ? this.judge(fps) : false;
   }
 
   judge(fps) {
@@ -620,7 +717,7 @@ export class Graphics {
   // restore). It never comes back by climbing, only by the player's choice.
   dropAmbientOcclusion() {
     this.aoDropped = true;
-    this.suspend();
+    this.relaxPace(); this.suspend();
     this.save();
     this.announce('auto');
     return true;
@@ -631,7 +728,7 @@ export class Graphics {
     if (next === this.level) return false;
     if (next > this.level) this.ceiling = next;
     this.level = next;
-    this.suspend();
+    this.relaxPace(); this.suspend();
     this.save();
     this.announce('auto');
     return true;

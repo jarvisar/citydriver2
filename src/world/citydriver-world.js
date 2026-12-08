@@ -23,7 +23,7 @@ import { createGlassMaterial } from './city-glass.js';
 import { Surface, setColor } from './surface.js';
 import { cityWalker, walkerFloat, WALKER_COLORS, createWalkerMaterial, createWalkerAlert, addWalkerAlert, walkerAppearance, setWalkerAppearance, setWalkerTurn, pairWalkers, offsetWalkerPose, pairLag } from './city-life.js';
 import { walkedAt, paceAt, standing, rejoinWalk, stopWalkers, regroupWalkers, lookYaw, lean, glance, walkPose } from './pedestrian-reactions.js';
-import { stableShadowDepth } from './shadow-depth.js';
+import { stableShadowDepth, StaticShadows, shadowChanged } from './shadow-depth.js';
 import { navGraph } from './nav-graph.js';
 import { cityGreen } from '../city-junctions.js';
 import { signalLens, round } from './city-detail-assets.js';
@@ -467,6 +467,7 @@ function hideItem(item, hidden) {
     render.saved ??= render.mesh.getMatrixAt(render.index, new THREE.Matrix4());
     render.mesh.setMatrixAt(render.index, hidden ? folded : render.saved);
     render.mesh.instanceMatrix.needsUpdate = true;
+    shadowChanged(render.mesh);
     return;
   }
   const position = render.mesh.geometry.attributes.position, from = render.start * 3, to = (render.start + render.count) * 3;
@@ -474,6 +475,7 @@ function hideItem(item, hidden) {
   if (hidden) for (let i = from; i < to; i += 3) position.array.set(render.saved.subarray(0, 3), i);
   else position.array.set(render.saved, from);
   position.addUpdateRange(from, to - from); position.needsUpdate = true;
+  shadowChanged(render.mesh);
 }
 
 function resources() {
@@ -1136,6 +1138,8 @@ export class CitydriverWorld {
     this.fountainJets = new FountainJets(scene);
     this.ducks = new Ducks(scene, this.materials.props);
     this.busStops = new BusStops(scene, this.materials.residents, this.peopleAlert, this.shelters, this.nav, this.walks);
+    // What never moves casts into the sun's cached shadows (see StaticShadows)
+    this.shadows = StaticShadows.of(scene);
     this.staticGroup = new THREE.Group(); this.staticGroup.name = 'citydriver-static'; this.staticGroup.matrixAutoUpdate = false; this.staticGroup.updateMatrixWorld = settledMatrixWorld;
     scene.add(this.staticGroup);
     this.buildStatic(); this.staticGroup.updateMatrix();
@@ -1294,7 +1298,7 @@ export class CitydriverWorld {
         mesh.name = `citydriver-${name}`; mesh.castShadow = castShadow; mesh.receiveShadow = receiveShadow; mesh.renderOrder = order;
         if (!ambientOcclusion) mesh.userData.ambientOcclusion = false;
         stableShadowDepth(mesh); mesh.matrixAutoUpdate = false; mesh.updateMatrix();
-        this.staticGroup.add(mesh);
+        this.staticGroup.add(mesh); this.shadows.hold(mesh);
         return mesh;
       });
       return meshes[0];
@@ -1325,7 +1329,7 @@ export class CitydriverWorld {
       this.center = cell.key; this.centerCell = cell; this.radius = radius; this.near = near;
       for (const [key, chunk] of this.chunks) {
         if (Math.abs(chunk.ix - cell.ix) > radius || Math.abs(chunk.iz - cell.iz) > radius) {
-          this.chunks.delete(key); chunk.group.removeFromParent(); this.spare.set(key, chunk);
+          this.chunks.delete(key); chunk.group.removeFromParent(); this.spare.set(key, chunk); this.castersMoved(chunk);
         }
       }
       this.pending = [];
@@ -1417,7 +1421,7 @@ export class CitydriverWorld {
   place(chunk) {
     chunk.group.position.set(chunk.east, 0, -chunk.start); chunk.group.updateMatrix();
     chunk.group.visible = true; applyShadowDetail(chunk.group, this.shadowDetail);
-    this.chunks.set(chunk.index, chunk); this.scene.add(chunk.group);
+    this.chunks.set(chunk.index, chunk); this.scene.add(chunk.group); this.castersMoved(chunk);
     // (its buffers go to the graphics card in its first render, wherever the lens points: see cull)
     if (!chunk.drawn) { chunk.drawn = true; chunk.fresh = 1; }
     const distant = this.distant.get(chunk.index); if (distant) this.showDistant(distant, false);
@@ -1432,6 +1436,7 @@ export class CitydriverWorld {
     const keep = near + SKYLINE_KEEP, off = at => Math.max(Math.abs(at.ix - cell.ix), Math.abs(at.iz - cell.iz));
     for (const [key, chunk] of this.distant) {
       if (off(chunk) <= keep || !this.far.has(chunk.ix, chunk.iz)) continue;
+      if (chunk.group.parent) this.castersMoved(chunk);
       this.distant.delete(key); this.far.remove(chunk); chunk.dispose();
     }
     const building = this.distantBuilding;
@@ -1487,8 +1492,17 @@ export class CitydriverWorld {
   // so the renderer does not walk its meshes every frame
   showDistant(chunk, shown) {
     chunk.group.visible = shown;
-    if (shown && !chunk.group.parent) this.distantGroup.add(chunk.group);
-    else if (!shown && chunk.group.parent) chunk.group.removeFromParent();
+    if (shown && !chunk.group.parent) { this.distantGroup.add(chunk.group); this.castersMoved(chunk); }
+    else if (!shown && chunk.group.parent) { chunk.group.removeFromParent(); this.castersMoved(chunk); }
+  }
+  // A chunk's casters came into the scene or left it, everything but its
+  // residents being static (see StaticShadows): the sun's cached shadows are
+  // drawn again if it lies in their region
+  castersMoved(chunk) {
+    for (const mesh of chunk.group.children) if (mesh !== chunk.peopleMesh) this.shadows.hold(mesh);
+    // (not kept: a sphere found while the chunk is first drawn unculled is none, see cull)
+    const bounds = chunk.bounds === undefined ? chunkBounds(chunk.group) : chunk.bounds;
+    this.shadows.changed(bounds && meshSphere.copy(bounds).applyMatrix4(chunk.group.matrix));
   }
   // A chunk being built already, for the budget or ahead of the car
   claim(key) {
@@ -1608,7 +1622,7 @@ export class CitydriverWorld {
     if (full === this.shadowDetail) return;
     this.shadowDetail = full;
     for (const chunk of this.chunks.values()) applyShadowDetail(chunk.group, full);
-    this.busStops.mesh.castShadow = full;
+    this.busStops.mesh.castShadow = full; this.shadows.changed();
   }
   setWetness(amount) {
     const wet = Math.max(0, Math.min(1, amount));
