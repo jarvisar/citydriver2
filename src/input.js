@@ -3,8 +3,8 @@ import { TouchStick } from './touch-stick.js';
 import { KonamiCode } from './konami-code.js';
 import { XRInput } from './xr-input.js';
 
-// What the touch buttons press, which the stick can be held with
-const BUTTONS = new Set(['boost', 'handbrake', 'climb', 'descend', 'jump', 'sprint']);
+// Held along with the stick, not in place of it: what the touch buttons press, and the look behind
+const BUTTONS = new Set(['boost', 'handbrake', 'climb', 'descend', 'jump', 'sprint', 'lookBehind']);
 
 export class Input {
   constructor(onAction, onControllerConnection = () => {}, onKonami = () => {}) {
@@ -15,7 +15,7 @@ export class Input {
     // Climb and descend fly the helicopter and the plane, on the keys a car
     // uses to drift and boost, which they have no use for; on foot they jump
     // and sprint (see walkingInput). E gets out of all of them.
-    this.codes = { forward: ['KeyW', 'ArrowUp', 'Numpad8'], brake: ['KeyS', 'ArrowDown', 'Numpad2'], left: ['KeyA', 'ArrowLeft', 'Numpad4'], right: ['KeyD', 'ArrowRight', 'Numpad6'], handbrake: ['Space'], boost: ['ShiftLeft', 'ShiftRight'], climb: ['Space'], descend: ['ShiftLeft', 'ShiftRight'], jump: ['Space'], sprint: ['ShiftLeft', 'ShiftRight'] };
+    this.codes = { forward: ['KeyW', 'ArrowUp', 'Numpad8'], brake: ['KeyS', 'ArrowDown', 'Numpad2'], left: ['KeyA', 'ArrowLeft', 'Numpad4'], right: ['KeyD', 'ArrowRight', 'Numpad6'], handbrake: ['Space'], boost: ['ShiftLeft', 'ShiftRight'], climb: ['Space'], descend: ['ShiftLeft', 'ShiftRight'], jump: ['Space'], sprint: ['ShiftLeft', 'ShiftRight'], lookBehind: ['KeyC'] };
     this.touchButtons = {}; this.buttonPointers = new Map();
     // Each touch button presses what its key does: Space's drifts, climbs or jumps, Shift's boosts, descends or sprints
     for (const [key, actions] of [['boost', ['boost', 'descend', 'sprint']], ['handbrake', ['handbrake', 'climb', 'jump']]]) {
@@ -23,12 +23,16 @@ export class Input {
       if (!button) continue;
       const hold = held => { for (const action of actions) this.touchButtons[action] = held; };
       button.addEventListener('pointerdown', event => {
-        event.preventDefault(); this.buttonPointers.set(event.pointerId, button);
+        event.preventDefault(); this.buttonPointers.set(event.pointerId, { button, x: event.clientX, y: event.clientY });
         button.setPointerCapture(event.pointerId); hold(true);
       });
+      button.addEventListener('pointermove', event => {
+        const held = this.buttonPointers.get(event.pointerId);
+        if (held) this.touchStick.dragButton(held, event);
+      });
       for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) button.addEventListener(type, event => {
-        this.buttonPointers.delete(event.pointerId);
-        hold([...this.buttonPointers.values()].includes(button));
+        this.buttonPointers.delete(event.pointerId); this.touchStick.liftButton(event.pointerId);
+        hold([...this.buttonPointers.values()].some(held => held.button === button));
         if (type === 'pointerup') button.blur();
       });
     }
@@ -69,7 +73,7 @@ export class Input {
         if (!e.repeat) onAction('map');
         return;
       }
-      if (['KeyC', 'KeyG'].includes(e.code) && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      if (e.code === 'KeyG' && !e.ctrlKey && !e.metaKey && !e.altKey) {
         e.preventDefault();
         if (!e.repeat) onAction('car');
         return;
@@ -83,6 +87,8 @@ export class Input {
       }
       // E gets out of the car and into another (free drive)
       if (e.code === 'KeyE' && !e.repeat && !e.ctrlKey && !e.metaKey && !e.altKey) onAction('use');
+      // (copying is no look behind, and a Mac sends no keyup for a key held with Command)
+      if (e.code === 'KeyC' && (e.ctrlKey || e.metaKey || e.altKey)) return;
       if (['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Numpad8', 'Numpad2', 'Numpad4', 'Numpad6', 'Space'].includes(e.code)) e.preventDefault();
       this.keys.add(e.code);
       if (!e.repeat) {
@@ -128,7 +134,7 @@ export class Input {
   }
   clearTouchButtons() {
     const pointers = [...this.buttonPointers]; this.buttonPointers.clear(); this.touchButtons = {};
-    for (const [id, button] of pointers) if (button.hasPointerCapture(id)) button.releasePointerCapture(id);
+    for (const [id, { button }] of pointers) if (button.hasPointerCapture(id)) button.releasePointerCapture(id);
   }
   clear(options) { this.keys.clear(); this.clearTouchButtons(); this.touchStick.clear(); this.gamepad.clear(options); this.xr.clear(); this.konami.reset(); }
 }

@@ -168,18 +168,21 @@ test('a building in the way brings the chase camera in along its line to the car
   const car = new THREE.Object3D(), rig = new ThirdPersonCamera(), free = new ThirdPersonCamera();
   car.rotation.y = -.7;
   let open = .4;
-  rig.sight = (from, to) => {
+  rig.sight = (from, to, hard) => {
     assert.ok(Math.hypot(from.x - car.position.x, from.z - car.position.z) < 1e-9 && from.y > car.position.y + 1, 'the line starts over the car');
-    assert.ok(to.distanceTo(free.camera.position) < 1e-9, 'and ends where the camera would stand');
+    // (others are looked along first, for a better place: see `walls`)
+    if (hard) assert.ok(to.distanceTo(free.camera.position) < 1e-9, 'and the last ends where the camera would stand');
     return open;
   };
   free.update(car, 0); rig.update(car, 0);
   const along = t => rig.pivot.clone().lerp(free.camera.position, t), line = rig.pivot.distanceTo(free.camera.position);
   assert.ok(rig.camera.position.distanceTo(along(.4)) < 1e-9);
   assert.equal(rig.camera.userData.jump, 0, 'a snap is no jump');
-  // The view clears: out over a second or two, a little at a time
+  // The view clears: not at the first glimpse, then out over a second or two, a little at a time
   open = 1;
-  let previous = .4;
+  for (let i = 0; i < 6; i++) { free.update(car, 1 / 60); rig.update(car, 1 / 60); assert.equal(rig.reach, .4, 'a gap passed in a moment is let go by'); }
+  for (let i = 0; i < 7; i++) { free.update(car, 1 / 60); rig.update(car, 1 / 60); }
+  let previous = rig.reach;
   for (let i = 0; i < 60; i++) {
     free.update(car, 1 / 60); rig.update(car, 1 / 60);
     assert.ok(rig.reach > previous && rig.reach - previous < .04);
@@ -188,9 +191,9 @@ test('a building in the way brings the chase camera in along its line to the car
   }
   assert.ok(rig.reach > .9 && rig.reach < 1);
   // Something new in the way pulls it straight back in
-  open = .3; free.update(car, 1 / 60); const reached = rig.reach; rig.update(car, 1 / 60);
-  assert.ok(rig.camera.position.distanceTo(along(.3)) < 1e-9);
-  assert.ok(Math.abs(rig.camera.userData.jump - (reached - .3) * line) < 1e-6 && rig.camera.userData.glide === 0, 'and how far it jumped');
+  open = .4; free.update(car, 1 / 60); const reached = rig.reach; rig.update(car, 1 / 60);
+  assert.ok(rig.camera.position.distanceTo(along(.4)) < 1e-9);
+  assert.ok(Math.abs(rig.camera.userData.jump - (reached - .4) * line) < 1e-6 && rig.camera.userData.glide === 0, 'and how far it jumped');
   // Once clear it ends exactly where it stands without the check
   open = 1;
   for (let i = 0; i < 300; i++) { free.update(car, 1 / 60); rig.update(car, 1 / 60); }
@@ -213,9 +216,9 @@ test('the mouse turns the chase camera round the car, which keeps its place in t
   assert.ok(rig.camera.position.x < -10 && Math.abs(rig.camera.position.z) < 1e-9);
   assert.ok(rig.camera.position.y > height + 5);
   assert.ok(onScreen(rig.pivot, rig.camera).distanceTo(framed) < 1e-9, 'the point over its roof stays put');
-  // Tilts stop short of under the car and straight over it
-  rig.look(0, -5); assert.ok(rig.lookPitch > -.3);
-  rig.look(0, 10); assert.ok(rig.lookPitch < 1.1);
+  // Tilts stop short of straight up and straight down
+  rig.look(0, -5); rig.update(car, 1 / 60); assert.ok(rig.lookPitch >= -1);
+  rig.look(0, 10); rig.update(car, 1 / 60); assert.ok(rig.lookPitch <= 1.25);
   // Standing still, it stays where it was put
   const turned = [rig.lookYaw, rig.lookPitch];
   for (let i = 0; i < 300; i++) { rig.update(car, 1 / 60); free.update(car, 1 / 60); }
@@ -225,14 +228,14 @@ test('the mouse turns the chase camera round the car, which keeps its place in t
   for (let i = 0; i < 60; i++) { rig.update(car, 1 / 60); free.update(car, 1 / 60); }
   assert.ok(Math.abs(rig.lookYaw + Math.PI * .9) < 1e-9, 'still turned a second after the mouse rests');
   let previous = Math.abs(rig.lookYaw);
-  for (let i = 0; i < 300; i++) {
+  for (let i = 0; i < 420; i++) {
     rig.update(car, 1 / 60); free.update(car, 1 / 60);
     assert.ok(Math.abs(rig.lookYaw) <= previous); previous = Math.abs(rig.lookYaw);
   }
   assert.equal(rig.lookYaw, 0); assert.equal(rig.lookPitch, 0);
   assert.equal(rig.camera.position.distanceTo(free.camera.position), 0, 'exactly where it stands untouched');
   // A reset or a new view puts it straight back
-  rig.look(2, .4); rig.snap(); rig.update(car, 0);
+  rig.look(2, .4); rig.gaze.reset(); rig.snap(); rig.update(car, 0);
   assert.equal(rig.lookYaw, 0); assert.equal(rig.lookPitch, 0);
 });
 
@@ -258,14 +261,14 @@ test('turned down low or zoomed out, the chase camera stays over the ground unde
   rig.ground = x => x < -6 ? 3 : 0;
   rig.update(car, 0); rig.zoomBy(6);
   for (const yaw of [0, Math.PI / 2, Math.PI]) {
-    rig.snap(); rig.look(yaw, -1);
+    rig.gaze.reset(); rig.snap(); rig.look(yaw, -1);
     for (let i = 0; i < 60; i++) {
       rig.update(car, 1 / 60);
       assert.ok(rig.camera.position.y >= rig.ground(rig.camera.position.x) + .6 - 1e-9);
     }
   }
   // (and where the ground does not reach it, it is left alone)
-  rig.snap(); rig.update(car, 0);
+  rig.gaze.reset(); rig.snap(); rig.update(car, 0);
   const free = new ThirdPersonCamera(); free.zoomBy(6); free.update(car, 0);
   assert.equal(rig.camera.position.distanceTo(free.camera.position), 0);
 });
@@ -320,8 +323,8 @@ test('zooming against a fixed wall keeps the camera at the available distance', 
     available = 4; rig.update(car, 1 / fps);
     assert.ok(Math.abs(rig.camera.position.distanceTo(rig.pivot) - 4) < 1e-9);
     assert.ok(Math.abs(rig.camera.userData.jump - 6) < 1e-9, 'a newly closer wall still pulls in immediately');
-    available = 10; rig.update(car, 1 / fps);
-    assert.ok(rig.reachDistance > 4 && rig.reachDistance < 5, 'clearing a wall still eases out');
+    available = 10; for (let i = 0; i < fps * .3; i++) rig.update(car, 1 / fps);
+    assert.ok(rig.reachDistance > 4 && rig.reachDistance < 5.5, 'clearing a wall still eases out');
     rig.zoomBy(.45 / 6); rig.snap(); rig.update(car, 0);
     assert.equal(rig.reach, 1, 'a zoom closer than the wall is unrestricted');
     assert.equal(rig.camera.userData.jump, 0, 'a reset is not a collision');
@@ -367,7 +370,7 @@ test('scrolling keeps the chosen orbit while adjusting the view, then normal rec
     rig.update(car, 1 / 60);
     assert.equal(rig.lookYaw, 1); assert.equal(rig.lookPitch, .4);
   }
-  for (let i = 0; i < 300; i++) rig.update(car, 1 / 60);
+  for (let i = 0; i < 480; i++) rig.update(car, 1 / 60);
   assert.equal(rig.lookYaw, 0); assert.equal(rig.lookPitch, 0);
 });
 
@@ -383,21 +386,23 @@ test('recenter settles a stationary camera without changing zoom or bypassing an
     assert.equal(rig.zoomTarget, 3); assert.equal(rig.zoom, 3);
     assert.ok(Math.abs(rig.heading) < 1e-4 && rig.lookYaw === 0 && rig.lookPitch === 0);
     rig.look(1, .4); rig.recenter(car); rig.update(car, 1 / fps); rig.look(.2, 0);
-    assert.equal(rig.centering, false);
-    rig.recenter(car, true); assert.equal(rig.centering, false); assert.equal(rig.lookYaw, 0);
+    assert.equal(rig.gaze.centering, false);
+    rig.recenter(car, true); assert.equal(rig.gaze.centering, false); assert.equal(rig.lookYaw, 0);
   }
 });
 
 const cameraWall = top => ({ collisionBounds: { minX: -5, maxX: 5, minZ: 8, maxZ: 24 }, features: { colliders: [
   { x: 0, z: 16, reach: 10, top, corners: [{ x: -5, z: 8 }, { x: 5, z: 8 }, { x: 5, z: 24 }, { x: -5, z: 24 }] },
 ] } });
+// (as far off the wall as is asked for that far from the car: see CameraSight)
+const offWall = rig => 8 - rig.camera.position.z >= Math.min(2.2, .5 + .22 * Math.hypot(rig.camera.position.x - rig.pivot.x, rig.camera.position.z - rig.pivot.z)) - 1e-6;
 test('a bridge clamp checks the low sight line instead of moving a previously clear lens into a building', () => {
   const rig = new ThirdPersonCamera(), car = new THREE.Object3D(), chunks = [cameraWall(6)];
   car.userData.lid = 5;
   rig.sight = (from, to) => sightLine(chunks, from, to);
   rig.setZoom(6); rig.look(0, .8); rig.update(car, 0);
   assert.ok(rig.camera.position.y <= 4.5);
-  assert.ok(rig.camera.position.z <= 5.8 + 1e-8, 'ceiling cannot lower the lens through a wall');
+  assert.ok(offWall(rig), 'ceiling cannot lower the lens through a wall');
 });
 
 test('pulling onto a raised verge retains ground clearance without crossing the nearby wall', () => {
@@ -405,8 +410,8 @@ test('pulling onto a raised verge retains ground clearance without crossing the 
   rig.ground = (x, z) => z > 4 ? 7 : 0;
   rig.sight = (from, to) => sightLine([cameraWall(20)], from, to);
   rig.update(car, 0);
-  assert.ok(rig.camera.position.y >= 7.6 - 1e-9);
-  assert.ok(rig.camera.position.z <= 5.8 + 1e-9);
+  assert.ok(rig.camera.position.y >= rig.ground(0, rig.camera.position.z) + .6 - 1e-9);
+  assert.ok(offWall(rig));
 });
 
 test('reversing toward a wall and changing vehicle framing stays outside it at different frame rates', () => {
@@ -517,7 +522,7 @@ test('the near plane comes down where there is less room: a wall pulling the cam
   const walker = new THREE.Object3D(), foot = fitted(new ThirdPersonCamera(), scene);
   walker.position.set(3, 0, -20); walking(walker); foot.resize(16 / 9);
   assert.ok(settled(foot, walker) <= .1 + 1e-9);
-  walker.position.x = -2; assert.ok(settled(foot, walker) > .2, 'out in the street it opens again');
+  walker.position.x = -2; assert.ok(settled(foot, walker, 90) > .2, 'out in the street it opens again');
   // (as far as its corners keep above the cars and people round someone on foot)
   assert.ok(foot.camera.near * reach(foot.camera).upright <= foot.camera.position.y - 2.1 + 1e-9);
   // A flying machine low under a bridge's deck, whose piers the camera knows nothing of

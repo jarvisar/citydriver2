@@ -28,7 +28,7 @@ try {
   const report = await page.evaluate(() => {
     const a = window.__citydriver, r = a.rendering.renderer, scene = a.world.scene;
     const lights = scene.getObjectByName('night-lighting'), records = [];
-    for (let view = 0; view < 4; view++) {
+    for (let view = 0; view < 3; view++) {
       a.rendering.setView(view); a.rendering.update(a.vehicle.car, 1, a.world.origin);
       // (twice: whatever is in the scene for the first time is drawn unculled once, see CitydriverWorld.cull)
       a.rendering.render(); a.rendering.render();
@@ -45,7 +45,7 @@ try {
   });
   assert.ok(report.every(row => row.calls <= 4 && row.calls > 0), JSON.stringify(report));
   assert.ok(report.every(row => row.triangles <= 96 * 16 + 25 * 2), JSON.stringify(report));
-  for (const view of [1, 2, 3]) {
+  for (const view of [0, 1, 2]) {
     await page.evaluate(view => { const a = window.__citydriver; a.rendering.setView(view); a.rendering.snap(); a.rendering.update(a.vehicle.car, 2, a.world.origin); a.rendering.render(); }, view);
     await page.screenshot({ path: `.artifacts/night-lighting/view-${view}.png` });
   }

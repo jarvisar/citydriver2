@@ -316,7 +316,7 @@ export class OnFoot {
     const add = car => {
       const body = sight.pool[sight.bodies.length] ??= {};
       body.x = car.position.x; body.z = car.position.z; body.y = car.position.y; body.heading = car.heading;
-      body.halfWidth = car.spec.width / 2; body.halfLength = car.spec.length / 2;
+      body.halfWidth = car.spec.width / 2; body.halfLength = car.spec.length / 2; body.height = car.spec.height;
       sight.bodies.push(body);
     };
     if (traffic.enabled) {

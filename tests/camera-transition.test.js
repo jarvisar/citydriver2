@@ -1,25 +1,39 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CameraTransition, carryCameraLook } from '../src/camera-transition.js';
+import { CameraTransition } from '../src/camera-transition.js';
+import { Gaze } from '../src/camera-gaze.js';
 import { ThirdPersonCamera } from '../src/third-person-camera.js';
 import { FirstPersonCamera } from '../src/first-person-camera.js';
 
 const forward = camera => camera.getWorldDirection(new THREE.Vector3());
 
-test('zoom carries driving and walking gaze between the existing cameras', () => {
+test('the chase seat and the driver\'s eyes share where the player looks, and on foot the way they face', () => {
   for (const walking of [false, true]) for (const heading of [-2.9, 0, 2.9]) {
-    const car = new THREE.Object3D(); car.rotation.y = heading; car.userData.leash = walking;
-    const chase = new ThirdPersonCamera(), first = new FirstPersonCamera();
-    chase.setZoom(.45); chase.update(car, 0); chase.look(.7, .2); chase.update(car, 0);
-    const gaze = forward(chase.camera);
-    carryCameraLook(first, chase.camera, car);
-    assert.ok(forward(first.camera).distanceTo(gaze) < 1e-9, 'entering first person keeps the gaze');
-    chase.snap(); carryCameraLook(chase, first.camera, car);
-    assert.ok(forward(chase.camera).distanceTo(gaze) < 1e-9, 'returning to chase keeps the gaze');
-    first.update(car, 1 / 60); chase.update(car, 1 / 60);
-    assert.ok(forward(first.camera).distanceTo(gaze) < 1e-9);
-    assert.ok(forward(chase.camera).distanceTo(gaze) < 1e-9);
+    const car = new THREE.Object3D(), gaze = new Gaze(), chase = new ThirdPersonCamera(gaze), first = new FirstPersonCamera(gaze);
+    car.rotation.y = heading; car.userData.leash = walking;
+    const way = rig => { const d = forward(rig.camera); return Math.atan2(d.x, -d.z); }, near = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < 1e-9;
+    gaze.owner = chase; chase.update(car, 0); chase.look(.7, .2); chase.update(car, 0);
+    const looked = way(chase), tilt = gaze.pitch;
+    gaze.owner = first; first.snap(chase.heading); first.update(car, 0);
+    assert.ok(near(way(first), looked), 'into first person'); assert.equal(gaze.pitch, tilt);
+    first.look(-.3, 0); first.update(car, 1 / 60);
+    gaze.owner = chase; chase.snap(first.heading); chase.update(car, 0); assert.ok(near(way(chase), looked - .3), 'and back out');
+    // Both drawn in a glide, only the seat gone to moves on
+    chase.look(.2, 0); chase.update(car, 1 / 60); first.update(car, 1 / 60); chase.update(car, 1 / 60); assert.ok(near(way(chase), looked - .1));
+  }
+});
+
+test('getting out into another seat keeps the view turned as far as it was, looking behind included', () => {
+  const near = (a, b) => Math.abs(Math.atan2(Math.sin(a - b), Math.cos(a - b))) < 1e-9, way = rig => { const d = forward(rig.camera); return Math.atan2(d.x, -d.z); };
+  for (const swap of [false, true]) {
+    const gaze = new Gaze(), chase = new ThirdPersonCamera(gaze), first = new FirstPersonCamera(gaze), [from, to] = swap ? [first, chase] : [chase, first];
+    const car = new THREE.Object3D(), walker = new THREE.Object3D(); walker.userData.leash = true; car.rotation.y = -.4;
+    gaze.owner = from; from.update(car, 0); from.look(1, 0); from.update(car, 1 / 60); const looked = way(from);
+    // (as rendering.setView hands over: the heading alone, the gaze being shared)
+    gaze.owner = to; to.snap(from.heading); to.update(walker, 0); assert.ok(near(way(to), looked), `${way(to)} for ${looked}`);
+    gaze.lookBehind(true, false); to.update(walker, 1 / 60); gaze.owner = from; from.snap(to.heading); from.update(walker, 0);
+    assert.ok(near(way(from), looked + Math.PI), 'still behind'); gaze.lookBehind(false, false); from.update(walker, 1 / 60); assert.ok(near(way(from), looked));
   }
 });
 
@@ -90,6 +104,10 @@ test('reversing a glide starts from the current lens and follows movement and wo
   car.position.add(moved); source.position.add(moved);
   glide.update(source, car, 0);
   assert.ok(glide.camera.position.distanceTo(position.add(moved)) < 1e-9, 'a rebase adds no extra travel');
+  // Getting out in the middle of it, the glide goes on from where it was. A teleport ends it.
+  const stood = glide.camera.position.clone(), walker = new THREE.Object3D(); walker.position.copy(car.position).x += 1.5;
+  glide.update(source, walker, 0);
+  assert.ok(glide.active && glide.camera.position.distanceTo(stood) < 1e-6);
   glide.update(source, new THREE.Object3D(), .1);
-  assert.equal(glide.active, false, 'a new subject cancels the old seat change');
+  assert.equal(glide.active, false);
 });

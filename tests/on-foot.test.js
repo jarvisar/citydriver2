@@ -527,18 +527,20 @@ test('with a car right beside them between them and the camera, the camera rises
   figure.position.set(0, 24, 0);
   // A car's roof, 2.1 m up, from half a meter behind them to three meters
   // behind: a line low through it is closed as soon as it gets there
-  camera.sight = (from, to) => {
+  const low = (from, to) => {
     for (let k = 0; k <= 1; k += .01) {
       const z = from.z + (to.z - from.z) * k, y = from.y + (to.y - from.y) * k;
       if (z > .5 && z < 3 && y < 26.6) return Math.max(0, k - .01);
     }
     return 1;
   };
-  camera.update(figure, 0);
-  const first = camera.camera.position.distanceTo(figure.position);
-  for (let i = 0; i < 120; i++) camera.update(figure, dt);
+  camera.sight = () => 1; camera.sight.holds = () => false; camera.update(figure, 0);
+  // (and the car comes between them all at once)
+  camera.sight = (from, to) => low(from, to); camera.sight.holds = () => false;
+  let nearest = Infinity;
+  for (let i = 0; i < 120; i++) { camera.update(figure, dt); nearest = Math.min(nearest, camera.camera.position.distanceTo(camera.pivot)); }
   const risen = camera.camera.position.distanceTo(figure.position);
-  assert.ok(first < 2, `first right in at their head (${first.toFixed(2)} m)`);
+  assert.ok(nearest > 2.5, `never in at their head (${nearest.toFixed(2)} m)`);
   assert.ok(risen > 4 && camera.camera.position.y > 27, `then up over the car (${risen.toFixed(2)} m off, ${(camera.camera.position.y - 24).toFixed(2)} m up)`);
   // With nothing in the way it comes back down
   camera.sight = () => 1;
@@ -560,13 +562,13 @@ test('through their own eyes the mouse turns the driver\'s head, which comes bac
   assert.ok(Math.abs(view().heading - 1.1) < 1e-6, 'standing still it stays turned');
   // Moving, once the mouse has rested, it comes back to the road ahead
   car.userData.speed = 10;
-  for (let i = 0; i < 300; i++) eyes.update(car, dt);
+  for (let i = 0; i < 420; i++) eyes.update(car, dt);
   assert.ok(Math.abs(view().heading - .3) < 1e-9 && Math.abs(view().pitch) < 1e-9);
   eyes.look(10, -10); eyes.update(car, dt);
-  assert.ok(Math.abs(view().heading - .3 - 2.3) < 1e-6 && view().pitch < .61, 'no further than a head turns');
+  assert.ok(Math.abs(view().heading - .3 - 2.3) < 1e-6 && view().pitch < .91, 'no further than a head turns');
   // On foot the view is theirs, all the way round, and stays where it is put
   const figure = new THREE.Object3D();
-  figure.userData = { leash: true, speed: 5 }; eyes.snap(); eyes.update(figure, 0);
+  figure.userData = { leash: true, speed: 5 }; eyes.gaze.reset(); eyes.snap(); eyes.update(figure, 0);
   eyes.look(3, 0); eyes.update(figure, dt); eyes.look(1, 0);
   for (let i = 0; i < 300; i++) eyes.update(figure, dt);
   assert.ok(Math.cos(view().heading - 4) > 1 - 1e-9, `turned right round: ${view().heading.toFixed(3)}`);
@@ -841,7 +843,7 @@ test('a controller gets in and out with Y in every mode (a run asks first, see m
   press(3); press(3);
   assert.deepEqual(actions, ['use', 'use'], 'Y used to reset the car in a run: D-pad Down does now');
   device.axes = [.5, -1, 1, .6]; input.update({ freeDrive: true });
-  assert.ok(input.state.moveX > .4 && input.state.moveY === 1 && input.state.lookX === 1 && input.state.lookY > .4);
+  assert.ok(input.state.moveX > .4 && input.state.moveY > .85 && input.state.lookX > .8 && input.state.lookY > .3);
   device.buttons[0] = { pressed: true, value: 1 }; device.buttons[7] = { pressed: true, value: 1 }; input.update({ freeDrive: true });
   assert.equal(input.state.jump, 1); assert.equal(input.state.sprint, 1);
 });

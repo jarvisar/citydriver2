@@ -2,6 +2,7 @@ import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
 import { chromium } from '@playwright/test';
 import { createServer } from 'vite';
+import { standInPointerLock } from './pointer-lock.mjs';
 
 const out = process.argv[2] ?? '.scratch/camera-controls';
 await mkdir(out, { recursive: true });
@@ -9,13 +10,10 @@ const server = await createServer({ server: { port: 0, host: '127.0.0.1', watch:
 await server.listen();
 let browser;
 try {
-  browser = await chromium.launch({
-    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH }
-      : process.platform === 'win32' ? { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' } : {}),
-    args: ['--ignore-gpu-blocklist'],
-  });
+  // The headless shell, not full Chrome, which takes the computer's real cursor when the page locks the pointer
+  browser = await chromium.launch({ ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}), args: [...(process.platform === 'win32' ? ['--use-angle=d3d11', '--enable-gpu'] : []), '--ignore-gpu-blocklist'] });
   const errors = [], page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.setDefaultTimeout(90000);
+  page.setDefaultTimeout(90000); await page.addInitScript(standInPointerLock);
   page.on('pageerror', e => errors.push(e.message));
   page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
   const url = `http://127.0.0.1:${server.httpServer.address().port}/?seed=4817&ao=0`;
@@ -35,8 +33,13 @@ try {
   const pausedLens = await page.evaluate(() => window.__citydriver.rendering.camera.position.toArray());
   await range('#camera-distance', 150);
   assert.notDeepEqual(await page.evaluate(() => window.__citydriver.rendering.camera.position.toArray()), pausedLens, 'distance previews while paused');
+  // (the overhead view's height too)
+  const height = () => page.evaluate(() => { const c = window.__citydriver.rendering.camera; return c.top - c.bottom; });
+  await page.selectOption('#camera-view', '0'); await range('#camera-distance', 100); const wide = await height();
+  await range('#camera-distance', 50); assert.ok(Math.abs(await height() / wide - .5) < .01, 'height previews while paused');
+  await page.selectOption('#camera-view', '1');
   await range('#camera-distance', 250);
-  await page.selectOption('#camera-view', '3');
+  await page.selectOption('#camera-view', '2');
   assert.equal(await page.locator('#camera-distance').isDisabled(), true);
   await page.selectOption('#camera-source', 'mouse');
   assert.equal(await page.locator('#look-sensitivity').inputValue(), '150');
@@ -49,18 +52,18 @@ try {
   // Walking changes profiles, entering another vehicle restores driving.
   await page.evaluate(() => { const g = window.__citydriver; g.vehicle.speed = 0; g.action('use'); });
   await page.waitForFunction(() => window.__citydriver.rendering.cameraMode === 'walking');
-  assert.equal((await profile()).view, 2); assert.equal((await profile()).zoom, 1);
+  assert.equal((await profile()).view, 1); assert.equal((await profile()).zoom, 1);
   await page.evaluate(() => window.__citydriver.action('pause'));
-  await page.click('#camera-toggle'); await range('#camera-distance', 75); await page.selectOption('#camera-view', '3');
+  await page.click('#camera-toggle'); await range('#camera-distance', 75); await page.selectOption('#camera-view', '2');
   await page.evaluate(() => { const g = window.__citydriver; g.action('pause'); g.chooseCar('taxi'); });
   await page.waitForFunction(() => window.__citydriver.rendering.cameraMode === 'driving');
-  assert.equal((await profile()).view, 3); assert.equal((await profile()).zoom, 2.5);
+  assert.equal((await profile()).view, 2); assert.equal((await profile()).zoom, 2.5);
   await page.evaluate(() => { const g = window.__citydriver; g.vehicle.speed = 0; g.action('use'); });
   await page.waitForFunction(() => window.__citydriver.rendering.cameraMode === 'walking');
-  assert.equal((await profile()).view, 3); assert.equal((await profile()).zoom, .75);
+  assert.equal((await profile()).view, 2); assert.equal((await profile()).zoom, .75);
   await page.evaluate(() => window.__citydriver.action('pause'));
   await page.selectOption('#camera-source', 'mouse'); await page.click('#reset-look');
-  assert.deepEqual((await profile()).preferences.mouse, { sensitivity: 1, invertY: false });
+  assert.deepEqual((await profile()).preferences.mouse, { sensitivity: 1, invertX: false, invertY: false });
   assert.equal((await profile()).preferences.touch.sensitivity, .65, 'reset affects only the selected input');
 
   // Native keyboard adjustment owns the input, never the car or global keys.
@@ -78,19 +81,19 @@ try {
   });
   const deltas = [];
   let mx = 500, my = 350;
-  for (const [sensitivity, invertY] of [[1, false], [.5, true]]) {
-    await page.evaluate(({ sensitivity, invertY }) => {
+  for (const [sensitivity, invert] of [[1, false], [.5, true]]) {
+    await page.evaluate(({ sensitivity, invert }) => {
       const g = window.__citydriver;
-      g.rendering.cameraPreferences.setInput('mouse', { sensitivity, invertY });
+      g.rendering.cameraPreferences.setInput('mouse', { sensitivity, invertX: invert, invertY: invert });
       g.rendering.snap(); g.rendering.update(g.vehicle.car, 0, g.world.origin);
-    }, { sensitivity, invertY });
+    }, { sensitivity, invert });
     const before = await angles();
-    await page.mouse.move(mx += 40, my += 20); await page.waitForTimeout(120);
+    await page.mouse.move(mx += 60, my += 30); await page.waitForTimeout(120);
     const after = await angles();
     deltas.push(after.map((value, i) => Math.atan2(Math.sin(value - before[i]), Math.cos(value - before[i]))));
   }
   assert.ok(Math.abs(deltas[0][0]) > .05);
-  assert.ok(Math.abs(deltas[1][0] / deltas[0][0] - .5) < .05, 'mouse sensitivity changes actual camera speed');
+  assert.ok(Math.abs(deltas[1][0] / deltas[0][0] + .5) < .05, 'mouse sensitivity and horizontal inversion change actual camera speed');
   assert.ok(Math.abs(deltas[1][1] / deltas[0][1] + .5) < .05, 'vertical inversion changes actual look direction');
   const zoom = (await profile()).zoom;
   await page.keyboard.press('KeyQ'); await page.waitForTimeout(1200);
@@ -115,14 +118,14 @@ try {
   };
   await page.evaluate(() => {
     const g = window.__citydriver, r = g.rendering;
-    g.beginFree(); r.renderer.setAnimationLoop(null); r.setView(2, true); r.setZoom(.5, true); r.snap();
+    g.beginFree(); r.renderer.setAnimationLoop(null); r.setView('third', true); r.setZoom(.5, true); r.snap();
     r.update(g.vehicle.car, 0, g.world.origin); r.look(.6, .2); r.update(g.vehicle.car, 0, g.world.origin); r.render();
   });
   let before = await lens();
   await page.mouse.wheel(0, -100);
   await page.waitForFunction(() => window.__citydriver.rendering.firstPersonView);
   let after = await lens(); samePose(before, after);
-  assert.deepEqual(after.saved, { view: 3, zoom: .45 });
+  assert.equal(after.saved.view, 2); assert.equal(after.saved.zoom, .45);
   assert.match(await page.locator('#view').getAttribute('aria-label'), /First-person/);
   assert.equal(await page.locator('#camera-distance').isDisabled(), true);
   await step(.1);
@@ -142,10 +145,10 @@ try {
   before = await lens(); await page.mouse.wheel(0, -800); await page.waitForTimeout(50);
   assert.deepEqual(await lens(), before, 'remaining inward scrolls stay in first person');
   await page.keyboard.press('BracketRight');
-  assert.equal((await lens()).view, 2); assert.ok(Math.abs((await lens()).zoom - .54) < 1e-9);
+  assert.equal((await lens()).view, 1); assert.ok(Math.abs((await lens()).zoom - .45 * 1.15) < 1e-9);
   samePose(before, await lens()); await step();
   await page.screenshot({ path: `${out}/zoom-third.png` });
-  await page.keyboard.press('BracketLeft'); assert.equal((await lens()).view, 3); await step();
+  await page.keyboard.press('BracketLeft'); assert.equal((await lens()).view, 2); await step();
 
   // The physical D-pad shares zoom, while steering cannot change the seat.
   const padViews = await page.evaluate(() => {
@@ -158,11 +161,11 @@ try {
     input.getGamepads = getGamepads; input.update();
     return [steering, out, inward];
   });
-  assert.deepEqual(padViews, [3, 2, 3]); await step();
+  assert.deepEqual(padViews, [2, 1, 2]); await step();
   const savedZoom = (await lens()).saved;
   await page.reload(); await ready(); await page.click('#free-drive');
   assert.deepEqual((await lens()).saved, savedZoom, 'scroll-selected perspective survives reload');
-  assert.equal((await lens()).view, 3);
+  assert.equal((await lens()).view, 2);
   await page.evaluate(() => {
     const g = window.__citydriver;
     g.traffic.setEnabled(false); g.vehicle.speed = 0; g.action('use');
@@ -171,7 +174,7 @@ try {
   await page.evaluate(() => {
     const g = window.__citydriver, r = g.rendering;
     r.renderer.setAnimationLoop(null); g.vehicle.render(1, g.world.origin); g.onFoot.render(1, g.world.origin);
-    r.setView(2, true); r.setZoom(.5, true); r.update(g.vehicle.car, 0, g.world.origin); r.look(.7, .15); r.update(g.vehicle.car, 0, g.world.origin);
+    r.setView('third', true); r.setZoom(.5, true); r.update(g.vehicle.car, 0, g.world.origin); r.look(.7, .15); r.update(g.vehicle.car, 0, g.world.origin);
     window.__zoomGaze = r.camera.getWorldDirection(r.camera.position.clone()).toArray();
   });
   await page.mouse.move(600, 400); await page.mouse.wheel(0, -100);
@@ -180,18 +183,39 @@ try {
     const r = window.__citydriver.rendering;
     return { before: window.__zoomGaze, after: r.camera.getWorldDirection(r.camera.position.clone()).toArray() };
   });
-  gaze.before.forEach((value, i) => assert.ok(Math.abs(value - gaze.after[i]) < 1e-6, 'walking retains gaze'));
-  assert.equal((await lens()).saved.view, 3);
+  // (the way round. Each seat has its own level, a few degrees apart)
+  assert.ok(Math.abs(Math.atan2(gaze.before[0], gaze.before[2]) - Math.atan2(gaze.after[0], gaze.after[2])) < 1e-6, 'walking retains gaze');
+  assert.equal((await lens()).saved.view, 2);
   assert.deepEqual((await profile()).profiles.driving, savedZoom, 'walking scroll does not overwrite driving');
   await page.mouse.wheel(0, 100); await page.waitForFunction(() => window.__citydriver.rendering.chaseView); await step();
   await page.screenshot({ path: `${out}/zoom-walking.png` });
   await page.evaluate(() => window.__citydriver.action('pause'));
   before = await lens(); await page.mouse.wheel(0, -2000); await page.keyboard.press('BracketLeft');
   assert.deepEqual(await lens(), before, 'pause consumes zoom shortcuts');
-  await page.evaluate(() => { const g = window.__citydriver; g.action('pause'); g.rendering.setView(1, true); });
-  before = await lens(); await page.mouse.wheel(0, -2000); await page.keyboard.press('BracketRight');
-  assert.deepEqual(await lens(), before, 'overhead views ignore perspective zoom');
+  // Overhead the wheel is the height, within its limits, and never changes the view
+  await page.evaluate(() => { const g = window.__citydriver; g.action('pause'); g.rendering.setView('overhead', true); });
+  await page.mouse.wheel(0, -2000); await page.waitForFunction(() => window.__citydriver.rendering.zoomLevel === .35);
+  await page.keyboard.press('BracketRight'); after = await lens();
+  assert.equal(after.view, 0); assert.ok(Math.abs(after.zoom - .35 * 1.15) < 1e-9); assert.ok(Math.abs(after.saved.height - after.zoom) < 1e-9);
   console.log('native wheel, continuous reversal, keyboard, physical D-pad, walking gaze, saved views and menu guards passed');
+
+  // Driving again, with real frames: V keeps the way the player looks, C looks
+  // behind while it is held, and Auto-center decides whether the view comes back
+  await page.reload(); await ready(); await page.click('#free-drive');
+  await page.evaluate(() => { const g = window.__citydriver; g.traffic.setEnabled(false); g.chooseCar('sedan'); g.rendering.setView('third', true); g.rendering.look(1, 0); });
+  const way = () => page.evaluate(() => { const g = window.__citydriver, m = g.rendering.camera.matrixWorld.elements, a = Math.atan2(-m[8], m[10]) + g.vehicle.car.rotation.y; return Math.atan2(Math.sin(a), Math.cos(a)); });
+  await page.waitForTimeout(200); assert.ok(Math.abs(await way() - 1) < .02);
+  await page.keyboard.press('KeyV'); await page.waitForFunction(() => window.__citydriver.rendering.firstPersonView); await page.waitForTimeout(600);
+  assert.ok(Math.abs(await way() - 1) < .02, 'V keeps the way the player looks');
+  await page.keyboard.down('KeyC'); await page.waitForTimeout(150); assert.ok(Math.abs(await way()) > 3.1, 'C looks straight behind');
+  await page.keyboard.up('KeyC'); await page.waitForTimeout(150); assert.ok(Math.abs(await way()) < .02, 'and ahead again once it is let go');
+  for (const auto of [false, true]) {
+    await page.evaluate(auto => { const g = window.__citydriver, p = g.rendering.cameraPreferences; if (p.autoCenter !== auto) p.toggle('autoCenter'); g.action('reset'); g.rendering.look(.8, 0, 'controller'); }, auto);
+    await page.keyboard.down('KeyW'); await page.waitForTimeout(3600); await page.keyboard.up('KeyW');
+    const turned = await page.evaluate(() => window.__citydriver.rendering.gaze.yaw);
+    assert.ok(auto ? Math.abs(turned) < .2 : turned === .8, `Auto-center ${auto ? 'on' : 'off'}: ${turned}`);
+  }
+  console.log('overhead zoom, V, look behind and Auto-center passed');
 
   const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   mobile.setDefaultTimeout(90000); mobile.on('pageerror', e => errors.push(e.message));
@@ -221,7 +245,7 @@ try {
     await mobile.tap('#resume');
   }
   console.log('camera HUD and settings fit narrow phones, landscape and tablet layouts');
-  await mobile.tap('#pause'); await mobile.selectOption('#camera-view', '2'); await mobile.tap('#resume');
+  await mobile.tap('#pause'); await mobile.selectOption('#camera-view', '1'); await mobile.tap('#resume');
   await mobile.evaluate(() => window.__citydriver.rendering.setZoom(.45, true));
   await mobile.tap('[data-camera-action="zoomIn"]');
   assert.equal(await mobile.evaluate(() => window.__citydriver.rendering.firstPersonView), true);

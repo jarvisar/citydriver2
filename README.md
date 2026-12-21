@@ -53,7 +53,7 @@ The plane needs a run up. Hold W and it takes off at about 25 m/s, or sooner if 
 
 Tap Space to hop, and press it again in the air to flip. Once you have the jetpack from the garage, hold Space to fly with it, and let go to drop. Hold Shift to fly faster. Up high, tap Space to open your parachute and tap it again to put it away. Steer the parachute with the movement keys. On foot, landmarks count as found from anywhere near them, including inside parks and squares. Pigeons gather around some of the benches and scatter if you run at them or drive past fast. The parks have beach balls on the lawns and the sports clubs have a basketball on each court. Walk into one to dribble it, or hit it with a car to send it flying.
 
-In first-person view on foot, A and D turn you. Once you click the view to look around with the mouse, A and D step sideways instead, like the left stick on a controller.
+In first-person view on foot, A and D step sideways, like the left stick on a controller. With Mouse look turned off, they turn you instead until you click the view.
 
 Every visit generates a new city. Add `?seed=4817` to the URL to load the same city again.
 
@@ -69,33 +69,44 @@ The controller layout is the one most driving games use (Need for Speed Heat, Bu
 | Boost (and the siren in the fire engine and the ambulance) | Shift | A / Cross, or RB / R1 |
 | Drift (hold and steer), handbrake when slow | Space | X / Square, or LB / L1 |
 | Trick / spin (in the air) | Space as you take off / hold Space and steer | X / Square as you take off / hold X / Square and steer |
-| Climb / descend (helicopter, plane) | Space / Shift | Right stick, or LB / L1 and RB / R1 |
+| Climb / descend (helicopter, plane) | Space / Shift | LB / L1 and RB / R1. In the plane also the left stick, back to climb |
 | Barrel roll / loop (plane) | Double-tap A or D / double-tap Space | Flick the left stick twice / double-tap LB / L1 |
-| Camera | V | B / Circle |
+| Camera view | V | B / Circle |
+| Look around | Mouse | Right stick |
+| Look behind | Hold C | Hold R3 / right stick click |
+| Recenter camera | Q | Click R3 |
+| Camera distance | Mouse wheel or [ / ] | D-pad left / right |
 | Pause | P / Escape (Escape also frees the mouse) | Start / Menu |
 | Reset car (−5 seconds in a run) | R | D-pad Down |
-| Garage (cars, cabs and liveries) | C / G | Pause menu |
+| Garage (cars, cabs and liveries) | G | Pause menu |
 | Autodrive (free drive) | H | D-pad Up |
 | Get out / get in (free drive), end a shift or run (press twice) | E, then E again to jump out | Y / Triangle, then again to jump out |
 | Walk (on foot) | W A S D / arrows | Left stick |
 | Sprint (on foot) | Shift | RT / R2 or RB / R1 |
 | Jump / jetpack (hold) / parachute (tap up high) (on foot) | Space | A / Cross or LB / L1 |
 | Fullscreen | F, or Fullscreen in the pause menu | Fullscreen in the pause menu |
-| Look around (chase and first-person view) | Mouse, after a click on the view (at once in fullscreen) | Right stick (sideways only when flying) |
-| Camera distance (third and first person) | Mouse wheel or [ / ] | D-pad left / right |
-| Recenter camera | Q | R3 / right stick click |
 | Sound | Pause menu | Pause menu |
 | City map | M, or City map on the street map | View / Share |
 | Street map (show / hide) | N, or its arrow button | |
 | Menus | Tab, Enter | D-pad or left stick to choose, A / Cross to select, B / Circle to go back |
 
-On touch screens, drag anywhere with one thumb to drive and use Boost and Drift at the bottom right with the other. Hold Drift while steering to drift in chase view. The Drift button shows the spark color and a bar that fills toward the next one. Press and hold Drift in the air and steer to spin. Release the stick to stop. In first or third person, keep one thumb on the stick and drag a second thumb across the scene to look around. In the helicopter and the plane, hold Climb or Descend. On foot, drag the stick the way to walk and push it further to run. Tap Jump to hop or hold it to fly, hold Sprint, and tap Get out or Get in.
+On touch screens, drag on the left side to drive and use Boost and Drift at the bottom right with the other thumb. Hold Drift while steering to drift in chase view. The Drift button shows the spark color and a bar that fills toward the next one. Press and hold Drift in the air and steer to spin. Release the stick to stop. Drag on the right side to look around, or pinch there to zoom. A drag that starts on Boost or Drift also looks around while the button stays held. In the overhead view, drag anywhere to drive and pinch to zoom. In the helicopter and the plane, hold Climb or Descend. On foot, drag the stick the way to walk and push it further to run. Tap Jump to hop or hold it to fly, hold Sprint, and tap Get out or Get in.
 
-Zoom all the way in to enter first person. Zoom out to return to a close third-person view. This works while driving or walking, with the mouse wheel, [ / ], D-pad left / right or the tablet camera buttons.
+### Camera
 
-V or B / Circle cycles through Far, Close, Third person and First person.
+V or B / Circle cycles through the third-person, first-person, and overhead views. Third and first person keep looking the same way when you switch between them.
 
-On tablets, the camera buttons under the pause button zoom and recenter the view. Phones leave them out to keep the screen clear, and the camera recenters by itself after you look around. On phones the reset button appears after the car has been stopped for three seconds, in free drive or a run. Pause → Display → Camera has view, distance, sensitivity and vertical inversion settings. Mouse, touch and controller each keep their own look settings; driving and walking remember separate views and distances. Recenter keeps the chosen distance. F3 toggles the FPS counter.
+The mouse looks around as soon as a drive starts. Escape pauses and frees the pointer, and Resume takes it again. The view comes back ahead on its own a moment after you stop looking around, but only while the car is moving. On foot it stays where you leave it.
+
+Zoom all the way in to enter first person, and zoom out to return to third person. In the overhead view, zooming changes the height.
+
+Pause, then Display, then Camera has these settings. Driving and walking each keep their own view and distance, and mouse, touch, and controller each keep their own look settings.
+
+- **Auto-center:** turn it off to keep the view where you point it, even while driving.
+- **Sensitivity**, **Invert horizontal look**, and **Invert vertical look**.
+- **Mouse look:** turn it off to keep the pointer free until you click the view.
+
+On tablets, the camera buttons under the pause button zoom and recenter the view. Phones leave them out to keep the screen clear. On phones the reset button appears after the car has been stopped for three seconds, in free drive or a run. F3 toggles the FPS counter.
 
 If holding Drift gets tiring, turn on Tap to drift in the pause menu. Then one tap starts holding the button and the next one lets go. Controllers, VR controllers and Android phones vibrate for drift sparks, boosts, crashes and hard landings. Vibration in the pause menu turns it off.
 

@@ -383,6 +383,8 @@ export class ActorMotion {
     const eyeAt = this.car.userData.driverEye;
     this.car.userData.eyeRoom = Math.max(0, Math.min(width / 2 - Math.abs(eyeAt.x), length / 2 + eyeAt.z));
     this.car.userData.chaseLift = chaseLift;
+    // (and how far it reaches from its middle, and whether it flies, for the chase camera)
+    this.car.userData.reach = length / 2; this.car.userData.flies = Boolean(this.pilot);
     // The cameras stand nearer a car built smaller than it is modeled, most
     // of the way in proportion: it keeps its place in the frame, and the
     // street round it looks the size it is.

@@ -251,9 +251,13 @@ export function sceneryContacts(box, chunks, visit) {
   }
 }
 // How far the chase camera keeps off a building's footprint: shop awnings and
-// balconies stand up to about 2 m out from its walls. With the car itself
-// nearer a wall than that, it keeps at least CLOSE off that one.
-const CLEAR = 2.2, CLOSE = .5;
+// balconies stand up to about 2 m out from its walls. The room it asks for
+// opens out from CLOSE at the car by SPREAD m a meter: asking for all of it
+// beside the car, a car driving 2 m from a wall had the camera slammed onto
+// its roof. FOOT is the same for someone on foot, who walks along the walls.
+const CLEAR = 2.2, CLOSE = .5, SPREAD = .22, FOOT = .22;
+// The least room a lens can do with, a moment, on its way in (see CameraSight.holds)
+const WALL = .2;
 // Room for a camera's near plane in any look direction. Keep the same allowance
 // for eaves and awnings as the chase sight line, including above a roof.
 export function cameraClearance(chunks, point, origin = 0) {
@@ -274,81 +278,98 @@ export function cameraClearance(chunks, point, origin = 0) {
   return Math.max(.1, room - CLEAR);
 }
 // Someone on foot is framed low (see Walker), so cars come between them and
-// the camera too: they count ROOF high, and the camera keeps CAR_CLEAR off them.
-const ROOF = 2.1, CAR_CLEAR = .35;
-// How far along the chase camera's line of sight, from `from` over the car to
-// `to` where the camera would be, it first comes within CLEAR of a building
-// below the building's roof: 0 to 1, and 1 if it never does. Only solids with
-// a `top` (buildings) count, so the camera sees over walls and hedges and
-// through trees and railings; and with `cars` ({ ground, bodies }), for a
-// camera following someone on foot, the cars parked along the curbs and
-// `bodies` ({ x, z, heading, halfWidth, halfLength, y }: the traffic, and the
-// player's own car) as well. Points are in the scene, which lies `origin`
-// along z from the colliders.
-export function sightLine(chunks, from, to, origin = 0, cars = null) {
-  const x = from.x, z = from.z - origin, dx = to.x - from.x, dz = to.z - from.z;
-  const minX = Math.min(x, x + dx) - CLEAR, maxX = Math.max(x, x + dx) + CLEAR, minZ = Math.min(z, z + dz) - CLEAR, maxZ = Math.max(z, z + dz) + CLEAR;
-  let open = 1;
-  // (the line over a footprint from `enter` to `leave` along it, under a roof `top`)
-  const under = (enter, leave, top) => {
-    // Intersect the height interval as well as the footprint. A descending
-    // lens can hit a roof after entering above it, even starting over the roof.
-    // Returning the 2D entry either missed that roof or pulled in much too far.
-    const dy = to.y - from.y, ceiling = top + CLOSE;
-    if (Math.abs(dy) < 1e-9) { if (from.y >= ceiling) return; }
-    else if (dy < 0) enter = Math.max(enter, (ceiling - from.y) / dy);
-    else leave = Math.min(leave, (ceiling - from.y) / dy);
-    // If the player starts inside the actual volume there is nowhere better
-    // along this ray; a roof entry from above still has a positive fraction.
-    if (enter >= 0 && enter <= Math.min(leave, 1) && enter < open) open = enter;
-  };
-  const block = (solid, top, clear) => {
-    let crossing = lineThrough(solid, x, z, dx, dz, clear);
-    if (crossing?.[0] < 0 && clear > CLOSE) crossing = lineThrough(solid, x, z, dx, dz, CLOSE);
-    if (crossing) under(crossing[0], crossing[1], top);
-  };
-  // A footprint in pieces, one after another from `first` (see footprintSolids
-  // in world/colliders.js), is one building: with the car nearer than CLEAR
-  // to any of it the camera keeps CLOSE off all of it, and the pieces the line
-  // runs through one into the next are one stretch of it. Piece by piece, a
-  // camera following a car along its wall was pulled in at every seam.
-  const blockPieces = (colliders, first) => {
-    const hull = colliders[first].hull;
-    let spans = [], last = first;
-    for (; colliders[last]?.hull === hull; last++) { const crossing = lineThrough(colliders[last], x, z, dx, dz, CLEAR); if (crossing) spans.push(crossing); }
-    if (spans.some(span => span[0] < 0)) spans = colliders.slice(first, last).map(piece => lineThrough(piece, x, z, dx, dz, CLOSE)).filter(Boolean);
-    spans.sort((a, b) => a[0] - b[0]);
-    for (let j = 0; j < spans.length; j++) {
-      let [enter, leave] = spans[j];
-      while (j + 1 < spans.length && spans[j + 1][0] <= leave) leave = Math.max(leave, spans[++j][1]);
-      under(enter, leave, colliders[first].ridge ?? colliders[first].top);
+// the camera too, as high as they are (ROOF, not told). The camera keeps
+// CAR_CLEAR off them, and OVER_CAR over them.
+const ROOF = 2.1, CAR_CLEAR = .35, OVER_CAR = .2;
+// What stands between the camera and whoever it follows. `gather` takes what
+// is near a line, or near anywhere the camera might stand, and `open` then
+// asks along as many lines through there as it likes for next to nothing.
+// Only solids with a `top` (buildings) count, so the camera sees over walls
+// and hedges and through trees and railings; and with `cars` ({ ground,
+// bodies }), for a camera following someone on foot, the cars parked along
+// the curbs and `bodies` ({ x, z, heading, halfWidth, halfLength, y }: the
+// traffic, and the player's own car) as well. Points are in the scene, which
+// lies `origin` along z from the colliders.
+export class CameraSight {
+  constructor() { this.blocks = []; this.posts = []; this.origin = 0; this.near = CLOSE; }
+  // (within a box in the scene, `minX` to `maxX` and `minZ` to `maxZ`)
+  gather(chunks, minX, maxX, minZ, maxZ, origin = 0, cars = null) {
+    const { blocks, posts } = this;
+    blocks.length = posts.length = 0; this.origin = origin; this.near = cars ? FOOT : CLOSE;
+    minX -= CLEAR; maxX += CLEAR; minZ -= CLEAR + origin; maxZ += CLEAR - origin;
+    const outside = (at, reach) => at.x - reach > maxX || at.x + reach < minX || at.z - reach > maxZ || at.z + reach < minZ;
+    for (const chunk of chunks) {
+      // (a chunk still being built has no bounds, nor its colliders' corners)
+      const bounds = chunk?.collisionBounds;
+      if (!bounds || maxX < bounds.minX || minX > bounds.maxX || maxZ < bounds.minZ || minZ > bounds.maxZ) continue;
+      const colliders = chunk.features.colliders;
+      let hull = null, first = 0;
+      for (let i = 0; i < colliders.length; i++) {
+        const solid = colliders[i], car = cars && solid.parked && !solid.woken;
+        if ((solid.hull ?? null) !== hull) { hull = solid.hull ?? null; first = i; }
+        if (cars && solid.heading === undefined && !solid.corners) { if (!outside(solid, solid.reach)) posts.push(solid); continue; }
+        // (a ramp or a mound is low enough to see over)
+        if ((solid.top === undefined && !car) || solid.shape || outside(solid, solid.reach)) continue;
+        // (the pieces of one footprint together, at the first of them that is near: see `open`)
+        if (hull) {
+          if (first < 0) continue;
+          const pieces = [];
+          for (let j = first; colliders[j]?.hull === hull; j++) pieces.push(colliders[j]);
+          blocks.push({ pieces, top: solid.ridge ?? solid.top, car: false }); first = -1;
+        } else blocks.push({ pieces: [solid], top: car ? cars.ground + (solid.height ?? ROOF) : solid.ridge ?? solid.top, car: Boolean(car) });
+      }
     }
-  };
-  const outside = (at, reach) => at.x - reach > maxX || at.x + reach < minX || at.z - reach > maxZ || at.z + reach < minZ;
-  for (const chunk of chunks) {
-    // (a chunk still being built has no bounds, nor its colliders' corners)
-    const bounds = chunk?.collisionBounds;
-    if (!bounds || maxX < bounds.minX || minX > bounds.maxX || maxZ < bounds.minZ || minZ > bounds.maxZ) continue;
-    const colliders = chunk.features.colliders;
-    let hull = null, first = 0;
-    for (let i = 0; i < colliders.length; i++) {
-      const solid = colliders[i], car = cars && solid.parked && !solid.woken;
-      if ((solid.hull ?? null) !== hull) { hull = solid.hull ?? null; first = i; }
-      // (and a post, a trunk or a lamp, the camera would stand inside: it
-      // comes in to just before it, rather than look out through it)
-      if (cars && solid.heading === undefined && !solid.corners) { if (!outside(solid, solid.reach)) open = Math.min(open, postEnd(solid, x, z, dx, dz)); continue; }
-      // (a ramp or a mound is low enough to see over)
-      if ((solid.top === undefined && !car) || solid.shape || outside(solid, solid.reach)) continue;
-      // (the pieces of one footprint together, at the first of them the line comes near)
-      if (hull) { if (first >= 0) blockPieces(colliders, first); first = -1; continue; }
-      block(solid, car ? cars.ground + ROOF : solid.ridge ?? solid.top, car ? CAR_CLEAR : CLEAR);
+    for (const body of cars?.bodies ?? []) {
+      if (!outside(body, Math.hypot(body.halfWidth, body.halfLength))) blocks.push({ pieces: [{ ...boxOutline(body), x: body.x, z: body.z }], top: body.y + (body.height ?? ROOF), car: true });
     }
+    return this;
   }
-  for (const body of cars?.bodies ?? []) {
-    const reach = Math.hypot(body.halfWidth, body.halfLength);
-    if (!outside(body, reach)) block({ ...boxOutline(body), x: body.x, z: body.z }, body.y + ROOF, CAR_CLEAR);
+  // Whether a point is in a building or, with `cars`, a car, or all but against its side
+  holds(point, cars = true) {
+    const x = point.x, z = point.z - this.origin;
+    return this.blocks.some(({ pieces, top, car }) => (cars || !car) && point.y < top + WALL && pieces.some(piece => lineThrough(piece, x, z, 0, 0, car ? WALL / 2 : WALL) !== null));
   }
-  return open;
+  // How far along the line from `from`, over whoever it follows, to `to`,
+  // where the camera would be, it first comes too near a building below its
+  // roof: 0 to 1, and 1 if it never does. The room it asks for opens out from
+  // the start (see SPREAD); `hard` asks only for what it can never do without.
+  open(from, to, hard = false) {
+    const x = from.x, z = from.z - this.origin, dx = to.x - from.x, dz = to.z - from.z, dy = to.y - from.y;
+    const near = this.near, spread = hard ? 0 : SPREAD * Math.hypot(dx, dz);
+    let open = 1;
+    for (const { pieces, top, car } of this.blocks) {
+      // A footprint in pieces (see footprintSolids in world/colliders.js) is
+      // one building: those the line runs through one into the next are one
+      // stretch of it. Piece by piece, a camera following a car along its
+      // wall was pulled in at every seam.
+      const spans = [];
+      for (const piece of pieces) { const crossing = lineThrough(piece, x, z, dx, dz, car ? CAR_CLEAR : near, car ? 0 : spread); if (crossing) spans.push(crossing); }
+      spans.sort((a, b) => a[0] - b[0]);
+      for (let j = 0; j < spans.length; j++) {
+        let [enter, leave] = spans[j];
+        while (j + 1 < spans.length && spans[j + 1][0] <= leave) leave = Math.max(leave, spans[++j][1]);
+        // Intersect the height interval as well as the footprint. A descending
+        // lens can hit a roof after entering above it, even starting over the roof.
+        // Returning the 2D entry either missed that roof or pulled in much too far.
+        const ceiling = top + (car ? OVER_CAR : CLOSE);
+        if (Math.abs(dy) < 1e-9) { if (from.y >= ceiling) continue; }
+        else if (dy < 0) enter = Math.max(enter, (ceiling - from.y) / dy);
+        else leave = Math.min(leave, (ceiling - from.y) / dy);
+        // If the player starts inside the actual volume there is nowhere better
+        // along this ray; a roof entry from above still has a positive fraction.
+        if (enter >= 0 && enter <= Math.min(leave, 1) && enter < open) open = enter;
+      }
+    }
+    // (and a post, a trunk or a lamp, the camera would stand inside: it
+    // comes in to just before it, rather than look out through it)
+    for (const post of this.posts) open = Math.min(open, postEnd(post, x, z, dx, dz));
+    return open;
+  }
+}
+const sights = new CameraSight();
+// One line on its own (see CameraSight)
+export function sightLine(chunks, from, to, origin = 0, cars = null, hard = false) {
+  return sights.gather(chunks, Math.min(from.x, to.x), Math.max(from.x, to.x), Math.min(from.z, to.z), Math.max(from.z, to.z), origin, cars).open(from, to, hard);
 }
 // Where the line from (x, z) along (dx, dz) enters a post, grown by
 // CAR_CLEAR, if it ends inside it (and does not start there), as a fraction
@@ -361,17 +382,21 @@ function postEnd(post, x, z, dx, dz) {
   return Math.max(0, (-b - Math.sqrt(Math.max(0, b * b - a * c))) / a);
 }
 // Where the line from (x, z) along (dx, dz) enters and leaves a convex outline
-// grown by `grow` all round, as fractions along it, or null if it misses. Its
-// corners are beveled, so a sharp one grows no long spike.
-function lineThrough(solid, x, z, dx, dz, grow) {
+// grown all round, as fractions along it, or null if it misses: by `near` at
+// the line's start and `spread` more by its end, up to CLEAR. Its corners
+// are beveled, so a sharp one grows no long spike.
+function lineThrough(solid, x, z, dx, dz, near, spread = 0) {
   const corners = solid.corners, edges = [];
   let enter = -Infinity, leave = Infinity;
-  // (keeps what of the line lies within `grow` of the inner side of a line through a, facing n)
-  const cut = (a, nx, nz) => {
-    const out = nx * (x - a.x) + nz * (z - a.z) - grow, rate = nx * dx + nz * dz;
+  const keep = (out, rate) => {
     if (Math.abs(rate) < 1e-12) return out <= 0;
     if (rate < 0) enter = Math.max(enter, -out / rate); else leave = Math.min(leave, -out / rate);
     return enter <= leave;
+  };
+  // (keeps what of the line lies near enough to the inner side of a line through a, facing n)
+  const cut = (a, nx, nz) => {
+    const out = nx * (x - a.x) + nz * (z - a.z), rate = nx * dx + nz * dz;
+    return keep(out - near, rate - spread) && (!spread || keep(out - CLEAR, rate));
   };
   for (let i = 0; i < corners.length; i++) {
     const a = corners[i], b = corners[(i + 1) % corners.length], length = Math.hypot(b.x - a.x, b.z - a.z);

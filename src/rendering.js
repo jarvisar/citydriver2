@@ -3,10 +3,11 @@ import { shadowBounds, shadowBoundsAround } from './shadows.js';
 import { ShadowCache } from './shadow-cache.js';
 import { stabilizeShadowFiltering, rendererPrograms, precompileShadowPrograms, installPlayerFog } from './rendering-compat.js';
 import { PlayerFog, fitFogDistance } from './player-fog.js';
-import { CAMERA_VIEWS, CAMERA_ZOOM_MIN, CameraPreferences } from './camera-preferences.js';
+import { CAMERA_VIEWS, CAMERA_ZOOM_MIN, OVERHEAD_ZOOM_MIN, OVERHEAD_ZOOM_MAX, CameraPreferences } from './camera-preferences.js';
+import { Gaze } from './camera-gaze.js';
 import { Handoff, ThirdPersonCamera } from './third-person-camera.js';
 import { FirstPersonCamera } from './first-person-camera.js';
-import { CameraTransition, carryCameraLook } from './camera-transition.js';
+import { CameraTransition } from './camera-transition.js';
 import { AmbientOcclusion } from './ambient-occlusion.js';
 import { CarSilhouette } from './car-silhouette.js';
 import { SkyClouds } from './sky-clouds.js';
@@ -95,10 +96,12 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
     for (const cull of cullers) cull(camera, shadow, scene.fog);
   };
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 1200);
-  const thirdPerson = new ThirdPersonCamera();
-  const firstPerson = new FirstPersonCamera();
+  const touchScreen = window.matchMedia('(any-pointer: coarse)');
+  const cameraPreferences = new CameraPreferences(undefined, { height: touchScreen.matches ? .6 : 1 });
+  // The chase camera and the player's eyes look where the player has turned them (see Gaze)
+  const gaze = new Gaze(), thirdPerson = new ThirdPersonCamera(gaze), firstPerson = new FirstPersonCamera(gaze);
+  gaze.auto = cameraPreferences.autoCenter; cameraPreferences.onChange(() => { gaze.auto = cameraPreferences.autoCenter; });
   const cameraTransition = new CameraTransition(), subjectBounds = new THREE.Box3();
-  const cameraPreferences = new CameraPreferences();
   let cameraMode = null, headsetCamera = false;
   let followedCar;
   // A crash shakes the chase and driver's views: never a headset's, nor for
@@ -161,7 +164,6 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   // (the overhead views glide from one body to the next too, getting in or out)
   const overhead = new Handoff();
   const cameraOffset = new THREE.Vector3(-220, 245, 260);
-  const touchScreen = window.matchMedia('(any-pointer: coarse)');
   let fitLens = camera;
   const measureLens = bounds => shadowBounds(fitLens, sun, 0, shadowDistance, bounds), measureHead = bounds => shadowBoundsAround(head, sun, shadowDistance, bounds);
   function fitShadow(lens, origin) {
@@ -169,9 +171,12 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
     fitLens = lens; shadowCache.fit(measureLens, origin);
   }
   const views = CAMERA_VIEWS;
-  const perspectiveCamera = () => views[view].firstPerson ? firstPerson.camera : thirdPerson.camera;
-  const activeCamera = () => cameraTransition.active ? cameraTransition.camera : views[view].firstPerson || views[view].thirdPerson ? perspectiveCamera() : camera;
-  let initialized = false; let view = touchScreen.matches ? 1 : 0; let viewHeight = views[view].height; let previousOrigin = 0;
+  const seat = () => views[view].firstPerson ? firstPerson : views[view].thirdPerson ? thirdPerson : null;
+  const perspectiveCamera = () => (seat() ?? thirdPerson).camera;
+  const activeCamera = () => cameraTransition.active ? cameraTransition.camera : seat()?.camera ?? camera;
+  // (the title looks down from nearer on a phone)
+  const OVERHEAD = views[0].height;
+  let initialized = false; let view = 0; let overheadZoom = touchScreen.matches ? .45 : 1; let viewHeight = OVERHEAD * overheadZoom; let previousOrigin = 0;
   let weatherFog = null;
   const weatherSun = new THREE.Vector3();
   const cityFog = { thirdNear: 190, thirdFar: 420, visibility: 9500 };
@@ -212,7 +217,7 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
     followedCar = car;
     previousOrigin = origin; initialized = true;
     // (someone on foot is seen from nearer: see Walker)
-    const nextHeight = THREE.MathUtils.damp(viewHeight, views[view].height * (car.userData.overheadScale ?? 1), 4, dt);
+    const nextHeight = THREE.MathUtils.damp(viewHeight, OVERHEAD * overheadZoom * (car.userData.overheadScale ?? 1), 6, dt);
     if (Math.abs(nextHeight - viewHeight) > .01) { viewHeight = nextHeight; resize(); }
     // The car is already interpolated for this frame. Following that position
     // directly keeps it centered while driving, zooming and rebasing the world.
@@ -220,15 +225,15 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
     // A fixed azimuth and elevation keep the miniature city easy to read.
     camera.position.copy(target).add(cameraOffset); camera.lookAt(target);
     camera.userData.focusDistance = cameraOffset.length();
-    if (views[view].thirdPerson || cameraTransition.active) { thirdPerson.update(car, dt); target.copy(car.position); }
-    if (views[view].firstPerson || cameraTransition.active) { firstPerson.update(car, dt, renderer.xr.isPresenting || reducedMotion); target.copy(car.position); }
+    if (views[view].thirdPerson || (cameraTransition.active && seat())) { thirdPerson.update(car, dt); target.copy(car.position); }
+    if (views[view].firstPerson || (cameraTransition.active && seat())) { firstPerson.update(car, dt, renderer.xr.isPresenting || reducedMotion); target.copy(car.position); }
     if (cameraTransition.active) {
       cameraTransition.update(perspectiveCamera(), car, dt);
       if (cameraTransition.active) {
         const lens = cameraTransition.camera, eye = firstPerson.camera.position;
         thirdPerson.clampHeight(lens.position, thirdPerson.lid);
-        const open = thirdPerson.sight?.(eye, lens.position) ?? 1;
-        lens.position.sub(eye).multiplyScalar(open).add(eye);
+        // (only out of a building: getting out, their own car stands between, and it was a cut)
+        if (thirdPerson.sight?.holds?.(lens.position, false)) lens.position.sub(eye).multiplyScalar(thirdPerson.sight(eye, lens.position)).add(eye);
         thirdPerson.clampHeight(lens.position, thirdPerson.lid);
         cameraTransition.fit();
         lens.updateMatrixWorld();
@@ -279,9 +284,11 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
     carSilhouette.update(followedCar, showCarSilhouette() && !stereo && viewCamera.isOrthographicCamera);
     // Hide the player's exterior for the whole first-person draw, including
     // shadows and AO. Restore it for other views and after render failures.
-    // Leave the exterior visible until the gliding lens reaches the body.
-    const inside = cameraTransition.active && followedCar && subjectBounds.setFromObject(followedCar).expandByScalar(.2).containsPoint(viewCamera.position);
-    const car = (cameraTransition.active ? inside : views[view].firstPerson) ? followedCar : null;
+    // Leave the exterior visible until the gliding lens reaches the body, and
+    // leave it out where a wall has pushed the chase camera right up to it.
+    const lens = activeCamera(), within = margin => subjectBounds.setFromObject(followedCar).expandByScalar(margin).containsPoint(lens.position);
+    const inside = followedCar && (cameraTransition.active ? within(.2) : views[view].firstPerson || (views[view].thirdPerson && lens.userData.inside && (followedCar.userData.leash || within(.1))));
+    const car = inside ? followedCar : null;
     const visible = car?.visible;
     if (car) car.visible = false;
     try {
@@ -381,51 +388,65 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   // title's overhead view runs none of its camera's code and never draws much
   // of what it sees, and the first frame after a title button did all of that
   // (40 ms on a phone).
-  function snap() { initialized = false; cameraTransition.cancel(); thirdPerson.snap(); firstPerson.snap(); }
+  function snap() { initialized = false; cameraTransition.cancel(); gaze.reset(); thirdPerson.snap(); firstPerson.snap(); }
   function warmView(car, origin) {
-    const index = view, chase = views.findIndex(each => each.thirdPerson);
+    const index = view, chase = 1;
     if (index === chase || renderer.xr.isPresenting) return;
     setView(chase);
     try { update(car, 0, origin); draw(activeCamera()); }
     finally { setView(index); snap(); }
   }
-  function setView(index, remember = false, glide = false) {
+  // `next` is a view's place in CAMERA_VIEWS or its id. Between the chase seat
+  // and the player's eyes the view keeps looking the same way, and glides there.
+  function setView(next, remember = false, glide = false) {
+    const index = typeof next === 'string' ? views.findIndex(each => each.id === next) : next;
     if (!Number.isInteger(index) || !views[index]) return views[view].label;
-    const carry = glide && followedCar && !headsetCamera && activeCamera().isPerspectiveCamera && (views[index].thirdPerson || views[index].firstPerson);
-    if (carry) cameraTransition.start(activeCamera(), followedCar);
-    else cameraTransition.cancel();
-    view = index; thirdPerson.snap(); firstPerson.snap();
-    if (carry) {
-      carryCameraLook(views[view].firstPerson ? firstPerson : thirdPerson, cameraTransition.camera, followedCar, reducedMotion);
-      if (reducedMotion) cameraTransition.cancel();
-    }
+    // (not from a seat taken this same frame, which has yet to look anywhere)
+    const from = seat(), carry = Boolean(glide && from?.initialized && followedCar && !headsetCamera && (views[index].thirdPerson || views[index].firstPerson));
+    // (its own heading: how far the player has turned the view from it stays in the gaze)
+    const facing = carry ? from.heading : null;
+    if (carry && index !== view) cameraTransition.start(activeCamera(), followedCar);
+    else if (!carry) { cameraTransition.cancel(); gaze.reset(); }
+    view = index; gaze.owner = seat(); thirdPerson.snap(facing); firstPerson.snap(facing);
+    if (reducedMotion) cameraTransition.cancel();
     updateFog();
     if (remember && !headsetCamera) cameraPreferences.setProfile(cameraMode, { view });
     return views[view].label;
   }
+  // The chase camera's distance, or the overhead view's height, each against its usual
   function setZoom(value, immediate = false) {
-    thirdPerson.setZoom(value);
-    if (immediate) { cameraTransition.cancel(); thirdPerson.zoom = thirdPerson.zoomTarget; }
-    if (!headsetCamera) cameraPreferences.setProfile(cameraMode, { zoom: thirdPerson.zoomTarget });
+    if (!Number.isFinite(value)) return;
+    if (!seat()) {
+      overheadZoom = THREE.MathUtils.clamp(value, OVERHEAD_ZOOM_MIN, OVERHEAD_ZOOM_MAX);
+      if (immediate) { viewHeight = OVERHEAD * overheadZoom * (followedCar?.userData.overheadScale ?? 1); resize(); }
+    } else {
+      thirdPerson.setZoom(value);
+      if (immediate) { cameraTransition.cancel(); thirdPerson.zoom = thirdPerson.zoomTarget; thirdPerson.cut(); }
+    }
+    if (!headsetCamera) cameraPreferences.setProfile(cameraMode, seat() ? { zoom: thirdPerson.zoomTarget } : { height: overheadZoom });
   }
   function useCameraProfile(mode, restore = false) {
     if (!cameraPreferences.profiles[mode] || (cameraMode === mode && !restore)) return;
     cameraMode = mode;
     if (headsetCamera) return;
-    cameraTransition.cancel();
     const profile = cameraPreferences.profiles[mode];
-    thirdPerson.setZoom(profile.zoom);
-    if (view !== profile.view) setView(profile.view);
+    thirdPerson.setZoom(profile.zoom); overheadZoom = profile.height;
+    if (view !== profile.view) setView(profile.view, false, !restore);
   }
   function recenter(immediate = false) {
-    if (!followedCar || !activeCamera().isPerspectiveCamera) return;
+    if (!followedCar || !seat()) return;
     if (immediate || reducedMotion) cameraTransition.cancel();
-    (views[view].firstPerson ? firstPerson : thirdPerson).recenter(followedCar, immediate || reducedMotion);
+    seat().recenter(followedCar, immediate || reducedMotion);
+  }
+  // Looking behind while a button is held, called every frame: a cut there and back
+  function lookBehind(on) {
+    if (!gaze.lookBehind(Boolean(on && seat() && !headsetCamera), !followedCar?.userData.leash)) return;
+    cameraTransition.cancel(); thirdPerson.cut();
   }
   let desktopView;
   function enterVR() {
-    headsetCamera = true;
-    desktopView = view; setView(views.findIndex(view => view.thirdPerson));
+    headsetCamera = thirdPerson.headset = true;
+    desktopView = view; setView('third');
     const session = renderer.xr.getSession(), scalable = typeof XRView !== 'undefined' && 'requestViewportScale' in XRView.prototype;
     graphics.setHeadset(true, { frameRate: session?.frameRate, scalable });
     session?.addEventListener?.('frameratechange', () => graphics.setHeadsetRate(session.frameRate));
@@ -445,7 +466,7 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   graphics.lowerHeadsetRate = () => renderer.xr.getSession()?.frameRate > HEADSET_FALLBACK_RATE && askHeadsetRate(HEADSET_FALLBACK_RATE);
   graphics.onChange((settings, reason) => { if (reason === 'headset-rate' && renderer.xr.isPresenting) askHeadsetRate(graphics.headsetRate); });
   function exitVR() {
-    headsetCamera = false;
+    headsetCamera = thirdPerson.headset = false;
     if (cameraMode) useCameraProfile(cameraMode, true);
     else if (desktopView !== undefined) setView(desktopView);
     desktopView = undefined; graphics.setHeadset(false);
@@ -456,23 +477,28 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   function setSightLine(sight) { thirdPerson.sight = sight; }
   function setGround(ground, decked = null) { thirdPerson.ground = ground; thirdPerson.decked = decked; }
   function setCameraClearance(clearance) { thirdPerson.clearance = clearance; firstPerson.clearance = clearance; vrCamera.clearance = clearance; }
-  // The mouse turns the chase camera round the car, or the view through the
-  // player's eyes. Zoom crosses between those seats at the closest distance.
-  const look = (yaw, pitch) => (views[view].firstPerson ? firstPerson : thirdPerson).look(yaw, pitch);
+  // Turns the view round the car, or through the player's eyes. Zoom crosses
+  // between those seats at the closest distance, and overhead is the height.
+  const look = (yaw, pitch, source) => (seat() ?? thirdPerson).look(yaw, pitch, source);
+  // (out of the player's eyes takes a tenth at least, however small the
+  // steps: a pinch held at the crossing went back and forth)
+  let leaving = 1;
   const zoom = factor => {
     if (!Number.isFinite(factor) || factor <= 0 || factor === 1 || headsetCamera) return;
     if (views[view].firstPerson) {
-      if (factor < 1) return;
-      setZoom(CAMERA_ZOOM_MIN * factor);
-      setView(views.findIndex(view => view.thirdPerson), true, true);
+      leaving = Math.max(1, leaving * factor);
+      if (leaving < 1.1) return;
+      thirdPerson.setZoom(CAMERA_ZOOM_MIN * leaving); leaving = 1;
+      setZoom(thirdPerson.zoomTarget);
+      setView('third', true, true);
     } else if (views[view].thirdPerson) {
       const distance = thirdPerson.zoomTarget * factor;
       setZoom(distance);
-      if (factor < 1 && distance <= CAMERA_ZOOM_MIN + 1e-6) setView(views.findIndex(view => view.firstPerson), true, true);
-    }
+      if (factor < 1 && distance <= CAMERA_ZOOM_MIN + 1e-6) { leaving = 1; setView('first', true, true); }
+    } else setZoom(overheadZoom * factor);
   };
   const stencil = renderer.getContext().getContextAttributes()?.stencil === true;
-  return { renderer, scene, graphics, ambientOcclusion, vrCamera, stencil, shadowCache, render, precompile, warmView, addCuller, setSightLine, setGround, setCameraClearance, look, zoom, setZoom, recenter, cameraPreferences, useCameraProfile,
-    get cameraMode() { return cameraMode; }, get viewIndex() { return view; }, get zoomLevel() { return thirdPerson.zoomTarget; },
-    enterVR, exitVR, setView, toggleAO() { return graphics.toggleAmbientOcclusion(); }, get camera() { return activeCamera(); }, update, resize, recordFrame, setWeather, get viewLabel() { return views[view].label; }, get chaseView() { return Boolean(views[view].thirdPerson); }, get firstPersonView() { return Boolean(views[view].firstPerson); }, toggleView() { return setView((view + 1) % views.length, true); }, snap };
+  return { renderer, scene, graphics, ambientOcclusion, vrCamera, stencil, shadowCache, render, precompile, warmView, addCuller, setSightLine, setGround, setCameraClearance, look, lookBehind, zoom, setZoom, recenter, gaze, cameraPreferences, useCameraProfile,
+    get cameraMode() { return cameraMode; }, get viewIndex() { return view; }, get zoomLevel() { return seat() ? thirdPerson.zoomTarget : overheadZoom; },
+    enterVR, exitVR, setView, toggleAO() { return graphics.toggleAmbientOcclusion(); }, get camera() { return activeCamera(); }, update, resize, recordFrame, setWeather, get viewLabel() { return views[view].label; }, get chaseView() { return Boolean(views[view].thirdPerson); }, get firstPersonView() { return Boolean(views[view].firstPerson); }, toggleView() { return setView((view + 1) % views.length, true, true); }, snap };
 }

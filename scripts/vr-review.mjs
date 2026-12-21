@@ -25,7 +25,7 @@ page.on('pageerror', error => errors.push(error.message));
 page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
 await page.addInitScript(() => {
   localStorage.setItem('citydriver.graphics', JSON.stringify({ mode: 'balanced' })); localStorage.setItem('citydriver-weather', 'clear');
-  localStorage.setItem('citydriver.camera', JSON.stringify({ version: 2, profiles: { driving: { view: 1, zoom: 2 }, walking: { view: 3, zoom: .8 } } }));
+  localStorage.setItem('citydriver.camera', JSON.stringify({ version: 3, profiles: { driving: { view: 0, zoom: 2, height: .5 }, walking: { view: 2, zoom: .8 } } }));
 });
 const wait = ms => page.waitForTimeout(ms);
 // Controls, as a hand would work them: a press lasts a few headset frames.
@@ -136,7 +136,7 @@ try {
   check('look speed does not rotate tracked head orientation', await page.evaluate(before => window.__citydriver.rendering.vrCamera.camera.quaternion.toArray().every((value, i) => Math.abs(value - before[i]) < 1e-6), beforeLook));
   check('headset view changes leave screen preferences alone', await page.evaluate(() => {
     const r = window.__citydriver.rendering, before = JSON.stringify(r.cameraPreferences.profiles);
-    r.toggleView(); r.setView(2); r.cameraPreferences.setInput('controller', { sensitivity: 1 });
+    r.toggleView(); r.setView('third'); r.cameraPreferences.setInput('controller', { sensitivity: 1 });
     return JSON.stringify(r.cameraPreferences.profiles) === before;
   }));
   await page.evaluate(() => window.__xr.quaternion.set(0, 0, 0, 1));
@@ -220,7 +220,7 @@ try {
   await aim('right', 'Exit VR'); await press('right', 'trigger'); await wait(800);
   now = await shot('15-exited');
   check('Exit VR returns to the page, paused', !now.vr && now.paused);
-  check('Exit VR restores the saved screen camera', await page.evaluate(() => window.__citydriver.rendering.viewIndex === 1 && window.__citydriver.rendering.zoomLevel === 2));
+  check('Exit VR restores the saved screen camera', await page.evaluate(() => window.__citydriver.rendering.viewIndex === 0 && window.__citydriver.rendering.zoomLevel === .5));
 } catch (error) { errors.push(error.stack); }
 finally { await browser.close(); await server.close(); }
 await writeFile(`${out}/checks.txt`, `${checks.join('\n')}\n\nerrors: ${errors.join('\n') || 'none'}\n`);

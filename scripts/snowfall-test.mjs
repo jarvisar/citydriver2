@@ -57,12 +57,12 @@ try {
       }
     }
     target.dispose();
-    for (const view of [2, 3]) {
+    for (const view of ['third', 'first']) {
       a.rendering.setView(view);
       a.rendering.update(a.vehicle.car, 1, a.world.origin);
       a.rendering.render();
     }
-    a.rendering.setView(0);
+    a.rendering.setView('overhead');
     a.rendering.update(a.vehicle.car, 10, a.world.origin);
     a.rendering.render();
     return results;

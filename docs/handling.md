@@ -10,10 +10,20 @@ The driving uses arcade grip handling. The handling comes from a speed-dependent
 - Brake takes priority over throttle. After stopping, holding brake waits 0.5 seconds before reversing, so the cab stays still for pickups and drop-offs. Release and press brake again to reverse straight away.
 - The tires give a little at the limit of a hard corner, and the car slides for a moment after a drift ends or a crooked landing. The slide angle is limited to 0.55 radians (about 32°), and normal steering gets grip back quickly.
 - Below 8 m/s, holding Drift is the handbrake. It stops the car and holds it, even with throttle or boost held.
-- The chase camera follows small turns quickly and swings round for U-turns. During a slide it looks partly along the direction of travel so the exit stays in view.
-- After a click on the view (straight away in fullscreen) the mouse turns the chase camera around the car, and Escape gives the pointer back. A controller's right stick does the same. The mouse wheel moves the camera closer or further away. While the car is moving, the camera swings back behind it a moment after the mouse or stick stops. It stays out of buildings and above the ground.
 
 Keyboard, controller, VR and the chase-view touch stick all use the same steering. Touch boost reaches the same top speed as the keyboard, and letting go of the stick stops the cab even while Boost is held. The overhead view's touch controls stay relative to the screen.
+
+## Camera
+
+The same camera code runs in every car, the helicopter, the plane, on foot, and under the jetpack and parachute. Where the player looks is kept in one place ([src/camera-gaze.js](../src/camera-gaze.js)) and shared by the third- and first-person views.
+
+- The third-person camera follows small turns quickly and swings round for U-turns. During a slide it looks partly along the direction of travel so the exit stays in view. It never turns round on its own in reverse. Hold C, or R3 on a controller, to look behind.
+- Mouse, stick, and touch input turns the view directly, with no smoothing. In third person it can look about 50° up and nearly straight down.
+- While moving, the view comes back ahead 0.9 seconds after the stick is let go, 1.2 seconds after a finger lifts, and 1.8 seconds after the mouse stops. It waits 1.8 times as long in the air. It eases in and out, takes about two seconds, and doesn't happen when parked or on foot.
+- The right stick has a round 14% dead zone and a curve, so half a push turns the view at a quarter of full speed. Full speed is 200° a second across and 126° up and down.
+- Beside a wall, the camera swings up to 20° round the car to keep its distance. With a wall right behind the car it rises and looks down over it. It only moves in at once when it would otherwise be inside a building.
+- On foot, the camera follows slowly when walking across the view (40° a second at most), and not for half a second after the player turns it.
+- High up, the view tilts down about 12° more and keeps the horizon in the picture.
 
 ## Drifting
 
@@ -77,7 +87,7 @@ The helicopter in the garage flies with the driving controls. Forward and brake 
 - It reaches 47 m/s (105 mph), climbs at 8 m/s and descends at 9 m/s. It turns at about 110° a second while hovering and banks into turns at speed.
 - It slows down as it gets close to the ground, so landings are gentle. It can land on streets and roofs. Over the water it hovers just above the surface.
 - It bumps into buildings below their roofs and flies over them above. It meets street furniture like a car does until it is above it. More than 2.5 m up, it passes over traffic and people.
-- It flies up to 120 m above the streets. The chase camera tilts down the higher it goes.
+- It flies up to 120 m above the streets. The camera tilts down a little the higher it goes.
 - Low over the river it fits under the bridges. The piers are solid. A deck a little too low to pass under ducks it down.
 - Close to the ground its downwash kicks up dust, or spray off the water.
 - Pressing E sets it down where it is and lets you out. Over the water it heads for the nearest street first, and under a bridge it flies out from under the deck before that. Left with nobody in it, it does the same and its rotor winds down.

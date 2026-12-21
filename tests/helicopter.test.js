@@ -300,10 +300,9 @@ test('controllers and headsets climb and descend without touching the car contro
   let device = pad([0, 0, 0, 0]);
   const input = new GamepadInput(() => {}, () => {}, () => [device]);
   input.update(); input.update();
+  // (the right stick is the camera's, here as everywhere)
   device = pad([0, 0, 0, -1]); input.update();
-  assert.equal(input.state.climb, 1); assert.equal(input.state.descend, 0);
-  device = pad([0, 0, 0, .8]); input.update();
-  assert.ok(input.state.descend > .7 && input.state.climb === 0);
+  assert.equal(input.state.climb, 0); assert.equal(input.state.descend, 0); assert.ok(input.state.lookY < -.9);
   // (LB climbs as Space does, and jumps on foot; RB descends as Shift does)
   device = pad([0, 0, 0, 0], [4]); input.update();
   assert.equal(input.state.climb, 1); assert.equal(input.state.handbrake, 1, 'LB still drifts a car'); assert.equal(input.state.jump, 1, 'and jumps on foot');

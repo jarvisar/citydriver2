@@ -307,8 +307,12 @@ test('the chase camera sees up to 2.2 m short of a building below its roof, and 
   assert.equal(sightLine([block()], { x: 8, y: 2, z: 0 }, { x: 8, y: 5, z: -30 }), 1, 'a line that passes it by');
   // The scene lies `origin` along z from the colliders
   assert.ok(Math.abs(sightLine([block()], { ...from, z: 500 }, { ...to, z: 470 }, 500) - 12.8 / 30) < 1e-9);
-  // A car nearer the wall than that still keeps the camera half a meter off it
-  assert.ok(Math.abs(sightLine([block()], { x: 0, y: 2, z: -13.5 }, { x: 0, y: 5, z: -30 }) - 1 / 16.5) < 1e-9);
+  // Near the car it asks for less, half a meter opening out by .22 a meter
+  assert.ok(Math.abs(sightLine([block()], { x: 0, y: 2, z: -13.5 }, { x: 0, y: 5, z: -30 }) - 1 / 1.22 / 16.5) < 1e-9);
+  assert.ok(Math.abs(sightLine([block()], { x: 0, y: 2, z: -13.5 }, { x: 0, y: 5, z: -30 }, 0, null, true) - 1 / 16.5) < 1e-9, 'and never less than that half');
+  // so a car passing 2.3 m from a wall (inside the 2.2 m kept off it, were the camera a little nearer the wall) keeps the camera out
+  const along = sightLine([block()], { x: 7.3, y: 2, z: -20 }, { x: 7, y: 5, z: -8 });
+  assert.ok(along > .6, `pulled in to ${along.toFixed(2)}`);
   // A sharp corner is bevelled, not grown into a spike far past its tip
   const wedge = { corners: [{ x: 0, z: -10 }, { x: 5, z: -40 }, { x: -5, z: -40 }], x: 0, z: -30, reach: 21, top: 10 };
   const chunk = { collisionBounds: { minX: -5, maxX: 5, minZ: -40, maxZ: -10 }, features: { colliders: [wedge] } };

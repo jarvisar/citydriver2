@@ -165,7 +165,7 @@ try {
         mesh.visible = true; mesh.count = 1; mesh.setMatrixAt(0, matrix);
       }
       for (const chase of [false, true, false, true]) {
-        rendering.setView(chase ? 2 : 0);
+        rendering.setView(chase ? 'third' : 'overhead');
         renderer.render(scene, lens);
         if (!scene.fog) throw new Error('A view drew without fog in its programs');
       }

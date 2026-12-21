@@ -57,12 +57,13 @@ import { OnFoot, EnterMarker } from './on-foot.js';
 import { walkingInput, createWalkerModel } from './walker.js';
 import { cityWalker } from './world/city-walkers.js';
 import { CityTraffic } from './city-traffic.js';
-import { collideScenery, sightLine, cameraClearance } from './collision.js';
+import { collideScenery, CameraSight, cameraClearance } from './collision.js';
 import { PedestrianContacts } from './world/pedestrian-reactions.js';
 import { CityAutodrive as Autodrive } from './city-autodrive.js';
 import { Input } from './input.js';
 import { touchDrivingInput, thirdPersonDrivingInput, pressOnRelease } from './touch-stick.js';
 import { MouseLook } from './mouse-look.js';
+import { StickLook, flyingStick } from './stick-look.js';
 import { createFullscreen } from './fullscreen.js';
 import { DriveAudio } from './audio.js';
 import { setupAudioMixer } from './audio/mixer.js';
@@ -81,8 +82,8 @@ const MENU_MOVES = ['menuNext', 'menuPrevious', 'menuUp', 'menuDown'];
 const MENU_CRUISE_SPEED = 16 * 1.4;
 // Steps of the simulation run behind the loading screen (see boot)
 const WARM_STEPS = 16;
-// How fast the right stick turns the camera, pushed all the way (rad/s)
-const STICK_LOOK = 2.4;
+// How fast a headset's right stick, and the keys on foot in first person, turn the view (rad/s: a controller's is StickLook's)
+const TURN_LOOK = 2.4;
 let paused = false, started = false, time = 0, hudTime = 0, gameMode = 'taxi';
 document.body.dataset.mode = gameMode;
 const frameClock = new FrameClock(), pacer = new FramePacer();
@@ -184,7 +185,10 @@ async function boot() {
     rendering.addCuller((camera, shadow, fog) => world.cull(camera, shadow, fog));
     // The chase camera stays out of the buildings and above the ground, and
     // following someone on foot, out of the cars
-    rendering.setSightLine((from, to) => sightLine(world.chunks.values(), from, to, world.origin, vehicle.walker ? onFoot.sightCars() : null));
+    const sight = new CameraSight(), seen = (from, to, hard) => sight.open(from, to, hard);
+    seen.near = (point, reach) => sight.gather(world.chunks.values(), point.x - reach, point.x + reach, point.z - reach, point.z + reach, world.origin, vehicle.walker ? onFoot.sightCars() : null);
+    seen.holds = (point, cars) => sight.holds(point, cars);
+    rendering.setSightLine(seen);
     rendering.setGround((x, z) => cityHeight(world.origin - z, x), (x, z) => Boolean(vehicle.route.under?.(world.origin - z, x)));
     rendering.setCameraClearance(point => Math.max(.1, Math.min(
       (point.y - cityHeight(world.origin - point.z, point.x)) * .5,
@@ -933,7 +937,7 @@ async function boot() {
       if (!CARS[id].flies) return '';
       const device = inputDevice();
       const takeOff = { vr: 'Right trigger', pad: 'RT', touch: 'Push the stick up', keys: 'Hold W' }[device];
-      const climbing = { vr: 'Right stick: climb / descend', pad: 'Right stick or LB / RB: climb / descend', touch: 'Hold Climb or Descend', keys: 'Space / Shift: climb / descend' }[device];
+      const climbing = { vr: 'Right stick: climb / descend', pad: `${CARS[id].kind === 'plane' ? 'Left stick' : 'LB / RB'}: climb / descend`, touch: 'Hold Climb or Descend', keys: 'Space / Shift: climb / descend' }[device];
       return CARS[id].kind === 'plane' ? ` · ${takeOff} to take off · ${climbing}` : ` · ${climbing}`;
     }
     // Buying or test driving goes straight to the drive, wherever the garage was opened from
@@ -1274,8 +1278,8 @@ async function boot() {
         needsRender = true; return;
       }
       if (name === 'zoomIn' || name === 'zoomOut') {
-        if (!started || paused || changingJourney || vr.active || !(rendering.chaseView || rendering.firstPersonView)) return;
-        zoomCamera(name === 'zoomIn' ? 1 / 1.2 : 1.2); return;
+        if (!started || paused || changingJourney || vr.active) return;
+        zoomCamera(name === 'zoomIn' ? 1 / 1.15 : 1.15); return;
       }
       if (taxi.status === 'over') { if (name === 'reset') beginTaxi(); return; }
       if (demolition.status === 'over') { if (name === 'reset') beginDemolition(); return; }
@@ -1454,10 +1458,11 @@ async function boot() {
       desktop.onUpdate(showUpdate);
       desktop.getUpdate().then(showUpdate);
     }
-    // In either perspective view, the wheel brings the camera in or out, and
-    // the mouse looks round the car, or through the player's eyes, once a
-    // click on the scene has taken the pointer (in fullscreen, at once)
-    const looking = () => started && !paused && !changingJourney && !vr.active && (rendering.chaseView || rendering.firstPersonView);
+    // The wheel brings the camera in or out, and in either perspective view
+    // the mouse looks round the car, or through the player's eyes, from the
+    // start of the drive (or from a click on the scene, with Mouse look off
+    // or a controller in use)
+    const driven = () => started && !paused && !changingJourney && !vr.active, looking = () => driven() && (rendering.chaseView || rendering.firstPersonView);
     function zoomCamera(factor) {
       const view = rendering.viewIndex;
       rendering.zoom(factor);
@@ -1467,7 +1472,9 @@ async function boot() {
     let lookHint = 0, lookKnown = false, lookHinted = false;
     try { lookKnown = lookHinted = localStorage.getItem(lookHintKey) === 'known'; } catch { /* Storage is optional. */ }
     const cameraPreferences = rendering.cameraPreferences;
-    const mouseLook = new MouseLook($('#scene'), { lookable: looking, automatic: () => fullscreen.active, zoomable: looking, look: (yaw, pitch) => cameraPreferences.look('mouse', yaw, pitch, rendering.look), zoom: zoomCamera,
+    const mouseLook = new MouseLook($('#scene'), { lookable: looking, automatic: () => fullscreen.active, zoomable: driven,
+      // (never unasked in an automated browser: full Chrome locks the computer's real cursor, even headless)
+      engaged: () => cameraPreferences.mouseLook && !input.gamepad.connected && !navigator.webdriver, look: (yaw, pitch) => cameraPreferences.look('mouse', yaw, pitch, rendering.look), zoom: zoomCamera,
       released: () => fullscreen.released(),
       captured: () => {
         fullscreen.captured();
@@ -1477,6 +1484,8 @@ async function boot() {
       } });
     input.touchStick.lookable = looking;
     input.touchStick.onLook = (yaw, pitch) => cameraPreferences.look('touch', yaw, pitch, rendering.look);
+    input.touchStick.onZoom = factor => { if (driven()) zoomCamera(factor); };
+    const stickLook = new StickLook();
     const cameraControls = setupCameraControls(rendering, { action,
       chooseView: index => { rendering.setView(index, true); updateViewUi(); rendering.update(vehicle.car, 0, world.origin); needsRender = true; },
       changed: () => { rendering.update(vehicle.car, 0, world.origin); needsRender = true; },
@@ -1489,6 +1498,22 @@ async function boot() {
       if (lookHint < 5) return;
       lookHinted = true;
       hint('Click to look around with the mouse', () => looking() && !mouseLook.locked && !lookKnown, () => {});
+    }
+    // and, backing up for a while for the first time, how to see behind
+    const behindHintKey = 'citydriver-look-behind';
+    let backing = 0, behindHinted = false;
+    try { behindHinted = localStorage.getItem(behindHintKey) === 'shown'; } catch { /* Storage is optional. */ }
+    function hintLookBehind(dt) {
+      if (rendering.gaze.behind && !behindHinted) toldBehind();
+      if (behindHinted || inputDevice() === 'touch' || vr.active || !looking() || vehicle.walker || vehicle.pilot || vehicle.speed > -2) { backing = 0; return; }
+      backing += dt;
+      if (backing < 1.5) return;
+      backing = -30;
+      hint(`Hold ${inputDevice() === 'pad' ? 'R3' : 'C'} to look behind`, () => looking() && !behindHinted, toldBehind);
+    }
+    function toldBehind() {
+      behindHinted = true;
+      try { localStorage.setItem(behindHintKey, 'shown'); } catch { /* Told for this visit. */ }
     }
     // On foot through their own eyes, movement strafes when the mouse, right
     // stick or second thumb owns the view; keyboard alone turns it.
@@ -1684,15 +1709,16 @@ async function boot() {
       if (vr?.active) vrStatus.hud(started && !paused && !changingJourney ? headsetHudModel(run, location, vrHint()) : null);
     }
     function updateViewUi() {
-      input.touchStick.releaseLook();
+      // (a pinch out of the player's eyes goes on in the chase view: see TouchStick.move)
+      if (!(rendering.chaseView || rendering.firstPersonView)) input.touchStick.releaseLook();
       cameraControls?.refresh();
       $('#view').title = `${rendering.viewLabel} · Change camera (V)`;
       $('#view').setAttribute('aria-label', `${rendering.viewLabel}. Change camera`);
       const thirdPerson = rendering.camera.isPerspectiveCamera, flying = document.body.dataset.flying === 'true', walking = document.body.dataset.walking === 'true';
-      $('.stick-help-copy').firstChild.textContent = walking ? rendering.firstPersonView ? 'Touch anywhere · ↑ Walk · ↔ Step' : 'Drag anywhere to walk' : thirdPerson ? `Touch anywhere · ↑ ${flying ? 'Fly' : 'Drive'} · ↔ ${flying ? 'Turn' : 'Steer'}` : `Drag anywhere to ${flying ? 'fly' : 'drive'}`;
+      $('.stick-help-copy').firstChild.textContent = walking ? rendering.firstPersonView ? 'Left side · ↑ Walk · ↔ Step' : thirdPerson ? 'Left side: drag to walk' : 'Drag anywhere to walk' : thirdPerson ? `Left side · ↑ ${flying ? 'Fly' : 'Drive'} · ↔ ${flying ? 'Turn' : 'Steer'}` : `Drag anywhere to ${flying ? 'fly' : 'drive'}`;
       // (the plane never stops in the air: let go, it cruises)
       const cruising = flying && carEntry(vehicle.carId).kind === 'plane';
-      $('.stick-help-line').textContent = thirdPerson ? 'Second thumb: drag to look' : walking ? 'Push further to run'
+      $('.stick-help-line').textContent = thirdPerson ? 'Right side: drag to look' : walking ? 'Push further to run'
         : cruising ? 'Release to cruise' : flying ? 'Release to hover' : 'Release to stop';
       $('#touch-stick').setAttribute('aria-label', walking ? 'Virtual joystick: push the way to walk, further to run' : thirdPerson ? 'Virtual joystick: up to accelerate, left and right to steer, down to brake or reverse, release to stop' : 'Virtual joystick');
     }
@@ -1757,7 +1783,7 @@ async function boot() {
       if (!started && vr.active) state = {};
       else if (!started || autodrive.enabled) state = autodrive.update(vehicle, traffic, started ? vehicle.stats.topSpeed : MENU_CRUISE_SPEED, dt);
       // On foot the stick and keys point the way to walk, from the camera's point of view
-      if (vehicle.walker) state = walkingInput(state, rendering.camera, { firstPerson: rendering.firstPersonView, strafe: strafing() }, walking);
+      if (vehicle.walker) state = walkingInput(state, rendering.camera, { firstPerson: rendering.firstPersonView, strafe: strafing(), behind: rendering.gaze.behind }, walking);
       else if (state.touchStick) {
         if (rendering.camera.isPerspectiveCamera) {
           const touch = thirdPersonDrivingInput(state.touchStick);
@@ -1766,6 +1792,7 @@ async function boot() {
         }
         else state.touchDrive = touchDrivingInput(state.touchStick, rendering.camera, vehicle.route, vehicle.s, vehicle.u, world.origin);
       }
+      if (vehicle.pilot && !vr.active) state = flyingStick(state, input.gamepad.state.moveY, carEntry(vehicle.carId).kind === 'plane');
       if (paused || changingJourney) return;
       if (taxi.running) state = taxi.controls(dt, state);
       else if (demolition.running) state = demolition.controls(dt, state);
@@ -1974,20 +2001,23 @@ async function boot() {
         time += dt;
         if (vr.active && started && (Math.abs(vehicle.speed) > 2 || vehicle.airborne)) vrHintTime += dt;
         // The right stick looks round in the chase view and through the
-        // player's eyes, as the mouse does (a headset's only turns, and the
-        // helicopter's only turns when pushed more across than up or down,
-        // which climb). On foot through their own eyes, with no mouse or
-        // stick to turn the view, the sides turn it.
+        // player's eyes, as the mouse does. A headset's only turns, and in the
+        // helicopter only when pushed more across than up or down, which
+        // climb there. On foot through their own eyes, with no mouse or stick
+        // to turn the view, the sides turn it.
         if (started && (rendering.chaseView || rendering.firstPersonView)) {
-          const stick = vr.active ? input.xr.state : input.gamepad.state, flying = Boolean(vehicle.pilot);
-          let yaw = stick.lookX || 0;
-          if (flying && Math.abs(yaw) <= Math.abs(stick.lookY || 0)) yaw = 0;
-          const pitch = vr.active || flying ? 0 : stick.lookY || 0;
-          if (vehicle.walker && rendering.firstPersonView && !strafing()) rendering.look((input.state.moveX || 0) * STICK_LOOK * dt, 0);
-          if (yaw || pitch) cameraPreferences.look('controller', yaw * STICK_LOOK * dt, pitch * STICK_LOOK * dt, rendering.look);
+          const held = input.state;
+          rendering.lookBehind(held.lookBehind);
+          if (vr.active) {
+            const { lookX = 0, lookY = 0 } = input.xr.state;
+            if (lookX && !(vehicle.pilot && Math.abs(lookX) <= Math.abs(lookY))) cameraPreferences.look('controller', lookX * TURN_LOOK * dt, 0, rendering.look);
+          } else {
+            stickLook.update(input.gamepad.state.lookX, input.gamepad.state.lookY, dt, (yaw, pitch) => cameraPreferences.look('controller', yaw, pitch, rendering.look));
+            if (input.touchStick.lookPointer !== null) rendering.look(0, 0, 'touch');
+          }
+          if (vehicle.walker && rendering.firstPersonView && !strafing() && held.moveX) rendering.look(held.moveX * TURN_LOOK * dt, 0, 'controller');
         }
-        hintMouseLook(dt); showHints(performance.now());
-        if (input.touchStick.lookPointer !== null && looking()) rendering.look(0, 0);
+        hintMouseLook(dt); hintLookBehind(dt); showHints(performance.now());
         // (in what the frame has left: see streamBudget)
         const streaming = performance.now();
         world.update(vehicle.s, vehicle.u, { budgetMs: vr.active || !pacer.interval ? STREAM_BUDGET : streamBudget(pacer.interval * every, otherWork) });

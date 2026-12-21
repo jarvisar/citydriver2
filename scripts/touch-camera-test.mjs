@@ -11,11 +11,8 @@ const server = await createServer({ server: { port: 0, host: '127.0.0.1', watch:
 await server.listen();
 let browser;
 try {
-  browser = await chromium.launch({
-    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH }
-      : process.platform === 'win32' ? { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' } : {}),
-    args: ['--ignore-gpu-blocklist'],
-  });
+  // The headless shell, not full Chrome, which takes the computer's real cursor when the page locks the pointer
+  browser = await chromium.launch({ ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}), args: [...(process.platform === 'win32' ? ['--use-angle=d3d11', '--enable-gpu'] : []), '--ignore-gpu-blocklist'] });
   const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
   const errors = [];
   page.setDefaultTimeout(120000);
@@ -36,34 +33,69 @@ try {
     active = points.map(point => [...point]);
   };
   const state = () => page.evaluate(() => {
-    const g = window.__citydriver, t = g.input.touchStick;
-    return { drive: t.pointer, look: t.lookPointer, vector: t.vector, camera: g.rendering.camera.quaternion.toArray(),
-      paused: g.paused, boost: g.input.state.boost, walking: Boolean(g.vehicle.walker), hint: document.querySelector('.stick-help-line').textContent };
+    const g = window.__citydriver, t = g.input.touchStick, camera = g.rendering.camera, m = camera.matrixWorld.elements;
+    // How big the car is drawn, in any view: 4 m beside it, across the screen
+    const at = g.vehicle.car.position.clone(), beside = at.clone(); beside.x += m[0] * 4; beside.y += m[1] * 4; beside.z += m[2] * 4;
+    return { drive: t.pointer, look: t.lookPointer, vector: t.vector, camera: camera.quaternion.toArray(), size: beside.project(camera).x - at.project(camera).x,
+      paused: g.paused, boost: g.input.state.boost, speed: g.vehicle.speed, walking: Boolean(g.vehicle.walker), hint: document.querySelector('.stick-help-line').textContent };
   });
-  const view = firstPerson => page.evaluate(firstPerson => {
-    const g = window.__citydriver;
-    for (let i = 0; i < 4 && !(firstPerson ? g.rendering.firstPersonView : g.rendering.chaseView); i++) g.action('view');
-  }, firstPerson);
+  const view = name => page.evaluate(name => {
+    const g = window.__citydriver, is = () => g.rendering.chaseView ? 'chase' : g.rendering.firstPersonView ? 'first' : 'overhead';
+    for (let i = 0; i < 4 && is() !== name; i++) g.action('view');
+    return is();
+  }, name).then(now => assert.equal(now, name));
   const changed = (a, b) => a.some((v, i) => Math.abs(v - b[i]) > .01);
+  const still = () => page.evaluate(() => { const v = window.__citydriver.vehicle; v.speed = 0; v.update(0, {}); });
+  // Two fingers from `from` to `to` px apart, one above the other, and how much bigger the car is drawn once they settle
+  const pinch = async (x, y, from, to, held = []) => {
+    const fingers = gap => [...held, [21, x, y - gap / 2], [22, x, y + gap / 2]];
+    const before = (await state()).size;
+    await touch('touchStart', fingers(from));
+    for (let i = 1; i <= 5; i++) await touch('touchMove', fingers(from + (to - from) * i / 5));
+    await page.waitForTimeout(700);
+    return { grown: (await state()).size / before, fingers: fingers(to) };
+  };
   for (const [name, width, height] of [['portrait', 390, 844], ['landscape', 844, 390]]) {
     await page.setViewportSize({ width, height });
-    await view(false);
+    await view('chase');
     await page.waitForTimeout(350);
     const drive = [1, Math.round(width * .2), Math.round(height * .65)], look = [2, Math.round(width * .72), Math.round(height * .45)];
     assert.deepEqual(await page.evaluate(points => points.map(([, x, y]) => document.elementFromPoint(x, y)?.id), [drive, look]), ['scene', 'scene']);
+
+    // The right thumb alone looks round, and drives nothing
+    await still(); await page.waitForTimeout(200);
+    let before = await state();
+    await touch('touchStart', [look]); look[1] += 45; look[2] -= 20; await touch('touchMove', [look]);
+    await page.waitForTimeout(200);
+    let after = await state();
+    assert.equal(after.drive, null); assert.notEqual(after.look, null);
+    assert.ok(changed(before.camera, after.camera), 'the right thumb alone must move the camera');
+    assert.ok(Math.abs(after.speed) < .1, 'and not the car');
+    assert.match(after.hint, /Right side/);
+    await touch('touchEnd', []);
+    assert.equal((await state()).look, null);
+
+    // The left one alone drives, and turns nothing
     await touch('touchStart', [drive]);
     drive[2] -= 30; await touch('touchMove', [drive]);
     const steering = (await state()).vector;
-    assert.ok(steering.y > .3);
+    assert.ok(steering.y > .3); assert.equal((await state()).look, null);
+    await page.waitForTimeout(400);
+    assert.ok((await state()).speed > 1, 'the left thumb alone must drive');
+    // and another on its side does nothing
+    await touch('touchStart', [drive, [7, drive[1] + 60, drive[2] + 40]]);
+    after = await state(); assert.equal(after.look, null); assert.deepEqual(after.vector, steering);
+    await touch('touchEnd', [drive]);
+
+    // Both together
     await touch('touchStart', [drive, look]);
-    const before = await state();
+    before = await state();
     assert.ok(before.drive !== null && before.look !== null && before.drive !== before.look);
-    look[1] += 45; look[2] -= 20; await touch('touchMove', [drive, look]);
+    look[1] -= 45; look[2] += 20; await touch('touchMove', [drive, look]);
     await page.waitForTimeout(200);
-    let after = await state();
+    after = await state();
     assert.deepEqual(after.vector, steering, 'looking must not steer');
-    assert.ok(changed(before.camera, after.camera), 'second thumb must move the camera');
-    assert.match(after.hint, /Second thumb/);
+    assert.ok(changed(before.camera, after.camera), 'the right thumb must move the camera while the left drives');
     // Camera buttons have their own touches, with no extra drive/look role
     // (where there are any: a phone leaves them out, and Boost below checks
     // a HUD button's own touch there).
@@ -107,9 +139,44 @@ try {
     await page.setViewportSize({ width, height });
     await page.waitForTimeout(200);
 
+    // Two fingers on the right pinch: nothing turns, and the thumb on the
+    // left drives on. The one left down looks round again without a jump.
+    // (from behind the car, down its street: nothing there stops the lens)
+    await still(); await page.evaluate(() => window.__citydriver.action('recenter')); await page.waitForTimeout(900);
+    const x = Math.round(width * .72), y = Math.round(height * .42), gap = Math.round(height * .12);
+    before = await state();
+    let pinched = await pinch(x, y, gap * 2, gap, [drive]);
+    after = await state();
+    assert.ok(pinched.grown < .85, `closing the fingers must back the camera off: ${pinched.grown}`);
+    assert.ok(!changed(before.camera, after.camera), 'a pinch must not turn the view');
+    assert.notEqual(after.drive, null); assert.notEqual(after.look, null);
+    await touch('touchEnd', []);
+    pinched = await pinch(x, y, gap, gap * 2);
+    assert.ok(pinched.grown > 1.15, `opening them must bring it in: ${pinched.grown}`);
+    after = await state();
+    await touch('touchEnd', pinched.fingers.slice(0, 1));
+    await page.waitForTimeout(100);
+    assert.ok(!changed(after.camera, (await state()).camera), 'the finger left must not jump');
+    pinched.fingers[0][1] -= 50; await touch('touchMove', pinched.fingers.slice(0, 1));
+    await page.waitForTimeout(200);
+    assert.ok(changed(after.camera, (await state()).camera), 'and it looks round again');
+    await touch('touchEnd', []);
+
+    // A thumb dragged off Boost looks round and boosts on
+    await touch('touchStart', [boost]);
+    await touch('touchMove', [[3, boost[1] - 8, boost[2]]]);
+    before = await state(); assert.equal(before.look, null, 'a resting thumb is no look'); assert.ok(before.boost);
+    await touch('touchMove', [[3, boost[1] - 90, boost[2] - 30]]);
+    await page.waitForTimeout(200);
+    after = await state();
+    assert.ok(after.boost, 'Boost stays held'); assert.notEqual(after.look, null);
+    assert.ok(changed(before.camera, after.camera), 'a drag off Boost must move the camera');
+    await touch('touchEnd', []);
+    after = await state(); assert.equal(after.boost, false); assert.equal(after.look, null);
+
     // First-person gets the same gesture. Pausing with a third finger must
     // release both captures and must not click the new Resume button.
-    await view(true);
+    await view('first');
     await touch('touchStart', [drive]); await touch('touchStart', [drive, look]);
     const first = await state();
     look[1] += 40; await touch('touchMove', [drive, look]);
@@ -124,20 +191,35 @@ try {
     await touch('touchEnd', []);
     await page.evaluate(() => window.__citydriver.action('pause'));
 
-    // Overhead view keeps its screen-relative single-stick controls.
-    await page.evaluate(() => window.__citydriver.action('view'));
-    await touch('touchStart', [drive]); await touch('touchStart', [drive, look]);
-    assert.equal((await state()).look, null);
+    // Overhead the whole scene is the stick, the right side too, and a late
+    // second finger does nothing. Two landing together pinch, and neither drives.
+    await view('overhead');
+    look[1] = Math.round(width * .72); look[2] = Math.round(height * .45);
+    await touch('touchStart', [look]); look[2] -= 30; await touch('touchMove', [look]);
+    after = await state(); assert.ok(after.vector.y > .3); assert.equal(after.look, null);
+    await page.waitForTimeout(300);
+    await touch('touchStart', [look, drive]); drive[2] += 30; await touch('touchMove', [look, drive]);
+    assert.deepEqual((await state()).vector, after.vector); assert.equal((await state()).drive, after.drive);
     await touch('touchCancel', []);
     assert.equal((await state()).drive, null);
-    console.log(`${name}: drive + look, independent Boost, finger replacement, resize, first person, pause and overhead passed`);
+    await still(); await page.waitForTimeout(900);
+    pinched = await pinch(x, y, gap * 2, gap);
+    assert.ok(pinched.grown < .85, `closing the fingers overhead must back the camera off: ${pinched.grown}`);
+    assert.equal((await state()).drive, null);
+    await touch('touchEnd', pinched.fingers.slice(0, 1));
+    pinched.fingers[0][1] -= 50; await touch('touchMove', pinched.fingers.slice(0, 1));
+    after = await state(); assert.equal(after.drive, null, 'the finger left from a pinch must not drive'); assert.deepEqual(after.vector, { x: 0, y: 0 });
+    await touch('touchEnd', []);
+    pinched = await pinch(x, y, gap, gap * 2); await touch('touchEnd', []);
+    assert.ok(pinched.grown > 1.15, `opening them must bring it in: ${pinched.grown}`);
+    console.log(`${name}: look alone, drive alone, both, pinch, look from Boost, finger replacement, resize, first person, pause and overhead passed`);
   }
   await page.evaluate(() => {
     const g = window.__citydriver;
     g.vehicle.speed = 0; g.action('use');
   });
   await page.waitForFunction(() => Boolean(window.__citydriver.vehicle.walker));
-  await view(true);
+  await view('first');
   await page.waitForTimeout(250);
   const foot = await page.evaluate(() => {
     const g = window.__citydriver, camera = g.rendering.camera;
@@ -153,10 +235,15 @@ try {
   assert.ok(Math.abs(walked.heading - foot.heading) < .01, 'first-person movement thumb strafes instead of turning');
   assert.ok((walked.u - foot.u) * walked.right[0] - (walked.s - foot.s) * walked.right[1] > .1, 'sideways touch moves the walker across the view');
   await touch('touchStart', [drive, look]);
-  const beforeLook = (await state()).camera;
+  let beforeLook = (await state()).camera;
   look[1] += 45; await touch('touchMove', [drive, look]);
   await page.waitForTimeout(200);
-  assert.ok(changed(beforeLook, (await state()).camera), 'second thumb turns first-person walking');
+  assert.ok(changed(beforeLook, (await state()).camera), 'the right thumb turns first-person walking');
+  await touch('touchCancel', []);
+  beforeLook = (await state()).camera;
+  await touch('touchStart', [look]); look[1] -= 45; await touch('touchMove', [look]);
+  await page.waitForTimeout(200);
+  assert.ok(changed(beforeLook, (await state()).camera), 'and does with nobody walking');
   await touch('touchCancel', []);
   console.log('on foot: first-person strafe and independent camera drag passed');
   assert.deepEqual(errors, []);

@@ -688,8 +688,9 @@ export class Walker {
 // the stick points on the screen. Through their own eyes they face where
 // the view looks (see FirstPersonCamera), forward and back go that way, and
 // the sides step aside (`strafe`: with a mouse or a stick to turn the view)
-// or else turn the view (see main.js). `out` is filled and returned.
-export function walkingInput(state, camera, { firstPerson = false, strafe = false } = {}, out = { walk: { x: 0, z: 0 } }) {
+// or else turn the view (see main.js). `behind`: the camera is looking
+// behind for a moment, and their way stays as it was. `out` is filled and returned.
+export function walkingInput(state, camera, { firstPerson = false, strafe = false, behind = false } = {}, out = { walk: { x: 0, z: 0 } }) {
   let x = clamp(Number(state.moveX) || 0, -1, 1), y = clamp(Number(state.moveY) || 0, -1, 1);
   const stick = state.touchStick;
   if (stick && (stick.x || stick.y)) { x = stick.x; y = stick.y; }
@@ -700,7 +701,7 @@ export function walkingInput(state, camera, { firstPerson = false, strafe = fals
   if (!amount && !firstPerson) return out;
   camera.updateMatrixWorld();
   const m = camera.matrixWorld.elements;
-  if (firstPerson) out.aim = Math.atan2(-m[8], m[10]);
+  if (firstPerson) out.aim = Math.atan2(-m[8], m[10]) + (behind ? Math.PI : 0);
   if (!amount) return out;
   let gx, gz;
   if (camera.isPerspectiveCamera) {
@@ -713,8 +714,8 @@ export function walkingInput(state, camera, { firstPerson = false, strafe = fals
     if (Math.abs(det) < 1e-6) return out;
     gx = (x * m[6] - m[2] * y) / det; gz = (m[0] * y - m[4] * x) / det;
   }
-  const length = Math.hypot(gx, gz);
-  if (length < 1e-9) return out;
+  const length = Math.hypot(gx, gz) * (behind ? -1 : 1);
+  if (Math.abs(length) < 1e-9) return out;
   walk.x = gx / length * amount; walk.z = gz / length * amount;
   return out;
 }

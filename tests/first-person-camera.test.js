@@ -14,7 +14,7 @@ test('recenter levels first-person walking without turning the player and return
     for (let i = 0; i < fps * 2; i++) rig.update(car, 1 / fps);
     assert.equal(rig.lookYaw, 0); assert.equal(rig.lookPitch, 0);
     assert.equal(rig.heading, heading, 'walking keeps its heading, the driver keeps the car heading');
-    rig.look(.2, .1); assert.equal(rig.centering, false);
+    rig.look(.2, .1); assert.equal(rig.gaze.centering, false);
   }
 });
 

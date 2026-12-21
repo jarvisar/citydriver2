@@ -1,19 +1,11 @@
 import * as THREE from 'three';
 
-const DURATION = .4;
-const direction = new THREE.Vector3(), baseline = new THREE.Vector3(), bounds = new THREE.Box3();
-const yaw = vector => Math.atan2(vector.x, -vector.z);
-const pitch = vector => Math.atan2(vector.y, Math.hypot(vector.x, vector.z));
-
-// Keep the gaze when the wheel changes seats, using each camera's own limits.
-export function carryCameraLook(rig, source, car, steady = false) {
-  source.getWorldDirection(direction);
-  rig.update(car, 0, steady);
-  rig.camera.getWorldDirection(baseline);
-  const turn = yaw(direction) - yaw(baseline);
-  rig.look(Math.atan2(Math.sin(turn), Math.cos(turn)), pitch(baseline) - pitch(direction));
-  rig.update(car, 0, steady);
-}
+// Between the chase seat and the player's eyes the lens glides, for
+// DURATION s. Where the player looks is the same from either (see Gaze).
+// Getting in or out can change seats too, and with them who is followed:
+// the glide goes on from where it is, unless they are LEAP m off (a teleport).
+const DURATION = .35, LEAP = 20;
+const bounds = new THREE.Box3();
 
 export class CameraTransition {
   constructor() {
@@ -24,14 +16,17 @@ export class CameraTransition {
   start(source, subject) {
     this.camera.copy(source);
     // Follow the subject through movement and origin shifts during the glide.
-    this.offset.copy(source.position).sub(subject.position);
+    this.offset.copy(source.position).sub(subject.position); this.reach = this.offset.length();
     this.rotation.copy(source.quaternion); this.fov = source.fov; this.near = source.near;
     this.widestFov = source.userData.widestFov ?? source.fov;
     this.subject = subject; this.elapsed = 0; this.active = true;
   }
   update(target, subject, dt) {
     if (!this.active) return;
-    if (subject !== this.subject) { this.cancel(); return; }
+    if (subject !== this.subject) {
+      this.offset.add(this.subject.position).sub(subject.position); this.subject = subject;
+      if (this.offset.length() > LEAP + Math.max(0, this.reach)) { this.cancel(); return; }
+    }
     this.elapsed += Math.max(0, dt);
     const t = THREE.MathUtils.smoothstep(this.elapsed / DURATION, 0, 1);
     const camera = this.camera;

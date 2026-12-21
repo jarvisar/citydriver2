@@ -4,25 +4,29 @@ import { Input } from '../src/input.js';
 
 function fixture(t) {
   const listeners = new Map(), captures = new Map(), actions = [];
-  const element = { style: { setProperty() {} }, classList: { add() {}, remove() {} } };
+  const element = { style: { setProperty() {} }, classList: { add() {}, remove() {} }, offsetWidth: 120 };
   const node = name => ({
     addEventListener(type, handler) { const key = `${name}:${type}`; listeners.set(key, [...(listeners.get(key) ?? []), handler]); },
     setPointerCapture(id) { captures.set(id, this); },
     hasPointerCapture(id) { return captures.get(id) === this; },
     releasePointerCapture(id) { captures.delete(id); },
-    blur() {},
+    getBoundingClientRect() { return { left: 0, top: 0, width: 390, height: 844 }; },
+    blur() {}, matches: () => false, closest: () => null, offsetWidth: 120,
   });
-  const scene = node('scene'), boost = node('boost'), drift = node('drift');
+  const scene = node('scene'), target = node('target'), boost = node('boost'), drift = node('drift');
   const previous = ['window', 'document'].map(key => [key, Object.getOwnPropertyDescriptor(globalThis, key)]);
   t.after(() => { for (const [key, descriptor] of previous) { if (descriptor) Object.defineProperty(globalThis, key, descriptor); else delete globalThis[key]; } });
-  globalThis.window = node('window');
+  globalThis.window = Object.assign(node('window'), { innerWidth: 390, innerHeight: 844 });
   globalThis.document = {
     body: { dataset: {} },
     querySelector(selector) { return { '#touch-stick': element, '#scene': scene, '[data-drive-button="boost"]': boost, '[data-drive-button="handbrake"]': drift }[selector] ?? null; },
   };
   const input = new Input(action => actions.push(action));
-  const pointer = id => ({ pointerId: id, preventDefault() {} });
-  return { input, captures, actions, pointer, event: (name, event = {}) => { for (const handler of listeners.get(name) ?? []) handler(event); } };
+  const pointer = (id, x = 0, y = 0, pointerType = 'touch') => ({ pointerId: id, clientX: x, clientY: y, pointerType, preventDefault() {} });
+  const key = (code, more) => ({ code, target, preventDefault() {}, ...more });
+  const looked = [], stick = input.touchStick;
+  stick.available = () => true; stick.lookable = () => true; stick.onLook = (x, y) => looked.push([x, y]);
+  return { input, stick, looked, captures, actions, pointer, key, event: (name, event = {}) => { for (const handler of listeners.get(name) ?? []) handler(event); } };
 }
 
 test('rotating the viewport releases HUD holds and captures before another gesture', t => {
@@ -53,4 +57,68 @@ test('releasing one of two fingers on a HUD button keeps the other hold', t => {
   assert.equal(f.input.state.boost, true);
   f.event('boost:lostpointercapture', f.pointer(2));
   assert.equal(f.input.state.boost, false);
+});
+
+const near = (a, b, message) => assert.ok(Math.abs(a - b) < 1e-9, message ?? `${a} against ${b}`);
+const TURN = 1.2 * Math.PI / 390;
+
+test('a finger dragged off a held drive button looks round, and the button stays held', t => {
+  const f = fixture(t), { stick, looked } = f;
+  f.event('boost:pointerdown', f.pointer(1, 340, 780)); f.event('boost:pointermove', f.pointer(1, 340, 770));
+  assert.equal(looked.length, 0, 'a thumb resting there turns nothing'); assert.equal(stick.lookPointer, null);
+  f.event('boost:pointermove', f.pointer(1, 310, 780));
+  assert.equal(stick.lookPointer, 1); assert.equal(f.input.state.boost, true);
+  assert.deepEqual(looked[0], [0, 0]); near(looked[1][0], -18 * TURN, 'the first 12 px are not a jump'); near(looked[1][1], 0);
+  f.event('boost:pointermove', f.pointer(1, 310, 760));
+  near(looked[2][0], 0); near(looked[2][1], -20 * TURN * .7);
+  assert.equal(stick.pointer, null, 'and drives nothing'); assert.equal(f.input.state.touchStick, null);
+  f.event('boost:pointerup', f.pointer(1, 310, 760));
+  assert.equal(stick.lookPointer, null); assert.equal(f.input.state.boost, false);
+});
+
+test('a drag off a drive button waits for a view that turns, and for a finger on the scene', t => {
+  const f = fixture(t), { stick, looked } = f;
+  stick.lookable = () => false;
+  f.event('drift:pointerdown', f.pointer(1, 250, 780)); f.event('drift:pointermove', f.pointer(1, 150, 780));
+  assert.equal(looked.length, 0); assert.equal(f.input.state.handbrake, true);
+  stick.lookable = () => true;
+  f.event('drift:pointermove', f.pointer(1, 145, 780));
+  assert.equal(looked.length, 0, 'what was dragged overhead is not made up for');
+  f.event('drift:pointermove', f.pointer(1, 125, 780)); assert.equal(stick.lookPointer, 1);
+  f.event('boost:pointerdown', f.pointer(2, 340, 780)); f.event('boost:pointermove', f.pointer(2, 300, 780));
+  assert.equal(stick.lookPointer, 1, 'one button finger at a time');
+  f.event('scene:pointerdown', f.pointer(3, 300, 400));
+  const before = looked.length; f.event('drift:pointermove', f.pointer(1, 60, 780));
+  assert.equal(looked.length, before); assert.equal(stick.lookPointer, 3);
+  f.event('scene:pointerup', f.pointer(3, 300, 400)); f.event('drift:pointermove', f.pointer(1, 55, 780));
+  assert.equal(looked.length, before, 'and it starts over once that finger lifts');
+  f.event('boost:pointerdown', f.pointer(9, 340, 780, 'mouse')); f.event('boost:pointermove', f.pointer(9, 200, 780, 'mouse'));
+  assert.equal(looked.length, before, 'a mouse has a look of its own');
+});
+
+test('pause, resize and a new view end a look from a drive button', t => {
+  const f = fixture(t), { stick, looked } = f;
+  let id = 0;
+  for (const [end, holds] of [[() => f.input.clear(), false], [() => f.event('window:resize'), false], [() => stick.releaseLook(), true]]) {
+    f.event('boost:pointerdown', f.pointer(++id, 340, 780)); f.event('boost:pointermove', f.pointer(id, 300, 780));
+    assert.equal(stick.lookPointer, id); end();
+    assert.equal(stick.lookPointer, null); assert.equal(f.input.state.boost, holds);
+    const before = looked.length; f.event('boost:pointermove', f.pointer(id, 292, 780));
+    assert.equal(looked.length, before);
+  }
+});
+
+test('C looks behind while it is held, along with whatever drives, and G alone opens the garage', t => {
+  const f = fixture(t), { input, stick } = f;
+  assert.equal(input.state.lookBehind, false);
+  f.event('scene:pointerdown', f.pointer(1, 60, 600)); f.event('scene:pointermove', f.pointer(1, 60, 560));
+  f.event('window:keydown', f.key('KeyC'));
+  assert.equal(input.state.lookBehind, true); assert.equal(input.state.lookBehind, true);
+  assert.equal(stick.pointer, 1, 'the stick keeps its thumb'); assert.ok(input.state.touchStick.y > 0);
+  f.event('window:keyup', f.key('KeyC')); assert.equal(input.state.lookBehind, false);
+  f.event('window:keydown', f.key('KeyC', { ctrlKey: true })); assert.equal(input.state.lookBehind, false, 'copying is not looking');
+  assert.ok(!f.actions.includes('car'));
+  f.event('window:keydown', f.key('KeyG')); assert.equal(f.actions.at(-1), 'car');
+  input.gamepad.state = { lookBehind: true }; assert.equal(input.state.lookBehind, true);
+  input.xrActive = true; assert.equal(input.state.lookBehind, false);
 });

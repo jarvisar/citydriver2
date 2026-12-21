@@ -1,4 +1,5 @@
 import { KonamiCode } from './konami-code.js';
+import { lookStick, roundStick } from './stick-look.js';
 
 const CODE_BUTTONS = { 12: 'ArrowUp', 13: 'ArrowDown', 14: 'ArrowLeft', 15: 'ArrowRight', 1: 'KeyB', 0: 'KeyA' };
 const deadzone = (value = 0, threshold = .12) => Math.abs(value) <= threshold ? 0 : Math.sign(value) * Math.min(1, (Math.abs(value) - threshold) / (1 - threshold));
@@ -12,20 +13,26 @@ const buttonValue = (pad, index) => {
 //
 // The layout follows the driving games people know (Need for Speed Heat,
 // Burnout Paradise, GTA V): RT / LT gas and brake, A boost, X drift, Y gets
-// in and out, B changes the camera, the right stick looks round. The
-// shoulders do what Space and Shift do on the keyboard, in everything:
-// LB drifts, climbs and jumps, RB boosts, descends and sprints. The D-pad
+// in and out, B changes the camera. The right stick looks round, in
+// everything and nothing else; pressed in and held it looks behind, and
+// clicked it brings the view back ahead. The shoulders do what Space and
+// Shift do on the keyboard, in everything: LB drifts, climbs and jumps, RB
+// boosts, descends and sprints. The left stick flies as well as steers (see
+// flyingStick). The D-pad
 // has the rest: Down resets the car, Up autodrive, left and right the
 // camera's distance. View is the city map and Menu pauses.
+// A click of the right stick held longer than this (ms) looks behind
+const CLICK = 160;
+
 export class GamepadInput {
-  constructor(onAction, onConnection, getGamepads = () => navigator.getGamepads?.() ?? [], onKonami = () => {}) {
+  constructor(onAction, onConnection, getGamepads = () => navigator.getGamepads?.() ?? [], onKonami = () => {}, clock = () => performance.now()) {
     this.onAction = onAction; this.onConnection = onConnection; this.getGamepads = getGamepads;
     this.index = null; this.connected = false; this.state = {}; this.scroll = 0;
-    this.previousButtons = []; this.requireNeutral = false;
+    this.previousButtons = []; this.requireNeutral = false; this.clock = clock; this.clicked = null; this.look = { x: 0, y: 0 }; this.walk = { x: 0, y: 0 };
     this.konami = new KonamiCode(); this.onKonami = onKonami;
   }
   clear({ preserveKonami = false } = {}) {
-    this.state = {}; this.requireNeutral = true;
+    this.state = {}; this.requireNeutral = true; this.clicked = null;
     if (!preserveKonami) this.konami.reset();
   }
   // A rumble on the pad in use, if it has motors: `strong` and `weak` 0 to 1,
@@ -63,7 +70,9 @@ export class GamepadInput {
     buttons[19] = (pad.axes[1] ?? 0) < -.5;
     buttons[20] = (pad.axes[1] ?? 0) > .5;
     const pressed = index => buttons[index] && !this.previousButtons[index];
-    const steer = deadzone(pad.axes[0]), rise = -deadzone(pad.axes[3], .2);
+    const steer = deadzone(pad.axes[0]), look = lookStick(pad.axes[2], pad.axes[3], this.look), walk = roundStick(pad.axes[0], pad.axes[1], .12, this.walk);
+    const now = this.clock(), unclicked = this.previousButtons[11] && !buttons[11] && this.clicked !== null && now - this.clicked <= CLICK;
+    if (pressed(11)) this.clicked = now; else if (!buttons[11]) this.clicked = null;
     const state = {
       forward: deadzone(buttonValue(pad, 7), .08),
       brake: deadzone(buttonValue(pad, 6), .08),
@@ -72,14 +81,13 @@ export class GamepadInput {
       // A / Cross boosts and X / Square drifts, or R1 / RB and L1 / LB
       boost: Math.max(buttonValue(pad, 0), buttonValue(pad, 5)),
       handbrake: Math.max(buttonValue(pad, 2), buttonValue(pad, 4)),
-      // The helicopter and the plane climb and descend on the right stick, or
-      // L1 / LB and R1 / RB: up on the button that jumps on foot, as Space is
-      climb: Math.max(rise, buttonValue(pad, 4), 0),
-      descend: Math.max(-rise, buttonValue(pad, 5), 0),
+      // The helicopter and the plane climb and descend on L1 / LB and R1 /
+      // RB: up on the button that jumps on foot, as Space is
+      climb: buttonValue(pad, 4), descend: buttonValue(pad, 5),
       // On foot the left stick walks, the right looks round, A / Cross or
       // L1 / LB jumps and RT / R2 or R1 / RB sprints (see walkingInput)
-      moveX: steer, moveY: -deadzone(pad.axes[1]),
-      lookX: deadzone(pad.axes[2], .2), lookY: deadzone(pad.axes[3], .2),
+      moveX: walk.x, moveY: -walk.y,
+      lookX: look.x, lookY: look.y, lookBehind: this.clicked !== null && now - this.clicked > CLICK ? 1 : 0,
       jump: Math.max(buttonValue(pad, 0), buttonValue(pad, 4)),
       sprint: Math.max(deadzone(buttonValue(pad, 7), .08), buttonValue(pad, 5)),
     };
@@ -111,7 +119,7 @@ export class GamepadInput {
     // fire once and Start can resume the game without a keyboard or touchscreen.
     this.state = paused ? {} : state;
     const pause = pressed(9), view = pressed(1), use = pressed(3), nextJourney = pressed(5);
-    const map = pressed(8), recenter = pressed(11), reset = pressed(13);
+    const map = pressed(8), recenter = paused ? pressed(11) : unclicked, reset = pressed(13);
     const back = pressed(1), confirm = pressed(0), autodrive = pressed(12);
     const zoomIn = pressed(14), zoomOut = pressed(15);
     const previous = zoomIn || pressed(17), next = zoomOut || pressed(18);

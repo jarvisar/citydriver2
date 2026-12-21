@@ -1,41 +1,65 @@
 import * as THREE from 'three';
 
+// Where the view can be turned, this much of the scene, from its left, drives
+// and the rest looks round. An overhead view is all drive stick.
+const DRIVE_SIDE = .45;
+// Radians a drag across the shorter side of the screen turns the view, and the share of that it tilts it
+const TURN = 1.2 * Math.PI, TILT = .7;
+// Overhead, two fingers landing this close together (ms) pinch
+const PINCH_TIME = 250;
+// Fingers closer than this (px) are too close to zoom by
+const PINCH_MIN = 20;
+// How far (px) a finger drags off where it pressed a drive button before it looks round
+const BUTTON_SLOP = 12;
+
 // The stick stays hidden until a thumb lands on the scene, then anchors right
 // there: the knob follows the thumb up to the rim and lifting hides it again.
-// A second thumb drags the camera. Each role lasts until that finger lifts;
-// releasing movement never promotes the look finger into driving.
+// A finger on the other side drags the camera, and two of them pinch to zoom.
+// Each role lasts until that finger lifts; releasing movement never promotes
+// the look finger into driving.
 export class TouchStick {
   constructor(element, onDrive, zone) {
     this.element = element; this.onDrive = onDrive; this.zone = zone;
     this.pointer = null; this.engaged = false; this.vector = { x: 0, y: 0 };
-    this.lookPointer = null; this.lookable = () => false; this.onLook = () => {};
+    // The fingers on the view, where each was last, and whether they turn it (overhead they only pinch)
+    this.fingers = new Map(); this.turns = false; this.buttonPointer = null;
+    this.lookable = () => false; this.onLook = () => {}; this.onZoom = () => {};
     zone.addEventListener('pointerdown', event => this.start(event));
     zone.addEventListener('pointermove', event => this.move(event));
     for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) zone.addEventListener(type, event => {
       if (event.pointerId === this.pointer) this.release();
-      if (event.pointerId === this.lookPointer) this.releaseLook();
+      this.fingers.delete(event.pointerId);
     });
     window.addEventListener('resize', () => { this.release(); this.releaseLook(); });
   }
+  // The finger turning the view, if any: one on the scene, or one dragged off a drive button
+  get lookPointer() { return !this.fingers.size ? this.buttonPointer : this.turns ? this.fingers.keys().next().value : null; }
   // Only while the touch controls are on screen: not in menus, pauses or with a controller.
   available() {
     const controls = this.element.parentElement, style = getComputedStyle(controls);
     return style.display !== 'none' && style.visibility === 'visible' && !controls.closest('[inert]');
   }
   start(event) {
-    if (event.pointerType === 'mouse' || event.pointerId === this.lookPointer || !this.available()) return;
-    if (this.pointer !== null) {
-      if (this.lookPointer !== null || !this.lookable()) return;
-      event.preventDefault();
-      this.lookPointer = event.pointerId; this.lookX = event.clientX; this.lookY = event.clientY;
-      this.lookScale = Math.PI / Math.max(320, Math.min(window.innerWidth, window.innerHeight));
-      this.zone.setPointerCapture(event.pointerId);
-      this.onLook(0, 0);
+    if (event.pointerType === 'mouse' || event.pointerId === this.pointer || this.fingers.has(event.pointerId) || !this.available()) return;
+    const turns = this.lookable();
+    if (this.fingers.size && this.turns !== turns) this.releaseLook();
+    let looks;
+    if (turns) {
+      const box = this.zone.getBoundingClientRect();
+      looks = event.clientX >= box.left + box.width * DRIVE_SIDE;
+    // (a finger left from a pinch waits for another, and never drives)
+    } else looks = this.fingers.size > 0 || this.pointer !== null && !this.dragged && event.timeStamp - this.landed <= PINCH_TIME;
+    if (looks ? this.fingers.size > 1 : this.pointer !== null) return;
+    event.preventDefault();
+    this.zone.setPointerCapture(event.pointerId);
+    if (looks) {
+      if (!turns && this.pointer !== null) { this.fingers.set(this.pointer, this.at); this.pointer = null; this.release(); }
+      this.turns = turns; this.fingers.set(event.pointerId, { x: event.clientX, y: event.clientY });
+      if (turns) this.startLook();
       return;
     }
-    event.preventDefault();
-    this.pointer = event.pointerId; this.origin = { x: event.clientX, y: event.clientY };
-    this.zone.setPointerCapture(event.pointerId);
+    this.pointer = event.pointerId; this.origin = { x: event.clientX, y: event.clientY }; this.at = { ...this.origin };
+    this.landed = event.timeStamp; this.dragged = false;
     const style = this.element.style;
     style.left = `${event.clientX}px`; style.top = `${event.clientY}px`;
     style.setProperty('--stick-x', '0px'); style.setProperty('--stick-y', '0px');
@@ -43,15 +67,19 @@ export class TouchStick {
     this.radius = this.element.offsetWidth * .3;
   }
   move(event) {
-    if (event.pointerId === this.lookPointer) {
-      if (!this.lookable() || !this.available()) { this.releaseLook(); return; }
+    const finger = this.fingers.get(event.pointerId);
+    if (finger) {
+      if (this.lookable() !== this.turns || !this.available()) { this.releaseLook(); return; }
       event.preventDefault();
-      this.onLook((event.clientX - this.lookX) * this.lookScale, (event.clientY - this.lookY) * this.lookScale);
-      this.lookX = event.clientX; this.lookY = event.clientY;
+      const pinching = this.fingers.size > 1, spread = pinching && this.spread(), dx = event.clientX - finger.x, dy = event.clientY - finger.y;
+      finger.x = event.clientX; finger.y = event.clientY;
+      if (pinching) this.onZoom(spread / this.spread());
+      else if (this.turns) this.turn(dx, dy);
       return;
     }
     if (event.pointerId !== this.pointer) return;
     event.preventDefault();
+    this.at.x = event.clientX; this.at.y = event.clientY;
     const x = (event.clientX - this.origin.x) / this.radius, y = (this.origin.y - event.clientY) / this.radius;
     const length = Math.hypot(x, y), amount = Math.min(1, length);
     const strength = amount <= .12 ? 0 : (amount - .12) / .88;
@@ -59,16 +87,45 @@ export class TouchStick {
     this.element.style.setProperty('--stick-x', `${length ? x / length * amount * this.radius : 0}px`);
     this.element.style.setProperty('--stick-y', `${length ? -y / length * amount * this.radius : 0}px`);
     // A tap is not a drive: only a drag past the dead zone takes control.
-    if (strength) { this.engaged = true; this.onDrive(); }
+    if (strength) { this.dragged = this.engaged = true; this.onDrive(); }
   }
+  startLook() {
+    this.lookScale = TURN / Math.max(320, Math.min(window.innerWidth, window.innerHeight));
+    this.onLook(0, 0);
+  }
+  turn(dx, dy) { this.onLook(dx * this.lookScale, dy * this.lookScale * TILT); }
+  spread() {
+    const [a, b] = this.fingers.values();
+    return Math.max(PINCH_MIN, Math.hypot(a.x - b.x, a.y - b.y));
+  }
+  // A finger holding a drive button (see Input) turns the view as well, once
+  // it drags: the thumb that boosts is the one that looks. `held` is where it
+  // was last. A finger on the scene goes first.
+  dragButton(held, event) {
+    if (event.pointerType === 'mouse') return;
+    let dx = event.clientX - held.x, dy = event.clientY - held.y;
+    const id = event.pointerId, looks = this.lookable() && !this.fingers.size && (this.buttonPointer ?? id) === id;
+    if (looks && this.buttonPointer === null) {
+      const length = Math.hypot(dx, dy);
+      if (length <= BUTTON_SLOP) return;
+      // (only what is past the slop turns it)
+      dx *= 1 - BUTTON_SLOP / length; dy *= 1 - BUTTON_SLOP / length;
+      this.buttonPointer = id; this.startLook();
+    } else if (!looks) this.liftButton(id);
+    held.x = event.clientX; held.y = event.clientY;
+    if (looks) this.turn(dx, dy);
+  }
+  liftButton(id) { if (this.buttonPointer === id) this.buttonPointer = null; }
   release() {
     const pointer = this.pointer; this.pointer = null; this.vector = { x: 0, y: 0 };
     this.element.classList.remove('active');
     if (pointer !== null && this.zone.hasPointerCapture(pointer)) this.zone.releasePointerCapture(pointer);
   }
   releaseLook() {
-    const pointer = this.lookPointer; this.lookPointer = null;
-    if (pointer !== null && this.zone.hasPointerCapture(pointer)) this.zone.releasePointerCapture(pointer);
+    this.buttonPointer = null;
+    if (!this.fingers.size) return;
+    const pointers = [...this.fingers.keys()]; this.fingers.clear();
+    for (const pointer of pointers) if (this.zone.hasPointerCapture(pointer)) this.zone.releasePointerCapture(pointer);
   }
   clear() { if (this.engaged || this.pointer !== null) this.release(); this.releaseLook(); this.engaged = false; }
 }

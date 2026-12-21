@@ -94,7 +94,7 @@ test('stick deadzone and analog triggers, and only the triggers drive', () => {
 
 test('shortcuts fire once per press and Start works while paused', () => {
   const { input, device, actions } = fixture();
-  for (const [index, action] of [[9, 'pause'], [1, 'view'], [3, 'use'], [5, 'nextJourney'], [8, 'map'], [13, 'reset'], [11, 'recenter'], [14, 'zoomIn'], [15, 'zoomOut']]) {
+  for (const [index, action] of [[9, 'pause'], [1, 'view'], [3, 'use'], [5, 'nextJourney'], [8, 'map'], [13, 'reset'], [14, 'zoomIn'], [15, 'zoomOut']]) {
     hold(device, index); input.update(); input.update(); input.update();
     assert.equal(actions.filter(item => item === action).length, 1);
     hold(device, index, 0); input.update();
@@ -104,7 +104,19 @@ test('shortcuts fire once per press and Start works while paused', () => {
   hold(device, 9, 0); hold(device, 7); input.update({ paused: true });
   assert.deepEqual(input.state, {}); assert.equal(actions.includes('drive'), false);
   hold(device, 11); input.update({ paused: true }); input.update({ paused: true });
-  assert.equal(actions.filter(item => item === 'recenter').length, 2, 'R3 recenters once while paused');
+  assert.equal(actions.filter(item => item === 'recenter').length, 1, 'R3 recenters once while paused');
+});
+
+test('a click of R3 recenters, and holding it looks behind until it is let go', () => {
+  const { input, device, actions } = fixture(); let now = 0; input.clock = () => now;
+  const frames = (seconds, each = () => {}) => { for (let i = 0; i < seconds * 60; i++) { now += 1000 / 60; input.update(); each(input.state.lookBehind); } };
+  frames(.1); hold(device, 11); frames(.1, behind => assert.equal(behind, 0)); assert.deepEqual(actions, []);
+  hold(device, 11, 0); frames(.1); assert.deepEqual(actions, ['recenter']);
+  hold(device, 11); frames(.2); assert.equal(input.state.lookBehind, 1);
+  frames(3, behind => assert.equal(behind, 1)); hold(device, 11, 0); frames(.1);
+  assert.equal(input.state.lookBehind, 0); assert.deepEqual(actions, ['recenter'], 'and is no click');
+  // Paused with it held in, neither is left over
+  hold(device, 11); frames(.05); input.clear(); hold(device, 11, 0); frames(.1); assert.deepEqual(actions, ['recenter']); assert.equal(input.state.lookBehind, 0);
 });
 
 test('scene shortcut works paused and consumes presses made in a modal', () => {
