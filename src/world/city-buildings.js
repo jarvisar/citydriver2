@@ -747,7 +747,7 @@ function frontGarden(c, b, ring, primary, random, runs = []) {
         if (civic) c.box(x, G + height / 2, y, to - from, height, depth, colour, 'solid', yaw);
         else buildHedge(c.bodies, x, G, y, to - from, height, depth, colour, yaw);
         if (civic) c.box(x, G + height + .04, y, to - from + .06, .08, depth + .1, '#e0d6bf', 'solid', yaw);
-        c.rigid(x, y, () => c.solid(x, y, to - from, depth), itemFrame(c.start + y, c.east + x, yaw));
+        c.rigid(x, y, () => { const solid = c.solid(x, y, to - from, depth); if (solid) solid.tall = height + .12; }, itemFrame(c.start + y, c.east + x, yaw));
       }
       from = Math.max(from, cut.along + cut.half);
     }

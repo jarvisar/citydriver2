@@ -57,12 +57,25 @@ const SWEEP = .18, SWEEP_MOST = .6;
 // car: see sightLine).
 export const NEAR = .5;
 const FIGURES = 2.1;
+// High up it goes out to AIR_NEAR. Streets are layers a few centimeters thick,
+// and looked down on they are only that far apart in depth, where from a car
+// they are seen edge-on: at .7 m the paint, pavements and lawns of the city
+// below still flickered. No further: rain falls from 1.3 m off the lens, all
+// of it from 3.2 (CLEAR in precipitation.js). BULK is how far whatever flies
+// reaches from the pivot, rotor, wings or parachute.
+const AIR_NEAR = 3, BULK = 5.5;
+export const airNear = dip => .1 + dip * (AIR_NEAR - .1);
+// How far off the near plane's corners are, for each meter it is
+export function cornerReach(camera) {
+  const slope = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2);
+  return Math.hypot(1, slope, slope * camera.aspect);
+}
 // The most a lens's near plane can be, up to `wanted`: its corners stay
 // within `room` of the lens in any direction, and within `below` and `above`
 // straight down and up
 export function nearPlane(camera, wanted, room, below = Infinity, above = Infinity) {
-  const slope = Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2), upright = Math.hypot(1, slope);
-  return Math.max(.1, Math.min(wanted, room / Math.hypot(upright, slope * camera.aspect), Math.min(below, above) / upright));
+  const upright = Math.hypot(1, Math.tan(THREE.MathUtils.degToRad(camera.fov) / 2));
+  return Math.max(.1, Math.min(wanted, room / cornerReach(camera), Math.min(below, above) / upright));
 }
 // (a drop is taken at once; a rise under 2 cm is not worth a new projection)
 export function setNear(camera, near) {
@@ -329,10 +342,12 @@ export class ThirdPersonCamera {
     const floor = (this.ground?.(this.camera.position.x, this.camera.position.z) ?? -Infinity) + GROUND_CLEAR;
     // Zoomed out or flying, give thin road and paving layers more depth precision.
     // Fit after collision/ground clamps so a wall pulling us in cannot clip the car:
-    // the corners reach no further than a tenth of the way to the pivot.
+    // the corners reach no further than a tenth of the way to the pivot, or in
+    // the air half the way to whatever is flying.
     const near = this.clearance && lid == null ? NEAR : .1;
-    const wantedNear = Math.max(near, .1 + (this.dip < .005 ? 0 : this.dip * .9) + Math.max(0, this.zoom - 1) * .5);
-    const space = Math.min(wantedNear > .1 ? this.clearance?.(this.camera.position) ?? Infinity : Infinity, this.camera.position.distanceTo(this.pivot) * .1);
+    const high = this.dip >= .005, wantedNear = Math.max(near, airNear(high ? this.dip : 0) + Math.max(0, this.zoom - 1) * .5);
+    const away = this.camera.position.distanceTo(this.pivot), clear = Math.max(away * .1, high ? (away - BULK) * .5 : 0);
+    const space = Math.min(wantedNear > .1 ? this.clearance?.(this.camera.position, Math.max(1, wantedNear * cornerReach(this.camera))) ?? Infinity : Infinity, clear);
     const height = this.camera.position.y - floor + GROUND_CLEAR, below = Math.min(height * .5, own ? height - FIGURES : Infinity);
     setNear(this.camera, nearPlane(this.camera, wantedNear, space, below, lid != null ? (lid - this.camera.position.y) * .5 : Infinity));
     this.camera.updateMatrixWorld();

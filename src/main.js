@@ -32,7 +32,7 @@ import { CityWeather } from './world/city-weather.js';
 import { NAMED_HOURS, clockText, partOfDay } from './world/city-time.js';
 import { loadSky, saveSky } from './sky-settings.js';
 import { NightLighting } from './night-lighting.js';
-import { LooseProps } from './loose-props.js';
+import { LooseProps, solidTop } from './loose-props.js';
 import { cityDistrict, citySoundscape, cityHeight, nearestLanePose, journeyStart, lanePose, roadAt, surfaceAt, waterAt } from './world/city-route.js';
 import { CITY } from './world/city.js';
 import { signSheet } from './world/city-signs.js';
@@ -196,9 +196,9 @@ async function boot() {
     seen.holds = (point, cars) => sight.holds(point, cars);
     rendering.setSightLine(seen);
     rendering.setGround((x, z) => cityHeight(world.origin - z, x), (x, z) => Boolean(vehicle.route.under?.(world.origin - z, x)));
-    rendering.setCameraClearance(point => Math.max(.1, Math.min(
+    rendering.setCameraClearance((point, reach) => Math.max(.1, Math.min(
       (point.y - cityHeight(world.origin - point.z, point.x)) * .5,
-      cameraClearance(world.chunks.values(), point, world.origin))));
+      cameraClearance(world.chunks.values(), point, world.origin, reach, solidTop))));
     let skyStorage; try { skyStorage = localStorage; } catch { /* Optional storage. */ }
     const weather = new CityWeather(scene, loadSky(skyStorage));
     let changingJourney = true, journeyWasPaused = false;

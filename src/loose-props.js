@@ -195,6 +195,16 @@ export function propTop(collider) {
   }
   return prop.top;
 }
+// How high anything solid stands, for a camera over it (see cameraClearance).
+// `tall` is a hedge's or a wall's own height. The other heavy pieces have
+// none told, and none is drawn over FIRM m tall.
+const FIRM = 36;
+export function solidTop(solid) {
+  if (solid.top !== undefined) return solid.ridge ?? solid.top;
+  if (solid.base !== undefined) return solid.base + (solid.height ?? 1.2);
+  if (solid.prop) return propTop(solid);
+  return PAVEMENT_LEVEL + (solid.parked ? solid.parked.height ?? 2 : solid.tall ?? FIRM);
+}
 // Models with the same corners (a tree's greens, a stall's awnings, a flag's
 // colors) stand on one shape: `forms` has each by a hash of its corners,
 // which are then compared

@@ -258,8 +258,6 @@ export function sceneryContacts(box, chunks, visit) {
 const CLEAR = 2.2, CLOSE = .5, SPREAD = .22, FOOT = .22;
 // The least room a lens can do with, a moment, on its way in (see CameraSight.holds)
 const WALL = .2;
-// Room for a camera's near plane in any look direction. Keep the same allowance
-// for eaves and awnings as the chase sight line, including above a roof.
 // Whether something reaching up to `top` goes under a solid that has an
 // underside: the wall over an archway (`under`, the height it starts at)
 export const passesUnder = (solid, top) => solid.under !== undefined && top <= solid.under;
@@ -271,8 +269,14 @@ export function lidOver(chunks, car, head) {
   sceneryContacts(() => car, chunks, (contact, solid) => { if (solid.under >= head - .01) lid = Math.min(lid, solid.under); });
   return lid;
 }
-export function cameraClearance(chunks, point, origin = 0) {
-  const radius = 1 + CLEAR, circle = { x: point.x, z: point.z - origin, radius };
+// Room for a camera's near plane in any look direction, up to `reach` m. Keep
+// the same allowance for eaves and awnings as the chase sight line, including
+// above a roof. `topOf` says how high a solid stands (see solidTop in
+// loose-props.js): without it only buildings end anywhere, and a lamp post
+// 70 m under a helicopter brought its near plane in to .1 m.
+const roofOf = solid => solid.ridge ?? solid.top ?? Infinity;
+export function cameraClearance(chunks, point, origin = 0, reach = 1, topOf = roofOf) {
+  const radius = reach + CLEAR, circle = { x: point.x, z: point.z - origin, radius };
   let room = radius;
   for (const chunk of chunks) {
     const bounds = chunk?.collisionBounds;
@@ -280,8 +284,9 @@ export function cameraClearance(chunks, point, origin = 0) {
       || circle.z + radius < bounds.minZ || circle.z - radius > bounds.maxZ) continue;
     for (const solid of chunk.features.colliders) {
       if (solid.shape) continue;
-      const above = Math.max(0, point.y - (solid.ridge ?? solid.top ?? Infinity), (solid.under ?? -Infinity) - point.y);
-      if (above >= room || Math.abs(circle.x - solid.x) > solid.reach + radius || Math.abs(circle.z - solid.z) > solid.reach + radius) continue;
+      if (Math.abs(circle.x - solid.x) > solid.reach + radius || Math.abs(circle.z - solid.z) > solid.reach + radius) continue;
+      const above = Math.max(0, point.y - topOf(solid), (solid.under ?? -Infinity) - point.y);
+      if (above >= room) continue;
       const contact = circleContact(circle, solid);
       if (contact) room = Math.min(room, Math.hypot(Math.max(0, radius - contact.depth), above));
     }

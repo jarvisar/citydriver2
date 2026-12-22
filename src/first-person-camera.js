@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { Handoff, NEAR, nearPlane, setNear } from './third-person-camera.js';
+import { Handoff, NEAR, airNear, cornerReach, nearPlane, setNear } from './third-person-camera.js';
 import { Gaze, wrap } from './camera-gaze.js';
 
 // The player looks round through their own eyes too (see Gaze). In a car that
@@ -86,8 +86,8 @@ export class FirstPersonCamera {
     // into whatever the car was touching.
     const dip = THREE.MathUtils.clamp(car.userData.chaseDip ?? 0, 0, 1), lid = car.userData.lid;
     const rest = this.clearance && lid == null && !own ? nearPlane(this.camera, NEAR, car.userData.eyeRoom ?? Infinity) : .1;
-    const wanted = Math.max(rest, .1 + dip * .9);
-    const room = wanted > .1 ? this.clearance?.(this.camera.position) ?? .1 : .1;
+    const wanted = Math.max(rest, airNear(dip));
+    const room = wanted > .1 ? this.clearance?.(this.camera.position, Math.max(1, wanted * cornerReach(this.camera))) ?? .1 : .1;
     setNear(this.camera, nearPlane(this.camera, wanted, room, Infinity, lid == null ? Infinity : (lid - this.camera.position.y) * .5));
     this.camera.updateMatrixWorld();
   }

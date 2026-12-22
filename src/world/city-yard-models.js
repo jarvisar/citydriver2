@@ -256,10 +256,14 @@ const BUILD = {
   },
 };
 
+// Nothing in a yard stands over YARD_TALL m, for a camera flying over it (see solidTop in loose-props.js)
+const YARD_TALL = 4;
 // One piece of a yard, stood up in the cell it is in
 export function buildYardPiece(c, piece) {
   const move = q => ({ x: q.x - c.east, y: q.y - c.start }), local = { ...piece, ...move(piece) };
   for (const key of ['from', 'to']) if (piece[key]) local[key] = move(piece[key]);
   if (piece.outline) local.outline = piece.outline.map(move);
+  const { colliders } = c.features, from = colliders.length;
   c.structure(local.x, local.y, () => BUILD[piece.model](c, local));
+  for (let i = from; i < colliders.length; i++) if (colliders[i].top === undefined) colliders[i].tall = YARD_TALL;
 }

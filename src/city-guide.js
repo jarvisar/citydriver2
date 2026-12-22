@@ -3,9 +3,9 @@ import { CITY_PLACES, PLACE_TYPES } from './world/city-places.js';
 import { CityExploration, cityPlaces } from './city-exploration.js';
 import { taxiRoute, STOP_RADIUS } from './taxi-run.js';
 import { goalProgress } from './taxi-goals.js';
-import { contractProgress } from './demolition-run.js';
+import { contractProgress, CONTRACT_SECONDS } from './demolition-run.js';
 import { starText } from './jump-book.js';
-import { $, attribute, hide } from './hud-dom.js';
+import { $, attribute, hide, text } from './hud-dom.js';
 import { pressOnRelease } from './touch-stick.js';
 
 const MAP_SCALE = .36, SMALL_MAP = 180, MAP_KEY = 'citydriver-street-map';
@@ -50,7 +50,7 @@ export class CityGuide {
     $('city-map-toggle').setAttribute('aria-expanded', String(expanded));
     $('city-map-toggle').setAttribute('aria-label', expanded ? 'Hide map' : 'Show map');
     $('city-map-toggle').title = expanded ? 'Hide map (N)' : 'Show map (N)';
-    $('taxi-offer').hidden = !expanded || !(this.taxi?.running || this.demolition?.running) || !$('taxi-offer').textContent;
+    hide($('map-goal'), !expanded || !this.goal);
     // Draw immediately so opening the map never exposes an empty canvas.
     if (expanded) {
       this.shown = null;
@@ -126,18 +126,23 @@ export class CityGuide {
     if (this.taxi?.running) { this.updateTaxi(draw); return; }
     if (this.demolition?.running) { this.updateDemolition(draw); return; }
     attribute(this.canvas, 'title', 'Local street map');
-    hide($('taxi-offer'), true);
+    this.showGoal(null);
     attribute(this.canvas, 'aria-label', `Local street map. Your heading is up; the white arrow is ${vehicle.walker ? 'you' : 'your car'}. Colored dots are places you have found. Yellow cars are cabs and the orange one the demolition truck: get in one to work.${this.onFoot?.parked ? ' The car in a teal ring is your own, where you left it.' : ''}`);
     if (this.expanded && draw) this.draw(vehicle);
+  }
+  // The panel under the map: { label, text, reward, count, fraction }, or null for none
+  showGoal(goal) {
+    this.goal = goal; hide($('map-goal'), !this.expanded || !goal);
+    if (!goal) return;
+    text('map-goal-label', goal.label); text('map-goal-reward', goal.reward); text('map-goal-text', goal.text); text('map-goal-count', goal.count);
+    attribute($('map-goal-bar'), 'value', goal.fraction);
   }
   updateTaxi(draw = true) {
     const run = this.taxi, vehicle = this.position();
     // The map card keeps the next shift goal in view; the task card already
     // says everything else about the fare.
-    const goal = run.goals?.find(goal => !goal.done);
-    const offer = goal ? `Goal · ${goal.text} · ${goalProgress(goal, run.stats)} / ${goal.target}` : '';
-    if ($('taxi-offer').textContent !== offer) $('taxi-offer').textContent = offer;
-    hide($('taxi-offer'), !this.expanded || !offer);
+    const goal = run.goals?.find(goal => !goal.done), done = goal && goalProgress(goal, run.stats);
+    this.showGoal(goal ? { label: 'Shift goal', text: goal.text, reward: `+$${goal.bonus}`, count: `${done} / ${goal.target}`, fraction: done / goal.target } : null);
     attribute(this.canvas, 'title', run.status === 'pickup' ? 'Nearby passengers' : 'Route to the drop-off');
     attribute(this.canvas, 'aria-label', run.status === 'pickup'
       ? 'Local street map. Your heading is up; the white arrow is your car. Dots mark waiting passengers, red for short trips through orange and yellow to green for long ones; numbers show group size.'
@@ -149,9 +154,7 @@ export class CityGuide {
   // ask for (`targets`, set up in main.js)
   updateDemolition(draw = true) {
     const run = this.demolition, vehicle = this.position(), contract = run.contracts.find(each => !each.done);
-    const offer = contract ? `Contract · ${contract.text} · ${contractProgress(contract)}` : '';
-    if ($('taxi-offer').textContent !== offer) $('taxi-offer').textContent = offer;
-    hide($('taxi-offer'), !this.expanded || !offer);
+    this.showGoal(contract ? { label: 'Contract', text: contract.text, reward: `+${CONTRACT_SECONDS}s`, count: contractProgress(contract), fraction: contract.progress / contract.target } : null);
     attribute(this.canvas, 'title', 'Local street map');
     attribute(this.canvas, 'aria-label', 'Local street map. Your heading is up; the white arrow is your car. Orange dots mark what your contracts ask for.');
     if (this.expanded && draw) this.draw(vehicle);

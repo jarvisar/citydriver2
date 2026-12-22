@@ -200,7 +200,11 @@
       <aside id="city-guide" class="city-guide" aria-label="Street map">
         <div class="city-guide-header"><span>PLACES <b id="city-stamps" title="Kinds of place found">0 / 37</b></span><div class="city-guide-actions"><button type="button" id="city-map-open" aria-haspopup="dialog" title="City map (M / View / Share)"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2V6Zm6-2v14m6-12v14" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>City map</span></button><button type="button" id="city-map-toggle" aria-expanded="true" aria-controls="city-map" aria-label="Hide map" title="Hide map (N)"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 10 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div></div>
         <canvas id="city-map" width="208" height="144" role="img" aria-label="Local street map. Your heading is up; the white arrow is your car. Colored dots are places you have found."></canvas>
-        <p id="taxi-offer" hidden></p>
+        <div id="map-goal" class="map-goal" hidden>
+          <span id="map-goal-label" class="map-goal-label"></span><span id="map-goal-reward" class="map-goal-reward"></span>
+          <p id="map-goal-text"></p>
+          <progress id="map-goal-bar" max="1" value="0" aria-labelledby="map-goal-text"></progress><span id="map-goal-count" class="map-goal-count"></span>
+        </div>
       </aside>
       <p id="vr-error" role="status" hidden></p>
       <section id="welcome" class="welcome" aria-labelledby="menu-title">

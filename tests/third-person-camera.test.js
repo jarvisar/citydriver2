@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { sightLine, cameraClearance } from '../src/collision.js';
+import { solidTop } from '../src/loose-props.js';
 import { ThirdPersonCamera, NEAR } from '../src/third-person-camera.js';
 import { FirstPersonCamera } from '../src/first-person-camera.js';
 import { CAMERA_ZOOM_MIN } from '../src/camera-preferences.js';
@@ -279,7 +280,7 @@ test('zoomed-out cameras preserve depth separation for thin road details', () =>
     car.position.y = flying ? 124 : 24;
     car.userData.chaseDip = flying ? 1 : 0;
     rig.ground = () => 24; rig.resize(16 / 9); rig.update(car, 0);
-    assert.equal(rig.camera.near, flying ? 1 : .1);
+    assert.equal(rig.camera.near, flying ? 3 : .1);
     rig.zoomBy(6); rig.snap(); rig.look(0, .4); rig.update(car, 0);
     const camera = rig.camera, asphalt = new THREE.Vector3(0, 24, -200), patch = asphalt.clone();
     patch.y += .007;
@@ -290,8 +291,34 @@ test('zoomed-out cameras preserve depth separation for thin road details', () =>
     assert.ok(improved > depthSteps() * 3, 'zoom improves on the old flight-only precision');
     camera.near = near; camera.updateProjectionMatrix();
     rig.zoomBy(1 / 6); rig.snap(); rig.update(car, 0);
-    assert.equal(camera.near, flying ? 1 : .1, 'zooming back restores the close view');
+    assert.equal(camera.near, flying ? 3 : .1, 'zooming back restores the close view');
   }
+});
+
+test('flying high, the streets below keep their depth apart whatever stands in them', () => {
+  // Trees, lamps and hedges all the way along, and one tower
+  const colliders = [{ x: 9, z: -300, reach: 8, halfWidth: 5, halfLength: 5, heading: 0, top: 124 }];
+  for (let z = 0; z > -600; z -= 4) colliders.push({ x: 0, z, reach: .3, tall: 9 });
+  const chunks = [{ collisionBounds: { minX: -1, maxX: 20, minZ: -600, maxZ: 1 }, features: { colliders } }], layers = [];
+  for (const Rig of [ThirdPersonCamera, FirstPersonCamera]) {
+    const machine = new THREE.Object3D(), rig = new Rig(); machine.userData.chaseDip = 1; rig.resize(16 / 9); rig.ground = () => 24;
+    rig.clearance = (point, reach) => Math.max(.1, Math.min((point.y - 24) * .5, cameraClearance(chunks, point, 0, reach, solidTop)));
+    let least = Infinity, beside = Infinity;
+    for (let z = 0; z > -600; z -= 1) {
+      machine.position.set(0, 110, z); rig.update(machine, 1 / 60);
+      const { near, position } = rig.camera;
+      if (Math.abs(position.z + 300) < 20) beside = Math.min(beside, near); else least = Math.min(least, near);
+      if (z === -100) {
+        // (the asphalt 400 m off, and the line painted 12 mm over it where the same pixel sees that)
+        const asphalt = new THREE.Vector3(0, 24, position.z - 400), paint = position.clone().lerp(asphalt, (position.y - 24.012) / (position.y - 24));
+        const [under, over] = [asphalt, paint].map(p => (p.project(rig.camera).z * .5 + .5) * (2 ** 24 - 1));
+        layers.push(under - over);
+      }
+    }
+    assert.ok(Math.abs(least - 3) < 1e-9, `${Rig.name}: ${least}`);
+    assert.ok(beside < 3 && beside >= .1, `and it comes in beside a tower: ${beside}`);
+  }
+  assert.ok(layers.every(steps => steps > 8), `depth steps between paint and asphalt: ${layers}`);
 });
 
 test('camera depth precision respects sudden wall pull-ins, ground and bridge clearance', () => {
@@ -494,7 +521,7 @@ function street() {
   const building = { corners: [{ x: 4, z: -40 }, { x: 24, z: -40 }, { x: 24, z: 40 }, { x: 4, z: 40 }], x: 14, z: 0, reach: Math.hypot(10, 40), top: 18 };
   const chunks = [{ collisionBounds: { minX: -4, maxX: 24, minZ: -40, maxZ: 40 }, features: { colliders: [building, { x: -3.5, z: 6, reach: .19 }] } }];
   const ground = x => x < -8 ? .9 : 0;
-  const clearance = point => Math.max(.1, Math.min((point.y - ground(point.x)) * .5, cameraClearance(chunks, point)));
+  const clearance = (point, reach) => Math.max(.1, Math.min((point.y - ground(point.x)) * .5, cameraClearance(chunks, point, 0, reach)));
   return { ground, clearance, sight: (from, to) => sightLine(chunks, from, to) };
 }
 const fitted = (rig, scene) => Object.assign(rig, { ground: scene.ground, sight: scene.sight, clearance: scene.clearance });
@@ -551,17 +578,19 @@ test('the near plane comes down where there is less room: a wall pulling the cam
 test('the near plane\'s corners stay inside the room the cameras measure, in every pose, zoom and screen shape', () => {
   const scene = street();
   let checked = 0, raised = 0;
-  let walker = false;
+  let walker = false, flying = false;
   const check = (rig, lid, label) => {
     const camera = rig.camera, p = camera.position;
     checked++;
     if (camera.near <= .1 + 1e-9) return;
     raised++;
     const { corner, upright } = reach(camera), near = camera.near;
-    assert.ok(near * corner <= scene.clearance(p) + 1e-9, `${label}: scenery ${near * corner} > ${scene.clearance(p)}`);
+    assert.ok(near * corner <= scene.clearance(p, 10) + 1e-9, `${label}: scenery ${near * corner} > ${scene.clearance(p, 10)}`);
     assert.ok(near * upright <= (p.y - scene.ground(p.x)) * .5 + 1e-9, `${label}: ground`);
     if (lid != null) assert.ok(near * upright <= (lid - p.y) * .5 + 1e-9, `${label}: deck`);
-    if (rig.pivot) assert.ok(near * corner <= p.distanceTo(rig.pivot) * .1 + 1e-9, `${label}: the subject`);
+    // (in the air, half the way to the machine, which reaches 5.5 m from the pivot at most)
+    const away = rig.pivot ? p.distanceTo(rig.pivot) : 0;
+    if (rig.pivot) assert.ok(near * corner <= Math.max(away * .1, flying ? (away - 5.5) * .5 : 0) + 1e-9, `${label}: the subject`);
     // (on foot, above the cars and people round them, and through their own eyes, never wider)
     if (walker) assert.ok(rig.pivot && near * upright <= p.y - scene.ground(p.x) - 2.1 + 1e-9, `${label}: among figures`);
   };
@@ -569,7 +598,7 @@ test('the near plane\'s corners stay inside the room the cameras measure, in eve
     for (const [x, z] of [[-2, -20], [2.5, -30], [-6, 5], [1, 30], [-9.5, -10]]) for (const heading of [0, Math.PI / 2, Math.PI, -2.4]) {
       const subject = new THREE.Object3D(), lid = kind === 'bridge' ? 7.5 : null;
       subject.position.set(x, scene.ground(x) + (kind === 'flying' ? 9 : kind === 'bridge' ? 1.5 : 0), z); subject.rotation.y = -heading;
-      walker = kind === 'walker';
+      walker = kind === 'walker'; flying = kind === 'flying';
       if (walker) walking(subject);
       if (kind === 'flying') subject.userData.chaseDip = .5;
       subject.userData.lid = lid;

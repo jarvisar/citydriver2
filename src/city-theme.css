@@ -126,7 +126,7 @@ body[data-controller=true] #app :is(button, input, select):focus {
   background: radial-gradient(circle at 50% 20%, #56636d, #1a2025 70%); box-shadow: inset 0 1px 0 var(--city-shine), 0 1px 0 #ffffff14;
 }
 #app #city-location { font-family: var(--city-display); font-weight: 500; letter-spacing: 1px; text-transform: uppercase; }
-#app :is(#taxi-task-detail, #taxi-fares, #taxi-offer) { color: var(--city-muted); }
+#app :is(#taxi-task-detail, #taxi-fares, .map-goal-count) { color: var(--city-muted); }
 #app #city-cash { color: var(--city-accent-soft); font-weight: 700; font-variant-numeric: tabular-nums; }
 #app .taxi-task[data-arriving=true] #taxi-task-detail { color: #c3f4bb; }
 #app .city-guide[data-expanded=false] .city-guide-header { background: transparent; }
@@ -135,6 +135,8 @@ body[data-controller=true] #app :is(button, input, select):focus {
 /* (the street map's header in condensed letters: in Arial it ran out of room
    for its fold button) */
 #app :is(#city-map-open, .city-guide-header > span) { font-family: var(--city-display); font-weight: 500; letter-spacing: .3px; }
+#app .map-goal-label { color: var(--city-gold); font-family: var(--city-display); font-weight: 500; letter-spacing: .3px; }
+#app .map-goal-reward { color: var(--city-accent-soft); }
 #app #city-map-open { padding-inline: 6px; font-size: 13px; }
 #app .city-guide-header > span { font-size: 13px; }
 #app :is(#city-map-toggle, #city-map-open):hover { background: var(--city-button-hover); box-shadow: var(--city-bevel); }

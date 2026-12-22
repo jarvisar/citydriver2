@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { trafficContact, collideScenery, postContact, footprintContact, sightLine, cameraClearance, passesUnder } from '../src/collision.js';
+import { solidTop } from '../src/loose-props.js';
 import { DrivingController } from '../src/vehicle.js';
 import { CHUNK_LENGTH } from '../src/world/route.js';
 import { solidBox, solidPost, solidSpan, solidModel, convexPieces, convexHull } from '../src/world/colliders.js';
@@ -311,6 +312,21 @@ test('camera clearance keeps close clipping near walls, roof ridges and after re
   assert.equal(cameraClearance(chunks, { x: 5.2, y: 5, z: 1004 }, 1024), .1, 'same clearance after an origin shift');
   assert.equal(cameraClearance(chunks, { x: 9, y: 5, z: -20 }), 1, 'clear of the wall and its overhangs');
 });
+test('camera clearance over street furniture goes by how high it stands, so a lamp far below a helicopter is nothing to it', () => {
+  const lamp = { matrix: out => out.makeTranslation(0, 24, 0), pieces: [{ geometry: new THREE.BoxGeometry(.4, 14, .4) }] };
+  const solids = { lamp: [{ prop: lamp }, 31], railing: [{ base: 24.12, height: 1.15 }, 25.27], car: [{ parked: { height: 1.6 } }, 25.72], hedge: [{ tall: 1.4 }, 25.52], monument: [{}, 60.12], roof: [{ top: 40 }, 40], ridge: [{ top: 40, ridge: 44 }, 44] };
+  for (const [name, [told, top]] of Object.entries(solids)) {
+    const solid = { x: 0, z: 0, reach: .3, ...told }, chunks = [{ collisionBounds: { minX: -1, maxX: 1, minZ: -1, maxZ: 1 }, features: { colliders: [solid] } }];
+    const room = (height, reach) => cameraClearance(chunks, { x: .5, y: top + height, z: 0 }, 0, reach, solidTop);
+    assert.ok(Math.abs(solidTop(solid) - top) < 1e-6, `${name}: ${solidTop(solid)}`);
+    assert.equal(room(-.5), .1, `${name}: beside it`);
+    assert.equal(room(.5), .1, `${name}: just over it`);
+    assert.equal(room(70), 1, `${name}: 70 m over it`);
+    // (as much room as is asked about, and less where there is less)
+    assert.ok(Math.abs(room(70, 4) - 4) < 1e-9 && Math.abs(room(5, 4) - 2.8) < .01, `${name}: ${room(5, 4)}`);
+  }
+});
+
 test('the chase camera sees up to 2.2 m short of a building below its roof, and over or past anything else', () => {
   const from = { x: 0, y: 2, z: 0 }, to = { x: 0, y: 5, z: -30 };
   assert.ok(Math.abs(sightLine([block()], from, to) - 12.8 / 30) < 1e-9, 'awnings and balconies stand out from the wall');
