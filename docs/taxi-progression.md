@@ -4,7 +4,7 @@ Taxi runs work like Crazy Taxi: a shift clock that fares add time to. The number
 
 ## Fares
 
-- A shift starts with its first fare. Taxi shift on the menus puts you in your cab where you are, with passengers waiting in rings around it, and the clock starts once someone is aboard. Until then the task card says so. The pause menu has Free drive in place of Taxi shift, to go back to your own car. A cab the fleet owns has fares around it in free drive too, so stopping in a ring there starts a shift on the spot. So does a cab taken from the traffic, which comes by now and then. While you work as a cab, standing by or on a shift, the other cabs stay off the road. Test driving a cab you don't own shows none. End shift in the pause menu ends a shift early, with its results.
+- A shift starts with its first fare. Taxi shift on the menus puts you in your cab where you are, with passengers waiting in rings around it, and the clock starts once someone is aboard. Until then the task card says so. The pause menu has Free drive in place of Taxi shift, to go back to your own car. A cab the fleet owns has fares around it in free drive too, so stopping in a ring there starts a shift on the spot. So does a cab taken from the traffic, which comes by now and then. While you work as a cab, standing by or on a shift, the other cabs stay off the road. Test driving a cab you don't own shows none. End shift in the pause menu ends a shift early, with its results. Picking another mode there during a shift asks first, since that drops the shift without recording it.
 - Passengers waiting for a ride are never navigation targets. Stop in any pickup ring to pick them up. The route only shows up after they get in. Dropping them off, missing the fare or restarting clears the navigation.
 - Driving up to a ring shows where the passenger is going, who they are, the trip length and the fare.
 - Boarding and drop-off need the cab to be stopped for 0.45 seconds.
@@ -44,7 +44,7 @@ Some single riders want something from the ride. Their ring badge has an icon, a
 | Icon | Rider | Rule |
 | --- | --- | --- |
 | Bolt | In a hurry | 30% less time, and arriving early pays double |
-| Star | Thrill seeker | Stunt tips count double |
+| Star | Thrill seeker | Stunts tip double |
 | Heart | Nervous | Pays half the fare again if the cab doesn't crash |
 
 About two in five single riders are special. A rider in a hurry is satisfied by a Speedy arrival, a thrill seeker by at least one stunt tip, and a nervous rider by a ride with no crash.
@@ -69,7 +69,7 @@ Every shift picks three goals from a list of twelve: fares, riders, groups, Spee
 
 Goal targets come in three tiers by driver rank. Rookie and Cabbie get tier one, Regular and Pro get tier two, and Veteran and above get tier three. The third goal is always one tier harder than the other two.
 
-Completing a goal adds its bonus ($150 to $600) to the fleet balance. Bonuses don't count toward the run score, so licenses are still based on fare money only, but they do count toward the driver rank. Goals are shown in the pause menu under Shift goals, on the map card, as a popup when completed, and on the results screen.
+Completing a goal adds its bonus ($150 to $600) to the fleet balance. Bonuses don't count toward the run score, so licenses are still based on fare money only, but they do count toward the driver rank. Goals are shown in the pause menu under Shift goals, under the street map (not on touch screens or in small windows), as a popup when completed, and on the results screen.
 
 ## Career, Ranks and Records
 

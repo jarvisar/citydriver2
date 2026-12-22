@@ -17,10 +17,21 @@ const eye = new THREE.Vector3(), base = new THREE.Vector3(), front = new THREE.V
 const view = { width: 1280, height: 800 };
 const measure = () => { view.width = globalThis.innerWidth || 1280; view.height = globalThis.innerHeight || 800; return view; };
 measure(); globalThis.addEventListener?.('resize', measure);
+// The bottom edge (px) of the runs' task card, which the labels stay under: on
+// an upright phone it is a third of the way down
+let card = 0;
+function watchCard() {
+  const task = globalThis.ResizeObserver && document.getElementById('taxi-task');
+  if (!task || watchCard.done) return;
+  const read = () => { card = task.getBoundingClientRect().bottom; };
+  watchCard.done = true; new ResizeObserver(read).observe(task); globalThis.addEventListener('resize', read);
+}
+const headroom = () => Math.max(Math.min(90, viewport().height * .18), card + 6);
 const viewport = () => globalThis.addEventListener ? view : measure();
 // Use CSS pixels and the shorter edge so rotating a phone cannot enlarge its rewards.
 const pixelHeight = () => Math.max(52, Math.min(PIXEL_HEIGHT, Math.min(viewport().width, viewport().height) * .14));
-const stackSlots = () => Math.max(1, Math.min(4, Math.floor((viewport().height - 180) / (pixelHeight() * PITCH))));
+// (under an upright phone's card, as many as fit before they cover the car: a drop-off's three at least)
+const stackSlots = () => Math.max(1, Math.min(4, Math.floor((headroom() > 90 ? viewport().height * .66 - headroom() : viewport().height - 180) / (pixelHeight() * PITCH))));
 
 export class FloatingLabels {
   constructor(scene, name) {
@@ -35,6 +46,7 @@ export class FloatingLabels {
       return { canvas, ctx: canvas.getContext('2d'), map, material, sprite, age: Infinity, stack: 0, aspect: 1, rows: 1 };
     }) : [];
     this.next = 0; this.lastTime = null; this.shown = true;
+    if (this.labels.length) watchCard();
     this.calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   }
   // A stand-in for the labels' program, compiled with the city. A label is
@@ -144,7 +156,7 @@ export class FloatingLabels {
       highest = Math.min(rising.length, slots) - 1;
     }
     // (the top label's top edge, allowing for the bounce, stays under the HUD)
-    const ceiling = 1 - 2 * (Math.min(90, viewportHeight * .18) + labelHeight * (1 + highest * PITCH)) / viewportHeight;
+    const ceiling = 1 - 2 * (headroom() + labelHeight * (1 + highest * PITCH)) / viewportHeight;
     for (const label of this.labels) {
       if (label.age >= LABEL_LIFE) { if (label.sprite.visible) label.sprite.visible = false; continue; }
       label.age += dt;

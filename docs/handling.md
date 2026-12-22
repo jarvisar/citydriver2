@@ -11,7 +11,11 @@ The driving uses arcade grip handling. The handling comes from a speed-dependent
 - The tires give a little at the limit of a hard corner, and the car slides for a moment after a drift ends or a crooked landing. The slide angle is limited to 0.55 radians (about 32°), and normal steering gets grip back quickly.
 - Below 8 m/s, holding Drift is the handbrake. It stops the car and holds it, even with throttle or boost held.
 
-Keyboard, controller, VR and the chase-view touch stick all use the same steering. Touch boost reaches the same top speed as the keyboard, and letting go of the stick stops the cab even while Boost is held. The overhead view's touch controls stay relative to the screen.
+Keyboard, controller, VR and the chase-view touch stick all use the same steering. Touch boost reaches the same top speed as the keyboard. The overhead view's touch controls stay relative to the screen.
+
+The chase-view stick takes its gas from how far it's pushed, not how far up. It gives full gas from 60% of the way out, up to 45° off straight up. From there the gas eases off to a fifth at straight sideways, so the harder the turn, the slower and tighter the car takes it. Full lock comes at 64°. The brake only starts at 126°, so a thumb that dips a little in a corner doesn't brake. Before this, full lock meant no gas at all, and a thumb 10° below sideways put the car in reverse.
+
+Letting go stops the car even while Boost is held. It rolls on for 0.2 seconds first, so setting your thumb down again costs about 2 m/s at 25 m/s instead of half the speed, and then takes about a second to stop. Pulling the stick down stops it in a shorter distance. The base of the stick follows a thumb that goes past its rim, so steering back the other way answers right away.
 
 ## Camera
 

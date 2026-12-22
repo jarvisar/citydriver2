@@ -116,16 +116,6 @@ body[data-controller=true] #app :is(button, input, select):focus {
   #app .drive-actions { padding: 2px; }
   #app :is(.city-hud, .drive-actions) { min-height: 50px; }
 }
-/* and on a phone the view and pause buttons are round buttons of their own,
-   as most mobile racers have them, rather than a bar */
-@media (any-pointer: coarse) and (max-width: 760px), (any-pointer: coarse) and (max-height: 560px) {
-  #app .drive-actions { gap: 4px; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; }
-  #app .drive-actions button {
-    width: 44px; height: 44px; border: 1px solid var(--city-edge); border-radius: 50%;
-    background: radial-gradient(circle at 50% 0, #ffffff38, #ffffff00 62%), var(--city-hud-fill);
-    box-shadow: inset 0 1px 0 var(--city-shine), var(--city-shadow);
-  }
-}
 #app .city-hud, #app .city-hud-copy { min-width: 0; }
 #app :is(#city-location, #city-cash) { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 #app .drive-actions button { color: var(--city-text); border-radius: var(--city-control-radius); font-weight: 700; text-shadow: var(--city-engrave); }
@@ -151,6 +141,13 @@ body[data-controller=true] #app :is(button, input, select):focus {
 #app :is(#city-map-toggle, #city-map-open):hover { background: var(--city-button-hover); box-shadow: var(--city-bevel); }
 /* The street map sits behind glass in a recessed bezel */
 #app #city-map { border: 1px solid var(--city-edge); border-radius: 4px; box-shadow: 0 1px 0 #ffffff17, 0 0 0 1px #00000040; }
+/* (small, on touch, the map says it opens with a corner mark) */
+@media (any-pointer: coarse), (max-width: 760px), (max-height: 560px) {
+  #app .city-guide::after {
+    content: ''; position: absolute; right: 5px; bottom: 5px; width: 20px; height: 20px; border-radius: 4px 0 3px; pointer-events: none;
+    background: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M7 1h4v4M5 11H1V7M11 1 7 5M1 11l4-4' fill='none' stroke='%23f4f1e6' stroke-width='1.5'/%3E%3C/svg%3E") no-repeat center, #17222acc;
+  }
+}
 /* With a controller, the map button names the pad button that opens it. */
 body[data-controller=true] #app #city-map-open::before {
   content: 'VIEW'; margin-right: 6px; padding: 1px 5px; border: 1px solid #59636a; border-radius: 3px;
@@ -174,8 +171,6 @@ body[data-controller=true] #app #city-map-open::before {
 #app #stick-help { border-radius: var(--city-radius); }
 #app #welcome > .controller-hint { border: 1px solid var(--city-edge); background: var(--city-hud-fill); color: var(--city-text); box-shadow: inset 0 1px 0 var(--city-shine), var(--city-shadow); text-shadow: var(--city-engrave); }
 #app #stick-help .stick-help-line { opacity: 1; color: var(--city-muted); }
-#app #stick-help .dismiss-control-help { color: var(--city-muted); background: transparent; }
-#app #stick-help .dismiss-control-help:hover { color: var(--city-text); background: var(--city-button-hover); }
 
 /* Menus, pause settings and dialogs: the city dimmed under a vignette, then
    panels like the HUD's */
@@ -188,16 +183,16 @@ body[data-controller=true] #app #city-map-open::before {
 }
 #app :is(.pause-header .location-copy) { text-shadow: var(--city-engrave); }
 #app .pause-header .location { background: none; border: 0; box-shadow: none; }
-#app :is(.pause-settings h3, .paint-shop h3, .garage-subheading) {
+#app :is(.pause-content h3, .paint-shop h3, .garage-subheading, #controls-list h4) {
   color: var(--city-gold); font-family: var(--city-display); font-weight: 600; letter-spacing: 1.5px;
   text-transform: uppercase; text-shadow: var(--city-engrave); opacity: 1;
 }
 /* Each group of settings is a panel with its heading in a strip along the top */
-#app .pause-settings :is(.pause-panel, .graphics-panel) {
+#app .pause-content :is(.pause-panel, .graphics-panel) {
   padding: 0 12px 12px; background: var(--city-panel-fill); border: 1px solid var(--city-edge);
   border-radius: var(--city-radius); box-shadow: inset 0 1px 0 #ffffff1a, 0 3px 10px #00000080;
 }
-#app .pause-settings :is(.pause-panel, .graphics-panel) > h3 {
+#app .pause-content :is(.pause-panel, .graphics-panel) > h3 {
   margin: 0 -12px 12px; padding: 9px 12px 8px; border-bottom: 1px solid var(--city-edge);
   border-radius: var(--city-radius) var(--city-radius) 0 0;
   background: linear-gradient(#ffffff14, #ffffff05); box-shadow: 0 1px 0 #ffffff0f;
@@ -238,6 +233,21 @@ body[data-controller=true] #app #city-map-open::before {
   color: var(--city-muted); opacity: 1;
 }
 #app #pause-overlay .pwa-install-help { color: var(--city-muted); opacity: 1; }
+/* The pause menu's tabs, a sunk strip with the page showing lit */
+#app .pause-tabs { background: var(--city-recessed); border: 1px solid var(--city-edge); border-radius: 6px; box-shadow: var(--city-well); }
+#app .pause-tabs button { color: var(--city-muted); background: none; border: 1px solid transparent; border-radius: 4px; font-family: var(--city-display); font-weight: 600; letter-spacing: .5px; text-transform: uppercase; text-shadow: var(--city-engrave); }
+#app .pause-tabs button:hover { color: var(--city-text); background: var(--city-button-hover); }
+#app .pause-tabs button[aria-selected=true] { color: var(--city-on-accent); background: var(--city-accent-fill); border-color: var(--city-accent-edge); box-shadow: inset 0 1px 0 #ffffffa6; text-shadow: var(--city-emboss); }
+/* and its garage and city map tiles, the garage's edge lit in the accent */
+#app .pause-tile { color: var(--city-text); background: linear-gradient(#43505b, #252e35); border: 1px solid var(--city-edge); border-radius: var(--city-radius); box-shadow: inset 0 1px 0 var(--city-shine), 0 3px 10px #00000080; text-shadow: var(--city-engrave); }
+#app .pause-tile:hover { background: linear-gradient(#52616d, #2e3941); }
+#app .pause-tile:active { background: linear-gradient(#252e35, #37434c); }
+#app .garage-tile { border-color: var(--city-accent-edge); box-shadow: inset 0 1px 0 var(--city-shine), 0 0 0 1px var(--city-accent), 0 3px 12px #00000080; }
+#app .garage-tile .pause-tile-art { background: radial-gradient(ellipse 60% 55% at 50% 78%, #ffffff33, #ffffff00 70%), linear-gradient(#161c21, #2c363e 82%, #20282e); box-shadow: 1px 0 0 var(--city-edge); }
+#app .pause-tile .panel-button-label { font-family: var(--city-display); font-weight: 600; letter-spacing: .5px; text-transform: uppercase; }
+#app .pause-tile .panel-button-value { color: var(--city-accent-soft); font-weight: 700; }
+#app .pause-tile small { color: var(--city-muted); }
+#app .pause-tile-badge { color: var(--city-on-accent); background: var(--city-accent-fill); border: 1px solid var(--city-accent-edge); border-radius: 4px; box-shadow: inset 0 1px 0 #ffffffa6, 0 1px 3px #000000b3; font-family: var(--city-display); font-weight: 600; text-shadow: var(--city-emboss); }
 /* The drawers under Camera, Graphics and Audio settings, and the paint and
    places lists, are wells sunk into their panel */
 #app :is(.graphics-settings, .audio-mixer, .paint-shop) {
@@ -376,4 +386,5 @@ body[data-controller=true] #app #city-map-open::before {
 @media (forced-colors: active) {
   #app :is(.audio-channel input, .graphics-slider) { appearance: auto; accent-color: auto; }
   #app .weather-setting select { appearance: auto; }
+  #app :is([role=tab][aria-selected=true], [role=radio][aria-checked=true], button[aria-pressed=true]) { forced-color-adjust: none; color: HighlightText; background: Highlight; }
 }

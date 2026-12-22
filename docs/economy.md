@@ -74,7 +74,7 @@ A car you own is picked straight away, like before. It becomes your free drive c
 
 A test drive is two minutes in the car, free the first time for each car. After that it costs 2.5% of the price ($2,250 for the helicopter). Stunts pay as usual, but a cab you're only test driving has no fares. When time is up the car stops, or lands itself if it flies, then you're back in your own car. If you'd already got out, it just goes back to the garage. Test drives used are saved with the fleet, so reloading doesn't give you another free one.
 
-Save for this pins a car. The garage header and both results screens show how far off it is, and free drive says so once when you can afford it. Without a pinned car they show the cheapest one you can't buy yet.
+Save for this pins a car. Garage in the pause menu, the garage header and both results screens show how far off it is, and free drive says so once when you can afford it. A dot on the pause button and on Garage in the main menu marks anything new you can afford until you open the garage. Without a pinned car they show the cheapest one you can't buy yet.
 
 The jetpack is sold under the cars, in its own Gear section. Without it, holding jump in the air does nothing more than a jump. The parachute is still free, since it's what you have when you bail out of an aircraft. Its free try is two minutes too, but the clock only runs while you're on foot. When it runs out mid-flight you drop, and a tap of jump still opens the parachute.
 

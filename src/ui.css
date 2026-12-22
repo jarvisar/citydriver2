@@ -8,7 +8,8 @@
 /* The game's box is the window itself, never a viewport unit: in Android
    Chrome's fullscreen, 100dvh came out a toolbar taller than the screen and
    the bottom of the HUD went off it. The scene is sized from this box too. */
-#app { position: fixed; inset: 0; width: auto; height: auto; min-height: 0; }
+/* (clip, not hidden: nothing in it may scroll it, the title put away included) */
+#app { position: fixed; inset: 0; width: auto; height: auto; min-height: 0; overflow: clip; }
 .touch-utility-icon, .controller-hint { display: none; }
 button { touch-action: manipulation; }
 .controller-hint { margin-top: 14px; font-size: 12px; line-height: 1.7; }

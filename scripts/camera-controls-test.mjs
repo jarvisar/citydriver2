@@ -20,7 +20,7 @@ try {
   const ready = () => page.waitForFunction(() => window.__citydriver && document.querySelector('#loading.loaded'));
   await page.goto(url); await ready(); await page.click('#free-drive');
   await page.evaluate(() => { const g = window.__citydriver; g.traffic.setEnabled(false); g.action('pause'); });
-  await page.click('#camera-toggle');
+  await page.click('#pause-tab-settings'); await page.click('#camera-toggle');
   const range = (id, value) => page.locator(id).evaluate((input, value) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); }, String(value));
   const profile = () => page.evaluate(() => {
     const r = window.__citydriver.rendering;
@@ -54,14 +54,14 @@ try {
   await page.waitForFunction(() => window.__citydriver.rendering.cameraMode === 'walking');
   assert.equal((await profile()).view, 1); assert.equal((await profile()).zoom, 1);
   await page.evaluate(() => window.__citydriver.action('pause'));
-  await page.click('#camera-toggle'); await range('#camera-distance', 75); await page.selectOption('#camera-view', '2');
+  await page.click('#pause-tab-settings'); await page.click('#camera-toggle'); await range('#camera-distance', 75); await page.selectOption('#camera-view', '2');
   await page.evaluate(() => { const g = window.__citydriver; g.action('pause'); g.chooseCar('taxi'); });
   await page.waitForFunction(() => window.__citydriver.rendering.cameraMode === 'driving');
   assert.equal((await profile()).view, 2); assert.equal((await profile()).zoom, 2.5);
   await page.evaluate(() => { const g = window.__citydriver; g.vehicle.speed = 0; g.action('use'); });
   await page.waitForFunction(() => window.__citydriver.rendering.cameraMode === 'walking');
   assert.equal((await profile()).view, 2); assert.equal((await profile()).zoom, .75);
-  await page.evaluate(() => window.__citydriver.action('pause'));
+  await page.evaluate(() => window.__citydriver.action('pause')); await page.click('#pause-tab-settings');
   await page.selectOption('#camera-source', 'mouse'); await page.click('#reset-look');
   assert.deepEqual((await profile()).preferences.mouse, { sensitivity: 1, invertX: false, invertY: false });
   assert.equal((await profile()).preferences.touch.sensitivity, .65, 'reset affects only the selected input');
@@ -236,7 +236,7 @@ try {
     assert.equal(Boolean(tools), width > 760 && height > 560, `${width}x${height}: camera tools only where there is room`);
     if (tools) for (const r of bounds.filter(r => r !== tools)) assert.ok(Math.min(r.right, tools.right) <= Math.max(r.x, tools.x) || Math.min(r.bottom, tools.bottom) <= Math.max(r.y, tools.y), `${width}x${height}: camera tools overlap ${r.selector}`);
     await mobile.screenshot({ path: `${out}/touch-${width}x${height}.png` });
-    await mobile.tap('#pause');
+    await mobile.tap('#pause'); await mobile.tap('#pause-tab-settings');
     if (!(await mobile.locator('#camera-settings').isVisible())) await mobile.tap('#camera-toggle');
     await mobile.locator('#camera-source').scrollIntoViewIfNeeded();
     const source = await mobile.locator('#camera-source').boundingBox();
@@ -245,7 +245,7 @@ try {
     await mobile.tap('#resume');
   }
   console.log('camera HUD and settings fit narrow phones, landscape and tablet layouts');
-  await mobile.tap('#pause'); await mobile.selectOption('#camera-view', '1'); await mobile.tap('#resume');
+  await mobile.tap('#pause'); await mobile.tap('#pause-tab-settings'); await mobile.selectOption('#camera-view', '1'); await mobile.tap('#resume');
   await mobile.evaluate(() => window.__citydriver.rendering.setZoom(.45, true));
   await mobile.tap('[data-camera-action="zoomIn"]');
   assert.equal(await mobile.evaluate(() => window.__citydriver.rendering.firstPersonView), true);

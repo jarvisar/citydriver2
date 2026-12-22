@@ -178,6 +178,8 @@ try {
   fullscreenCheck('F11 restores the window', !state.fullscreen, state.bounds);
 
   // City-only settings and garage remain available in the local bundle.
+  // (from the title the pause menu is only the settings)
+  if (await page.locator('#free-drive').isVisible()) await page.locator('#free-drive').click();
   await page.keyboard.press('KeyP');
   await page.waitForFunction(() => !document.querySelector('#pause-overlay').hidden);
   await page.locator('#city-weather').selectOption('night');

@@ -119,6 +119,8 @@ async function checkProduction(base) {
     await page.waitForFunction(() => document.querySelector('#loading.loaded') && document.querySelector('#error').hidden);
     assert.equal(await page.locator('#city-location').textContent() !== '', true, 'offline city navigation is ready');
     assert.equal(await page.locator('#pwa-install-invitation').isVisible(), false, 'Dismissal survives reload');
+    // (from the title the pause menu is only the settings)
+    await page.locator('#free-drive').click();
     await page.keyboard.press('KeyP');
     await page.locator('#city-weather').selectOption('night');
     assert.equal(await page.locator('#city-weather').inputValue(), 'night');

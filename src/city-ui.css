@@ -1,26 +1,3 @@
-/* Navigation stays quiet enough to leave the streets in view: the district
-   card only comes up for a few seconds on driving into a district (see
-   updateDistrictCard in main.js). */
-.city-hud {
-  max-width: 360px; margin-right: auto;
-  display: flex; align-items: center; gap: 13px; padding: 10px 16px 10px 10px;
-  background: #20323dde; color: #f5f4e9; border: 1px solid #ffffff26;
-  border-radius: 18px; box-shadow: 0 6px 24px #13252c1a; backdrop-filter: blur(16px);
-  font-variant-numeric: tabular-nums;
-  opacity: 0; visibility: hidden; translate: 0 -8px; pointer-events: none;
-  transition: opacity .3s, translate .3s, visibility 0s .3s;
-}
-.city-hud[data-show=true] { opacity: 1; visibility: visible; translate: none; transition: opacity .3s, translate .3s; }
-.city-heading {
-  display: grid; place-items: center; min-width: 36px; height: 36px;
-  border: 1px solid #f3d89966; border-radius: 50%; color: #f3d899;
-  font-size: 13px; font-weight: 650; letter-spacing: .5px;
-}
-.city-hud-copy { display: grid; gap: 4px; }
-#city-location { font-size: 9px; font-weight: 650; letter-spacing: 1.7px; text-transform: uppercase; }
-#city-cash { font-size: 11px; color: #e5eceab3; letter-spacing: .15px; }
-#app:has(#welcome:not(.hidden)) .city-hud,
-#app:has(#pause-overlay:not([hidden])) .city-hud { visibility: hidden; }
 #welcome .wordmark { letter-spacing: -.065em; }
 .weather-setting {
   display: flex; align-items: center; justify-content: space-between; gap: 12px;
@@ -37,36 +14,8 @@
 @media (any-pointer: coarse) { .weather-setting select { min-height: 44px; } }
 :root[data-headset=true] .weather-setting select { min-height: 44px; }
 .weather-note { margin: 7px 2px 0; font-size: 11px; line-height: 1.5; opacity: .8; }
-@media (max-width: 760px) {
-  .city-hud { gap: 8px; padding: 7px 11px 7px 7px; border-radius: 15px; }
-  .city-heading { min-width: 30px; height: 30px; font-size: 11px; }
-  #city-location { font-size: 8px; letter-spacing: 1px; }
-  #city-cash { font-size: 10px; }
-}
-@media (max-width: 390px) {
-  .city-hud { gap: 6px; padding-right: 8px; }
-  #city-location { max-width: 92px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-}
-
-.city-guide {
-  position: absolute; right: var(--ui-right); bottom: var(--ui-bottom); width: 232px;
-  padding: 11px; border: 1px solid #eceddb30; border-radius: 16px;
-  background: #20353ef0; color: #f6efd9; box-shadow: 0 8px 32px #15282d24;
-  backdrop-filter: blur(16px); font-variant-numeric: tabular-nums;
-}
-.city-guide-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
-.city-guide-header > span { font-size: 8px; letter-spacing: 1.1px; color: #c0d0c8; }
-.city-guide-header b { margin-left: 5px; color: #f1cc8e; font-weight: 600; letter-spacing: 0; }
-.city-guide button { color: inherit; border: 0; background: transparent; }
-.city-guide button:focus-visible { outline-color: #f1cc8e; }
-.city-guide-actions { display: flex; align-items: center; gap: 2px; }
-:is(.city-guide-header > span, .city-guide-actions button) { white-space: nowrap; }
-#city-map { display: block; width: 100%; height: auto; border-radius: 7px; border: 1px solid #b6c7b918; cursor: pointer; }
-#city-map[hidden] { display: none; }
-#app:has(#welcome:not(.hidden), #pause-overlay:not([hidden]), dialog[open]) .city-guide { visibility: hidden; pointer-events: none; }
 #city-notebook-progress { font-size: 12px; line-height: 1.6; margin: 0 0 12px; }
 .notebook-panel { padding: 14px; border: 1px solid var(--ui-line); border-radius: 12px; background: color-mix(in srgb, var(--cream) 90%, transparent); }
-#city-notebook { max-height: 360px; overflow-y: auto; overscroll-behavior: contain; scrollbar-width: thin; padding: 2px 8px 2px 2px; }
 .notebook-place:hover { background: color-mix(in srgb, var(--place-color) 18%, transparent); }
 .notebook-place { display: flex; align-items: center; gap: 10px; width: 100%; padding: 9px 0; text-align: left; border: 0; border-bottom: 1px solid var(--ui-line); background: transparent; }
 .notebook-place > span:nth-child(2) { flex: 1; }
@@ -75,49 +24,9 @@
 .notebook-stamp { display: grid; place-items: center; width: 34px; height: 34px; border: 1px dashed #7c8d8370; border-radius: 50%; font: 12px Georgia, serif; }
 .notebook-place[data-found=true] .notebook-stamp { background: var(--place-color); border-style: solid; }
 .notebook-check { color: #597c66; font-size: 16px; }
-.notebook-jumps-heading { margin-top: 18px; }
 #city-jumps-progress { font-size: 12px; line-height: 1.6; margin: 0 0 8px; }
 #city-jumps .notebook-stamp svg { width: 18px; height: 18px; }
 #city-jumps .notebook-check { font-size: 12px; letter-spacing: 1px; white-space: nowrap; }
-@media (max-width: 760px) {
-  .city-guide { width: 166px; padding: 8px; border-radius: 12px; top: calc(var(--ui-top) + 64px); bottom: auto; }
-  .city-guide-header { gap: 2px; margin-bottom: 5px; }
-  .city-guide-header > span { font-size: 7px; letter-spacing: .7px; }
-  .city-guide-header b { margin-left: 3px; }
-  :is(#city-map-toggle, #city-map-open) { font-size: 8px; min-height: 28px; padding: 4px 0 4px 4px; }
-}
-@media (max-height: 560px) and (orientation: landscape) {
-  .city-guide { top: auto; bottom: var(--ui-bottom); width: 168px; }
-  #city-map { max-height: 84px; object-fit: cover; }
-}
-
-body[data-mode=free] .city-hud-copy { flex: 1; }
-body[data-mode=free] #app #city-location { max-width: none; white-space: normal; overflow-wrap: anywhere; }
-
-@media (any-pointer: coarse), (max-width: 760px), (max-height: 560px) {
-  /* Boost and Drift take the corner. A controller hides them but keeps Get
-     out there, so the map stays above it either way (it used to drop into
-     the corner with a controller and cover the button). With its Y badge the
-     button is up to about 90 px tall on a narrow phone. */
-  body[data-mode=free] .city-guide {
-    --map-bottom: calc(var(--ui-bottom) + 82px);
-    top: auto; bottom: var(--map-bottom); left: var(--ui-left); right: auto;
-  }
-  body[data-mode=free][data-controller=true] .city-guide { --map-bottom: calc(var(--ui-bottom) + 100px); }
-  body[data-mode=free] .city-guide[data-expanded=true] {
-    display: block;
-    width: min(var(--free-map-width, 260px), calc(100% - var(--ui-left) - var(--ui-right) - var(--stick-size) - 16px));
-  }
-  body[data-mode=free] .city-guide[data-expanded=true] #city-map { width: 100%; }
-}
-@media (max-height: 560px) {
-  body[data-mode=free] .city-guide { --free-map-width: min(220px, calc(100svh - var(--ui-top) - var(--ui-bottom) - 166px)); }
-  body[data-mode=free][data-controller=true] .city-guide { --free-map-width: min(220px, calc(100svh - var(--ui-top) - var(--ui-bottom) - 184px)); }
-}
-@media (max-width: 360px) {
-  body[data-mode=free] .city-guide-header > span { display: none; }
-}
-
 /* The city map dialog from the pause screen: the whole island, a legend of its districts */
 .world-map-dialog { width: min(1180px, calc(100% - var(--ui-left) - var(--ui-right))); }
 .world-map-dialog .chooser-heading { padding-bottom: 12px; }

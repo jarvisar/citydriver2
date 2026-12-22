@@ -94,13 +94,14 @@ test('overhead the whole scene drives, and two fingers landing together pinch', 
   assert.equal(stick.pointer, null, 'the finger left never turns into a drive'); assert.equal(f.drives, 0); assert.equal(zoomed.length, 2);
   f.down(3, 352, 300); f.move(3, 352, 400); near(zoomed[2], .5); f.up(3); f.up(1);
   f.down(4, 300, 400, 5000); f.move(4, 300, 360, 5020); assert.equal(f.drives, 1, 'lifted, the next one drives');
-  f.down(5, 200, 400, 5040); assert.equal(stick.pointer, 4, 'a finger already driving is no pinch'); assert.equal(stick.fingers.size, 0); f.up(4);
+  f.down(5, 200, 400, 5040); assert.equal(stick.pointer, 4, 'a finger already driving is no pinch'); assert.equal(stick.fingers.size, 0); f.up(5); f.up(4);
   f.down(6, 300, 400, 6000); f.down(7, 200, 400, 6251); assert.equal(stick.pointer, 6, 'nor is one that came late'); assert.equal(stick.fingers.size, 0);
 });
 
 test('pause, resize and an unavailable camera release capture without moving either control', t => {
   const f = fixture(t), { stick, captures, events, looked, zoomed } = f;
-  for (const clear of [() => stick.clear(), () => events.get('resize')()]) {
+  f.down(1, 60, 600); window.innerHeight = 700; events.get('resize')(); assert.equal(stick.pointer, 1, 'the browser\'s bars sliding away take nothing from the thumb'); f.up(1);
+  for (const clear of [() => stick.clear(), () => { window.innerWidth = 844; events.get('resize')(); }]) {
     f.down(1, 60, 600); f.down(2, 280, 430); f.down(3, 280, 530); clear();
     assert.equal(stick.pointer, null); assert.equal(stick.lookPointer, null); assert.equal(captures.size, 0);
     const before = looked.length; f.move(2, 320, 430); f.move(3, 300, 530); f.move(1, 60, 500);

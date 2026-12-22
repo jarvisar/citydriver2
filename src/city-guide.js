@@ -6,8 +6,9 @@ import { goalProgress } from './taxi-goals.js';
 import { contractProgress } from './demolition-run.js';
 import { starText } from './jump-book.js';
 import { $, attribute, hide } from './hud-dom.js';
+import { pressOnRelease } from './touch-stick.js';
 
-const MAP_SCALE = .36;
+const MAP_SCALE = .36, SMALL_MAP = 180, MAP_KEY = 'citydriver-street-map';
 // A ramp, for the notebook's jumps
 const RAMP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18V9Z" fill="currentColor"/></svg>';
 const EMPTY = [];
@@ -25,19 +26,23 @@ export class CityGuide {
     this.canvas = $('city-map'); this.ctx = this.canvas.getContext('2d');
     // A restored context starts blank, so the next update draws again
     this.canvas.addEventListener('contextrestored', () => { this.shown = null; });
-    this.compactQuery = matchMedia('(max-width: 760px), (max-height: 560px)');
-    this.setExpanded(!this.compactQuery.matches);
-    this.compactQuery.addEventListener('change', () => {
-      if (!this.mapPreferenceSet) this.setExpanded(!this.compactQuery.matches);
-    });
+    // (the map's size on screen, which hud.css sets for each kind of window)
+    if (globalThis.ResizeObserver) new ResizeObserver(([entry]) => {
+      const { width, height } = entry.contentRect;
+      if (!width || !height || (width === this.width && height === this.height)) return;
+      this.width = width; this.height = height; this.shown = null;
+    }).observe(this.canvas);
+    let shown = true;
+    try { shown = localStorage.getItem(MAP_KEY) !== 'off'; } catch { /* Optional storage. */ }
+    this.setExpanded(shown);
     $('city-notebook').innerHTML = PLACE_TYPES.map(type => { const kind = CITY_PLACES[type]; return `<div class="notebook-place" data-place-type="${type}" title="${kind.description}" style="--place-color:${kind.color}"><span class="notebook-stamp">${kind.symbol}</span><span><strong>${kind.label}</strong><small>${kind.short}</small></span><span class="notebook-check" aria-hidden="true">○</span></div>`; }).join('');
-    $('city-map-toggle').addEventListener('click', () => this.toggle());
+    pressOnRelease($('city-map-toggle'), () => this.toggle());
     this.refreshNotebook();
   }
-  // The arrow button or N: the player's choice from then on, whatever the screen size
+  // The arrow button, N, or the Street map setting: kept for later visits
   toggle() {
-    this.mapPreferenceSet = true;
     this.setExpanded(!this.expanded);
+    try { localStorage.setItem(MAP_KEY, this.expanded ? 'on' : 'off'); } catch { /* Kept for this visit. */ }
   }
   setExpanded(expanded) {
     this.expanded = expanded; this.canvas.hidden = !expanded;
@@ -185,7 +190,7 @@ export class CityGuide {
     const shown = [ratio, vehicle.u, vehicle.s, vehicle.heading, ...key, ...jobs.flatMap(car => [car.s, car.u, car.heading])];
     if (this.shown?.length === shown.length && this.shown.every((value, i) => value === shown[i])) return;
     this.shown = shown;
-    const ctx = this.ctx, width = 208, height = 144, scale = MAP_SCALE;
+    const ctx = this.ctx, { width = 208, height = 144 } = this, scale = width < SMALL_MAP ? MAP_SCALE * .8 : MAP_SCALE;
     const pixelWidth = Math.floor(width * ratio), pixelHeight = Math.floor(height * ratio);
     if (this.canvas.width !== pixelWidth || this.canvas.height !== pixelHeight) { this.canvas.width = pixelWidth; this.canvas.height = pixelHeight; }
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0); ctx.clearRect(0, 0, width, height);
@@ -282,6 +287,8 @@ export class CityGuide {
     ctx.beginPath(); ctx.moveTo(0, 5); ctx.lineTo(0, -5); ctx.moveTo(-3, -2); ctx.lineTo(0, -5); ctx.lineTo(3, -2); ctx.stroke(); ctx.restore();
     ctx.save(); ctx.fillStyle = '#e2eee1'; ctx.font = 'bold 9px sans-serif'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
     ctx.fillText('N', 21 - sin * 13, 22 - cos * 13); ctx.restore();
+    // (a small map has no room for its scale)
+    if (width < SMALL_MAP) return;
     ctx.fillStyle = '#b3c4ba'; ctx.font = '8px sans-serif'; ctx.fillText('100 m', width - 37, height - 9);
     ctx.fillRect(width - 43, height - 19, 100 * scale, 1);
   }

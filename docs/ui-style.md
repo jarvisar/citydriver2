@@ -2,7 +2,7 @@
 
 The look is based on web apps and Chrome Experiments from around 2010 to 2014: dark gunmetal panels with a fine grain, beveled buttons, glossy accents, sunk wells for readouts and condensed capitals for headings. Things like Bootstrap 2's buttons and striped progress bars, iOS 5's switches, OS X's dark HUD windows and Growl's notices.
 
-`src/city-theme.css` loads after the component styles. It sets colors, fonts, borders and hover/focus states. The component styles handle positioning, layout and visibility.
+`src/city-theme.css` loads after the component styles, apart from `src/hud.css` (the driving HUD) and `src/demolition.css`, which load after it. It sets colors, fonts, borders and hover/focus states. The component styles handle positioning, layout and visibility.
 
 ## Theme
 
@@ -35,7 +35,7 @@ Inset shadows are a few stacked 1px steps with no blur (see the tokens above). C
 
 The first time Chrome draws a new kind of effect it compiles a shader for it on the GPU thread the game also uses, which used to freeze the first pause, garage, boost and drift for 20-200 ms. `src/interface-warmup.js` draws copies of the HUD states and menus under the loading screen so that happens while loading. A new screen or HUD state with its own look should get a scene there in `main.js`.
 
-The action bar matches the district/compass panel's background, border, corners, font and height. The compass, steering stick and switches stay circular.
+The action bar matches the district/compass panel's background, border, corners, font and height. The compass, steering stick and switches stay circular, and so do the drive buttons on touch screens and a phone's view and pause buttons.
 
 The VR menus and HUD are drawn on canvases and can't read CSS, so `src/vr-status.js` copies these tokens into its `UI` object (gradients as top and bottom pairs), and each mode's accent into `ACCENTS`. Change both together. See [VR](vr.md).
 

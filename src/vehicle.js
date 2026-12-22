@@ -643,14 +643,16 @@ export class ActorMotion {
     let acceleration = 0;
     // The handbrake: the drift button when too slow to drift, or `stop`
     // (the touch stick let go, the car being left) at any speed
-    const parkingBrake = !aloft && (Boolean(input.stop) || (drift.held && !drift.active && Math.abs(this.speed) < DRIFT_MIN));
+    // (part of a `stop`, as the touch stick eases into one, is that much of it)
+    const stopping = clamp(Number(input.stop) || 0, 0, 1);
+    const parkingBrake = !aloft && (stopping > 0 || (drift.held && !drift.active && Math.abs(this.speed) < DRIFT_MIN));
     // A little extra low-speed pull makes starts and corner exits lively. It
     // fades out before cruising and leaves each car's top speed intact.
     const launch = 1 + .22 * (1 - looseness) * clamp(1 - this.speed / 12, 0, 1);
     if (forward && !brake && !parkingBrake && !aloft) acceleration += forward * (this.speed < -.3 ? stats.launch : stats.acceleration * launch) * (drifting ? DRIFT_POWER : 1);
     // (braking in a drift tightens it and takes speed off more gently: a brake drift)
     if (brake && !parkingBrake && !aloft) acceleration -= brake * (this.speed > .3 ? stats.braking : stats.creep) * (drifting ? BRAKE_SHARE : 1);
-    if (parkingBrake) acceleration -= Math.sign(this.speed) * stats.handbrake;
+    if (parkingBrake) acceleration -= Math.sign(this.speed) * stats.handbrake * (stopping || 1);
     // What the driver is asking of the car, before the tires, the air and the
     // grass take their share. Weight transfer reads this rather than the total:
     // a verge is not a brake pedal and must not hand the front tires grip.

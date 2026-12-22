@@ -1,0 +1,384 @@
+/* The driving HUD: what each panel is, then where it goes. The middle of the
+   view stays clear, and nothing here moves while it is in reach of a thumb.
+   Colors and finishes shared with the menus come from city-theme.css.
+
+   Mouse and keys: the clock and the district top left, the task card top
+   center, the actions top right, the drive keys bottom left and the street
+   map bottom right.
+   Touch, and any small window: the map top left with the clock beside it and
+   the task card next to or under them, so the lower left is all steering
+   thumb. On touch the drive buttons curve round the right thumb. */
+[hidden]#taxi-hud, [hidden]#taxi-nav, [hidden]#taxi-task, [hidden]#taxi-buttons, [hidden]#taxi-dash,
+.taxi-stop-track[hidden], .taxi-timer-track[hidden], #taxi-timer[hidden] { display: none; }
+.taxi-hud, .taxi-task, .taxi-dash { font-variant-numeric: tabular-nums; pointer-events: none; }
+/* Put away behind the title, the menus and the results */
+#app:has(#welcome:not(.hidden), #pause-overlay:not([hidden]), dialog[open], #taxi-results:not([hidden]), #demolition-results:not([hidden])) :is(.taxi-hud, .taxi-task, .taxi-dash, #taxi-buttons, .city-guide, .city-hud) { visibility: hidden; pointer-events: none; }
+#app:has(#taxi-results:not([hidden]), #demolition-results:not([hidden])) :is(.topbar, .bottom-bar, .touch-controls, #toast, #camera-tools) { visibility: hidden; pointer-events: none; }
+body:not([data-mode=free]) :is(.city-hud, .controls) { display: none; }
+body:not([data-mode=free]) .topbar { justify-content: flex-end; }
+
+/* ---- The clock and the money ---- */
+/* The clock is a glossy plate like a cab's roof sign, the money a meter's
+   lit readout sunk into a panel */
+.taxi-hud { position: absolute; top: var(--ui-top); left: var(--ui-left); display: flex; height: 58px; color: #fff; }
+.taxi-clock-box {
+  display: flex; flex-direction: column; justify-content: center; align-items: center; min-width: 72px; padding: 5px 12px;
+  color: #172229; background: var(--city-accent-fill); border: 1px solid var(--city-accent-edge); border-radius: 7px 0 0 7px;
+  box-shadow: inset 0 1px 0 #ffffffa6, var(--city-shadow); text-shadow: var(--city-emboss);
+}
+.taxi-clock-box > span { font-family: var(--city-display); font-size: 12px; font-weight: 600; letter-spacing: 1.5px; }
+#taxi-clock { font-family: var(--city-display); font-size: 32px; font-weight: 700; line-height: 1; }
+.taxi-clock-box:has([data-urgent=true]) { background: var(--city-gloss), linear-gradient(#ffd8cf, #ff8a7a); border-color: #8a2a1c; }
+#taxi-clock[data-urgent=true] { color: #721e15; }
+.taxi-score {
+  display: grid; align-content: center; gap: 2px; padding: 6px 12px; border: 1px solid var(--city-edge); border-left: 0; border-radius: 0 7px 7px 0;
+  background: linear-gradient(#090c0ef7, #182025f7); box-shadow: inset 0 1px 0 #00000086, inset 0 2px 0 #00000086, inset 0 3px 0 #00000086, inset 0 4px 0 #00000086, inset 0 -1px 0 #ffffff12, var(--city-shadow);
+}
+#taxi-cash { font-family: var(--city-display); font-size: 26px; font-weight: 600; line-height: 1.1; color: var(--city-accent-soft); text-shadow: 0 0 9px var(--city-accent-glow); }
+#taxi-fares { font-size: 12px; color: var(--city-muted); }
+
+
+/* ---- The task card ---- */
+.taxi-task { position: absolute; top: var(--ui-top); left: 50%; transform: translateX(-50%); width: 410px; max-width: calc(100% - var(--ui-left) - var(--ui-right)); display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 10px; padding: 9px 12px; }
+.taxi-task:has(.taxi-nav[hidden]) { grid-template-columns: minmax(0, 1fr); }
+.taxi-nav { display: grid; justify-items: center; align-content: center; gap: 2px; }
+#taxi-arrow { display: block; width: 30px; height: 30px; }
+#taxi-nav-distance { font-family: var(--city-display); font-size: 13px; font-weight: 600; white-space: nowrap; }
+/* Two lines and no more: the stage, clock and money, then where to or what
+   to hit with one extra after it (see info in run-hud-model.js). A hint or
+   prompt takes the extra's place while it shows, and a toast takes theirs. */
+.taxi-task-copy { min-width: 0; display: grid; gap: 3px; }
+.taxi-task-heading { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 12px; line-height: 1.3; white-space: nowrap; }
+#taxi-stage { min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; color: var(--city-accent); font-family: var(--city-display); font-size: 13px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; }
+#taxi-fare-status { color: var(--city-muted); }
+.taxi-task-main { display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; }
+.taxi-task-main > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+#taxi-task-title { flex: 0 1 auto; font-family: var(--city-display); font-size: 19px; line-height: 1.25; font-weight: 500; letter-spacing: .2px; text-shadow: var(--city-engrave); }
+/* (the extra has what room the title leaves) */
+.taxi-task-main > :not(#taxi-task-title) { flex: 1 1 0; }
+.taxi-task-main > :is(.taxi-task-info, #taxi-task-detail, #toast) { font-size: 13px; line-height: 1.3; color: #d9e4e8; }
+#taxi-task-detail:empty, #taxi-party:empty, #taxi-next-stop:empty,
+.taxi-task[data-info=next] #taxi-party, .taxi-task[data-info=party] #taxi-next-stop,
+.taxi-task-main:has(#taxi-task-detail:not(:empty)) .taxi-task-info,
+.taxi-task:not([data-arriving=true]) .taxi-task-main:has(#toast.show) :is(#taxi-task-detail, .taxi-task-info) { display: none; }
+#taxi-party { color: #c3f4bb; }
+/* Special rider line */
+#taxi-next-stop[data-mood]:not([data-mood='']):not(:empty) { color: #fff8e7; font-weight: 700; }
+#app .taxi-task #toast { display: none; position: static; transform: none; max-width: none; width: auto; padding: 0; margin: 0; border-radius: 0; background: none; color: var(--city-accent-soft); font-size: 13px; line-height: 1.3; letter-spacing: 0; text-align: left; white-space: nowrap; }
+#app .taxi-task #toast.show { display: block; }
+#app .taxi-task[data-arriving=true] #toast { display: none; }
+/* (but an arrival prompt keeps its words and the title gives way) */
+.taxi-task[data-arriving=true] #taxi-task-detail { flex: none; }
+/* In the drop-off the card lights up green (#app, to win over the panels' shared finish) */
+#app .taxi-task[data-arriving=true] { border-color: #1f5a27; box-shadow: inset 0 1px 0 var(--city-shine), 0 0 0 2px #7ce787, 0 0 16px #7ce78799; }
+.taxi-task[data-arriving=true] #taxi-task-detail { color: #c3f4bb; }
+/* The card's bars are striped, sunk into its edges */
+.taxi-stop-track { position: absolute; left: 12px; right: 12px; bottom: 1px; height: 5px; border-radius: 3px; overflow: hidden; background: #00000080; box-shadow: var(--city-groove); }
+#taxi-stop-progress { display: block; height: 100%; width: 0; background: linear-gradient(-45deg, #ffffff4d 25%, #ffffff00 25% 50%, #ffffff4d 50% 75%, #ffffff00 75%) 0 0 / 10px 10px, linear-gradient(#d9fbd5, #7ce787); }
+
+
+/* Arrival ratings and fare distance share one traffic-light palette: green
+   is the good end (Speedy, a long paying fare) and red the other. */
+[data-rating=speedy], [data-band=long], [data-tone=speedy] { --rating-color: #7ce787; }
+[data-rating=normal], [data-band=medium], [data-tone=normal] { --rating-color: #ffd238; }
+[data-band=short] { --rating-color: #ffa44a; }
+[data-rating=slow], [data-band=hop], [data-tone=slow] { --rating-color: #ff8a7a; }
+/* (a glossy badge, as notification counts were) */
+#taxi-timer {
+  flex: none; padding: 1px 8px; border: 1px solid #00000080; border-radius: 999px; color: #172229; white-space: nowrap;
+  background: linear-gradient(#ffffff80, #ffffff26 50%, #ffffff00 51%), var(--rating-color);
+  box-shadow: inset 0 1px 0 #ffffff99, 0 1px 2px #00000099; text-shadow: var(--city-emboss); font-weight: 800;
+}
+.taxi-task[data-urgent=true] #taxi-timer { animation: taxi-timer-pulse .45s ease-in-out infinite alternate; }
+@keyframes taxi-timer-pulse { to { transform: scale(1.08); } }
+@media (prefers-reduced-motion: reduce) { .taxi-task[data-urgent=true] #taxi-timer { animation: none; outline: 2px solid #fff8e7; } }
+/* The clock drains along the top edge; ticks mark where the rating drops. */
+.taxi-timer-track { position: absolute; left: 14px; right: 14px; top: 1px; height: 5px; border-radius: 0 0 3px 3px; overflow: hidden; background: #00000080; box-shadow: var(--city-groove); }
+.taxi-timer-track::before, .taxi-timer-track::after { content: ''; position: absolute; top: 0; bottom: 0; width: 2px; background: #0b0f12; z-index: 1; }
+.taxi-timer-track::before { left: 25%; }
+.taxi-timer-track::after { left: 50%; }
+#taxi-timer-fill { display: block; height: 100%; background: linear-gradient(-45deg, #ffffff4d 25%, #ffffff00 25% 50%, #ffffff4d 50% 75%, #ffffff00 75%) 0 0 / 10px 10px, linear-gradient(#ffffff66, #ffffff00), var(--rating-color); }
+#taxi-party[data-band]:not([data-band='']) { color: var(--rating-color); font-weight: 700; }
+#taxi-party[data-band]:not([data-band=''])::before { content: '●'; margin-right: 5px; }
+#app .taxi-task #toast:is([data-tone=speedy], [data-tone=normal], [data-tone=slow]) { color: var(--rating-color); font-weight: 700; }
+
+
+/* ---- The speed ---- */
+.taxi-dash { position: absolute; bottom: var(--ui-bottom); left: 50%; transform: translateX(-50%); display: grid; justify-items: center; gap: 4px; padding: 7px 10px; border-radius: var(--city-radius); color: #e6edef; font-size: 12px; }
+#taxi-speed { font-family: var(--city-display); font-size: 25px; font-weight: 600; color: #fff8e7; text-shadow: var(--city-engrave); }
+#taxi-combo { color: #c3f4bb; font-size: 12px; white-space: nowrap; }
+#taxi-combo:empty { display: none; }
+.taxi-controller-charge { display: none; }
+body[data-controller=true] .taxi-controller-charge { display: grid; gap: 4px; width: 64px; text-align: center; }
+#taxi-controller-boost { appearance: none; width: 100%; height: 4px; border: 0; border-radius: 4px; overflow: hidden; background: #ffffff30; color: var(--city-accent); }
+#taxi-controller-boost::-webkit-progress-bar { background: #ffffff30; }
+#taxi-controller-boost::-webkit-progress-value { background: var(--city-accent); }
+#taxi-controller-boost::-moz-progress-bar { background: var(--city-accent); }
+
+/* ---- The drive buttons ---- */
+/* Arcade buttons: Boost glossy in the accent, the rest dark, and both press
+   in. How full the boost is, and how far a drift has charged, are a --level
+   of 0 to 1 on #taxi-boost and #drift-charge (see renderRunHud): a bar here,
+   a ring round the button on touch. (No transition on it: that restyled the
+   buttons every frame, a quarter of a phone's main thread.) */
+#taxi-buttons { position: absolute; left: var(--ui-left); bottom: var(--ui-bottom); display: flex; align-items: stretch; gap: 10px; touch-action: none; }
+#taxi-buttons button {
+  position: relative; display: flex; flex-direction: column; align-items: center; justify-content: center; gap: 3px; width: 80px; min-height: 76px; padding: 9px 7px 12px;
+  border: 1px solid var(--city-accent-edge); border-radius: 8px; color: #172229; background: var(--city-accent-fill);
+  box-shadow: inset 0 1px 0 #ffffffa6, 0 2px 6px #00000099; text-shadow: var(--city-emboss); font-weight: 800; font-size: 15px; touch-action: none;
+}
+#taxi-buttons button > span:first-of-type { font-family: var(--city-display); font-size: 17px; font-weight: 600; letter-spacing: .5px; line-height: 1.15; text-transform: uppercase; }
+#taxi-buttons > button { color: var(--city-text); background: var(--city-hud-fill); border-color: var(--city-edge); box-shadow: inset 0 1px 0 var(--city-shine), var(--city-shadow); text-shadow: var(--city-engrave); }
+#taxi-buttons small { font-size: 11px; font-weight: 600; }
+#taxi-buttons kbd { width: auto; height: auto; padding: 2px 4px; font-size: 11px; line-height: 1.2; }
+#taxi-buttons button:focus-visible { outline: 3px solid #fff8e7; outline-offset: 3px; }
+/* Stretch the nested Boost/Sprint button with the rest of the row. */
+.taxi-boost-control { position: relative; display: flex; }
+:is(#taxi-boost, .drift-charge) { position: absolute; left: 8px; right: 8px; bottom: 6px; height: 5px; border-radius: 3px; overflow: hidden; pointer-events: none; }
+#taxi-boost { background: #00000033; box-shadow: inset 0 1px 0 #00000066, 0 1px 0 #ffffff66; }
+#taxi-boost-fill { display: block; height: 100%; width: calc(var(--level, 1) * 100%); background: linear-gradient(#3a4650, #172229); }
+#taxi-buttons[data-boosting=true] [data-drive-button=boost] { background: linear-gradient(var(--city-accent-bottom), var(--city-accent-top)); box-shadow: inset 0 1px 0 #00000029, inset 0 2px 0 #00000029, inset 0 3px 0 #00000029, inset 0 4px 0 #00000029, 0 0 14px var(--city-accent-glow); }
+#taxi-buttons[data-drifting=true] [data-drive-button=handbrake] { background: var(--city-button-down); box-shadow: var(--city-pressed); }
+/* Through a drift the Drift button fills toward the next stage in the sparks' color (see Drift), then shows the turbo running down */
+#taxi-buttons { --drift-color: #e6edef; }
+#taxi-buttons[data-stage='1'] { --drift-color: #57c3ff; }
+#taxi-buttons[data-stage='2'] { --drift-color: #ffa12e; }
+#taxi-buttons[data-stage='3'] { --drift-color: #ff58d8; }
+.drift-charge { background: #00000080; box-shadow: var(--city-groove), 0 1px 0 #ffffff17; visibility: hidden; }
+#drift-charge-fill { display: block; width: calc(var(--level, 0) * 100%); height: 100%; background: linear-gradient(#ffffff73, #ffffff00), var(--drift-color); }
+#taxi-buttons:is([data-drifting=true], [data-turbo=true]) .drift-charge { visibility: visible; }
+#taxi-buttons:is([data-stage='1'], [data-stage='2'], [data-stage='3']) [data-drive-button=handbrake] { box-shadow: var(--city-press-in), inset 0 0 0 2px var(--drift-color), 0 0 14px color-mix(in srgb, var(--drift-color) 70%, transparent); }
+/* In the helicopter they climb and descend, longer names set a little smaller */
+body[data-flying=true] #taxi-buttons button > span:first-of-type { font-size: 14px; }
+/* A controller has its own buttons for these, but is still told it can get in or out */
+body[data-controller=true] #taxi-buttons > :not(#use-car) { display: none; }
+#use-car .pad-hint, body[data-controller=true] #use-car .key-hint { display: none; }
+body[data-controller=true] #use-car .pad-hint { display: inline-block; }
+#use-car small:empty { display: none; }
+
+/* ---- The street map ---- */
+.city-guide { position: absolute; right: var(--ui-right); bottom: var(--ui-bottom); width: 232px; padding: 8px; font-variant-numeric: tabular-nums; }
+#city-map { display: block; width: 100%; aspect-ratio: 13 / 9; cursor: pointer; }
+#city-map[hidden] { display: none; }
+#taxi-offer { margin: 8px 2px 2px; font-size: 13px; line-height: 1.4; color: #d9e4e8; }
+/* Its header: the whole city opens in a dialog, and the chevron folds the
+   street map away and brings it back (it points the way the map will go) */
+.city-guide-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 -4px 4px; padding-inline: 4px; background: linear-gradient(#46535d, #2b343c); border-radius: 5px; box-shadow: inset 0 0 0 1px var(--city-edge), inset 0 2px 0 var(--city-shine); }
+.city-guide-header > span { color: #c0d0c8; white-space: nowrap; }
+.city-guide-header b { margin-left: 5px; color: #f1cc8e; font-weight: 600; letter-spacing: 0; }
+.city-guide-actions { display: flex; align-items: center; gap: 2px; }
+.city-guide-actions button { display: inline-flex; align-items: center; justify-content: center; gap: 6px; min-width: 0; min-height: 44px; border: 0; background: transparent; font-weight: 650; white-space: nowrap; }
+.city-guide-actions svg { width: 18px; height: 18px; flex-shrink: 0; }
+#city-map-toggle { min-width: 44px; padding: 0; }
+#city-map-toggle[aria-expanded=false] svg { transform: rotate(180deg); }
+/* (a run has no places count, so the map's header is just its buttons) */
+body:not([data-mode=free]) .city-guide-header > span { display: none; }
+.city-guide[data-expanded=false] { width: auto; padding: 0; }
+.city-guide[data-expanded=false] .city-guide-header { margin: 0; box-shadow: none; }
+.city-guide[data-expanded=false] .city-guide-header > span { display: none; }
+/* Beside a controller's VIEW badge the words carry the button alone */
+body[data-controller=true] #city-map-open svg { display: none; }
+body[data-controller=true] .city-guide[data-expanded=true] { width: 256px; }
+
+/* ---- The district card ---- */
+/* It only comes up for a few seconds on driving into a district (see
+   updateDistrictCard in main.js) */
+.city-hud {
+  max-width: 360px; margin-right: auto; display: flex; align-items: center; gap: 13px; padding: 10px 16px 10px 10px; font-variant-numeric: tabular-nums;
+  opacity: 0; visibility: hidden; translate: 0 -8px; pointer-events: none; transition: opacity .3s, translate .3s, visibility 0s .3s;
+}
+.city-hud[data-show=true] { opacity: 1; visibility: visible; translate: none; transition: opacity .3s, translate .3s; }
+.city-heading { display: grid; place-items: center; min-width: 36px; height: 36px; border-radius: 50%; font-size: 13px; letter-spacing: .5px; }
+.city-hud-copy { display: grid; flex: 1; gap: 4px; }
+#city-location { font-size: 13px; }
+#city-cash { font-size: 13px; }
+
+/* ---- Windows too narrow for the card between the corners ---- */
+@media (max-width: 1100px) {
+  .taxi-task { top: calc(var(--ui-top) + 66px); }
+  body:not([data-mode=free]) #toast { top: calc(var(--ui-top) + 194px); }
+}
+
+/* ---- Touch, and small windows: the map in the top left ---- */
+@media (any-pointer: coarse), (max-width: 760px), (max-height: 560px) {
+  /* The map's side, and the clock's column beside it */
+  #app { --map: 148px; --map-gap: 8px; --clock: 88px; }
+  /* (folded away, the clock has its corner) */
+  #app:has(.city-guide[data-expanded=false]) { --map: 0px; --map-gap: 0px; }
+  #app .city-guide { top: var(--ui-top); left: var(--ui-left); right: auto; bottom: auto; width: var(--map); height: var(--map); padding: 4px; }
+  #app .city-guide[data-expanded=false] { display: none; }
+  .city-guide-header, #app .city-guide #taxi-offer { display: none; }
+  #app #city-map { width: 100%; height: 100%; aspect-ratio: auto; }
+  .taxi-hud { left: calc(var(--ui-left) + var(--map) + var(--map-gap)); flex-direction: column; width: var(--clock); height: max(var(--map), 92px); max-height: 108px; }
+  .taxi-clock-box, .taxi-score { flex: 1 1 0; min-width: 0; min-height: 0; padding: 2px 6px; }
+  .taxi-clock-box { border-radius: 7px 7px 0 0; }
+  .taxi-score { justify-items: center; gap: 0; border: 1px solid var(--city-edge); border-top: 0; border-radius: 0 0 7px 7px; }
+  .taxi-clock-box > span { font-size: 11px; line-height: 1.2; }
+  #taxi-clock { font-size: 25px; }
+  #taxi-cash { font-size: 20px; }
+  #taxi-fares { font-size: 11px; white-space: nowrap; }
+  .city-hud { margin-left: calc(var(--map) + var(--map-gap)); }
+  .taxi-task { top: calc(var(--ui-top) + max(var(--map), 92px) + 10px); }
+  #app > #toast, body:not([data-mode=free]) #app > #toast { top: calc(var(--ui-top) + max(var(--map), 92px) + 10px); }
+}
+@media (any-pointer: coarse) and (min-width: 1101px) and (min-height: 561px) { .taxi-task { top: var(--ui-top); } }
+/* Phones, and windows their size */
+@media (max-width: 760px), (max-height: 560px) {
+  /* (--actions: the room the buttons at the top right take, with a gap. Without touch they are a bar of three) */
+  #app { --map: 96px; --map-gap: 6px; --clock: 80px; --actions: 150px; }
+  .taxi-task { gap: 8px; padding: 7px 10px; grid-template-columns: 38px minmax(0, 1fr); }
+  #taxi-task-title { font-size: 16px; }
+  #taxi-arrow { width: 27px; height: 27px; }
+  #taxi-nav-distance { font-size: 12px; }
+  .taxi-task-heading { gap: 6px; font-size: 12px; }
+  .taxi-task-main > :is(.taxi-task-info, #taxi-task-detail), #app .taxi-task #toast { font-size: 12px; }
+  /* The district without its compass: the map beside it has one */
+  .city-heading { display: none; }
+  .city-hud { gap: 0; padding: 7px 9px; }
+  #app #city-location { white-space: normal; line-height: 1.2; letter-spacing: .5px; }
+  /* (nor beside a card that is up, which has more to say) */
+  #app:has(.taxi-task:not([hidden])) .city-hud { visibility: hidden; }
+  #app .city-guide { padding: 3px; }
+}
+/* Upright, the card runs the width of the screen under the map */
+@media (max-width: 760px) {
+  .taxi-task { left: var(--ui-left); right: var(--ui-right); width: auto; max-width: none; transform: none; }
+  #app > #toast { padding: 9px 14px; font-size: 13px; }
+}
+/* On its side, it sits between the clock and the view and pause buttons */
+@media (max-height: 560px) and (orientation: landscape) {
+  .taxi-task { top: var(--ui-top); left: calc(var(--ui-left) + var(--map) + var(--map-gap) + var(--clock) + 8px); right: calc(var(--ui-right) + var(--actions)); width: auto; max-width: 440px; transform: none; margin-inline: auto; }
+  #app > #toast, body:not([data-mode=free]) #app > #toast { top: var(--ui-top); max-width: calc(100% - 2 * max(var(--ui-left) + var(--map) + var(--map-gap) + 12px, var(--ui-right) + var(--actions) + 6px)); }
+}
+/* The smallest phones */
+@media (max-width: 350px), (max-height: 330px) {
+  #app { --map: 84px; --clock: 74px; }
+  .city-hud { padding-inline: 6px; }
+  #app #city-location { font-size: 12px; letter-spacing: 0; }
+  .taxi-task-heading { gap: 4px; font-size: 11px; }
+  #taxi-stage { flex-shrink: 0; letter-spacing: .3px; }
+  #taxi-timer { padding-inline: 6px; }
+  #taxi-clock { font-size: 22px; }
+  #taxi-cash { font-size: 18px; }
+}
+@media (max-width: 660px) and (max-height: 560px) and (orientation: landscape) {
+  .taxi-task { gap: 6px; padding: 7px 8px; grid-template-columns: 34px minmax(0, 1fr); }
+  .taxi-task-heading { gap: 3px; }
+  #taxi-stage { flex-shrink: 0; font-size: 12px; letter-spacing: 0; }
+  #taxi-timer { padding-inline: 4px; }
+}
+
+/* ---- Touch: the thumbs ---- */
+/* Boost in the corner and Drift beside and a little under it, on the arc the
+   right thumb swings through. Get out is well clear of both, since they are
+   held and it is not: over Boost, where the speed goes in a run. */
+@media (any-pointer: coarse) {
+  #app { --button: calc(100px * var(--button-size, 1)); --button-gap: 12px; --button-lift: 34px; --use: calc(68px * var(--button-size, 1)); }
+  #taxi-buttons { display: block; left: auto; right: var(--ui-right); width: calc(var(--button) * 2 + var(--button-gap)); height: calc(var(--button) + var(--button-lift)); pointer-events: none; }
+  #taxi-buttons button { width: var(--button); height: var(--button); min-height: 0; padding: 0; border-radius: 50%; pointer-events: auto; }
+  #taxi-buttons kbd, #taxi-buttons [data-drive-button] small, #taxi-buttons :is(#taxi-boost-fill, #drift-charge-fill) { display: none; }
+  .taxi-boost-control { position: absolute; right: 0; bottom: var(--button-lift); }
+  #taxi-buttons > [data-drive-button=handbrake] { position: absolute; right: calc(var(--button) + var(--button-gap)); bottom: 0; }
+  #taxi-buttons button > span:first-of-type { font-size: calc(18px * var(--button-size, 1)); letter-spacing: .3px; }
+  /* (a finger a little off the button still has it) */
+  #taxi-buttons button::before { content: ''; position: absolute; inset: -9px; border-radius: 50%; }
+  /* Between the two, a thumb has both (see Input): the space their circles leave, over and under where they come closest */
+  .drive-seam { display: block; position: absolute; right: calc(var(--button) + var(--button-gap) / 2); bottom: calc((var(--button) + var(--button-lift)) / 2); width: 46px; height: calc(var(--button) * .84); translate: 50% 50%; rotate: -16deg; border-radius: 23px; pointer-events: auto; touch-action: none; }
+  /* The rings: the boost left, and a drift's charge in the sparks' color */
+  :is(#taxi-boost, .drift-charge) {
+    inset: -7px; height: auto; border-radius: 50%; box-shadow: none; background: conic-gradient(var(--ring) calc(var(--level, 1) * 1turn), #0b0f12cc 0);
+    -webkit-mask: radial-gradient(farthest-side, #0000 calc(100% - 6px), #000 calc(100% - 5px)); mask: radial-gradient(farthest-side, #0000 calc(100% - 6px), #000 calc(100% - 5px));
+  }
+  #taxi-boost { --ring: var(--city-accent); }
+  .drift-charge { --ring: var(--drift-color); }
+  #taxi-buttons [data-drive-button=boost]:active { background: linear-gradient(var(--city-accent-bottom), var(--city-accent-top)); }
+  #taxi-buttons > button:active { background: var(--city-button-down); }
+  #taxi-buttons #use-car { position: absolute; right: calc((var(--button) - var(--use)) / 2); bottom: calc(var(--button) + var(--button-lift) + 28px); width: var(--use); height: var(--use); gap: 1px; }
+  #taxi-buttons #use-car > span { font-size: calc(14px * var(--button-size, 1)); }
+  #taxi-buttons #use-car small { max-width: 130px; font-size: 11px; white-space: nowrap; }
+  /* On foot beside a car it is the thing to press: wider, lit, and named */
+  #taxi-buttons #use-car[data-wide=true] { right: 0; width: auto; min-width: 104px; height: 58px; padding: 0 16px; border-radius: 29px; }
+  #taxi-buttons #use-car[data-enter=true] { color: #172229; background: var(--city-accent-fill); border-color: var(--city-accent-edge); box-shadow: inset 0 1px 0 #ffffffa6, 0 2px 6px #00000099; text-shadow: var(--city-emboss); }
+  #taxi-buttons #use-car[data-wide=true]::before { border-radius: 38px; }
+  #taxi-buttons #use-car[data-wide=true] > span { font-size: 17px; }
+  .taxi-dash { left: auto; right: var(--ui-right); bottom: calc(var(--ui-bottom) + var(--button) + var(--button-lift) + 22px); transform: none; }
+  /* A controller leaves the corner to the speed, or to its Get out prompt */
+  body[data-controller=true] .taxi-dash { bottom: var(--ui-bottom); }
+  body[data-controller=true] #taxi-buttons { height: auto; }
+  body[data-controller=true] .drive-seam { display: none; }
+  body[data-controller=true] #taxi-buttons #use-car { position: static; margin-left: auto; width: auto; min-width: 84px; height: 72px; padding: 0 12px; border-radius: 8px; gap: 3px; }
+  body[data-controller=true] #use-car .pad-hint { display: inline-block; }
+}
+@media (any-pointer: coarse) and (max-width: 760px), (any-pointer: coarse) and (max-height: 560px) {
+  #app { --actions: 106px; --button: min(calc(84px * var(--button-size, 1)), 24vw); --button-gap: 11px; --button-lift: 28px; --use: calc(58px * var(--button-size, 1)); }
+  #taxi-buttons button > span:first-of-type { font-size: calc(16px * var(--button-size, 1)); }
+  #taxi-buttons #use-car > span { font-size: calc(13px * var(--button-size, 1)); }
+  body[data-flying=true] #taxi-buttons [data-drive-button] > span:first-of-type { font-size: calc(14px * var(--button-size, 1)); }
+}
+@media (any-pointer: coarse) and (max-height: 560px) and (orientation: landscape) {
+  #app { --button-lift: 20px; }
+  #taxi-buttons #use-car { bottom: calc(var(--button) + var(--button-lift) + 20px); }
+}
+@media (any-pointer: coarse) and (max-width: 350px), (any-pointer: coarse) and (max-height: 330px) {
+  #app { --button: min(calc(76px * var(--button-size, 1)), 24vw); --button-lift: 16px; --use: calc(52px * var(--button-size, 1)); }
+}
+
+/* Flying, Climb goes over Descend, and takes the accent */
+@media (any-pointer: coarse) {
+  body[data-flying=true] .taxi-boost-control { right: calc(var(--button) + var(--button-gap)); bottom: 0; }
+  body[data-flying=true] #taxi-buttons > [data-drive-button=handbrake] { right: 0; bottom: var(--button-lift); color: #172229; background: var(--city-accent-fill); border-color: var(--city-accent-edge); box-shadow: inset 0 1px 0 #ffffffa6, 0 2px 6px #00000099; text-shadow: var(--city-emboss); }
+  body[data-flying=true] #taxi-buttons > [data-drive-button=handbrake]:active { background: linear-gradient(var(--city-accent-bottom), var(--city-accent-top)); }
+  body[data-flying=true] #taxi-buttons [data-drive-button=boost] { color: var(--city-text); background: var(--city-hud-fill); border-color: var(--city-edge); box-shadow: inset 0 1px 0 var(--city-shine), var(--city-shadow); text-shadow: var(--city-engrave); }
+  body[data-flying=true] #taxi-buttons [data-drive-button=boost]:active { background: var(--city-button-down); }
+}
+
+/* The stick waits faintly where the left thumb rests, to show what drives,
+   and goes to the thumb wherever it lands on that side */
+@media (any-pointer: coarse) {
+  :root { --stick-size: 132px; }
+  #app #touch-stick:not(.active) { left: calc(var(--ui-left) + var(--stick-size) / 2 + 6px); top: auto; bottom: calc(var(--ui-bottom) + 6px); translate: -50% 0; opacity: .5; }
+  #app #touch-stick.active { opacity: .92; }
+  /* (what it does, over it, until the car first moves off. A thumb lands on the scene through it) */
+  .touch-controls, #stick-help { pointer-events: none; }
+  #app #stick-help { position: fixed; left: var(--ui-left); right: auto; top: auto; bottom: calc(var(--ui-bottom) + var(--stick-size) + 18px); transform: none; }
+}
+@media (any-pointer: coarse) and (max-height: 560px) { :root { --stick-size: 124px; } }
+/* (clear of Drift on the narrowest) */
+@media (any-pointer: coarse) and (max-width: 350px) { #app #touch-stick:not(.active) { scale: .76; transform-origin: 0 100%; } #app[data-swapped=true] #touch-stick:not(.active) { transform-origin: 100% 100%; } }
+/* Swapped (see touch-layout.js), the right thumb steers and the buttons mirror */
+@media (any-pointer: coarse) {
+  #app[data-swapped=true] #taxi-buttons { left: var(--ui-left); right: auto; }
+  #app[data-swapped=true] .taxi-boost-control { left: 0; right: auto; }
+  #app[data-swapped=true] .drive-seam { right: auto; left: calc(var(--button) + var(--button-gap) / 2); translate: -50% 50%; rotate: 16deg; }
+  #app[data-swapped=true] #taxi-buttons > [data-drive-button=handbrake] { left: calc(var(--button) + var(--button-gap)); right: auto; }
+  body[data-flying=true] #app[data-swapped=true] .taxi-boost-control { left: calc(var(--button) + var(--button-gap)); right: auto; }
+  body[data-flying=true] #app[data-swapped=true] #taxi-buttons > [data-drive-button=handbrake] { left: 0; right: auto; }
+  #app[data-swapped=true] #taxi-buttons #use-car { left: calc((var(--button) - var(--use)) / 2); right: auto; }
+  #app[data-swapped=true] #taxi-buttons #use-car[data-wide=true] { left: 0; right: auto; }
+  #app[data-swapped=true] .taxi-dash { left: var(--ui-left); right: auto; }
+  #app[data-swapped=true] #touch-stick:not(.active) { left: auto; right: calc(var(--ui-right) + var(--stick-size) / 2 + 6px); translate: 50% 0; }
+  #app[data-swapped=true] #stick-help { left: auto; right: var(--ui-right); }
+}
+
+/* A dot on Pause (and on the title's Garage) once there is something new the
+   balance can buy, until the garage is opened */
+:is(#pause, #menu-garage)[data-news=true] { position: relative; }
+:is(#pause, #menu-garage)[data-news=true]::after { content: ''; position: absolute; top: 2px; right: 2px; width: 12px; height: 12px; border: 1px solid var(--city-accent-edge); border-radius: 50%; background: var(--city-accent-fill); box-shadow: 0 1px 3px #000000b3; }
+/* View and pause are round buttons of their own on a phone. Reset comes up
+   under them once the car has sat still for a few seconds (data-stuck,
+   main.js), when it might be stuck: beside them, it moved View from under a
+   finger. */
+@media (any-pointer: coarse) and (max-width: 760px), (any-pointer: coarse) and (max-height: 560px) {
+  #app .drive-actions { gap: 6px; min-height: 0; padding: 0; border: 0; background: none; box-shadow: none; }
+  #app .drive-actions button {
+    width: 46px; min-width: 46px; height: 46px; padding: 0; border: 1px solid var(--city-edge); border-radius: 50%;
+    background: radial-gradient(circle at 50% 0, #ffffff38, #ffffff00 62%), var(--city-hud-fill);
+    box-shadow: inset 0 1px 0 var(--city-shine), var(--city-shadow);
+  }
+  #app .drive-actions button:active { background: var(--city-button-down); box-shadow: var(--city-pressed); }
+  .drive-actions .control-label { display: none; }
+  #app .drive-actions #reset { position: absolute; top: calc(100% + 5px); right: 0; width: auto; height: 44px; padding: 0 14px 0 11px; border-radius: 22px; }
+  #app .drive-actions #reset .control-label { display: inline; }
+  body:not([data-stuck=true]) #reset { display: none; }
+  .topbar { align-items: flex-start; }
+}

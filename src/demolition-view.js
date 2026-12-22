@@ -9,8 +9,8 @@ const compact = value => value >= 1000 ? compactCash.format(value) : money(value
 const day = date => { const parsed = new Date(`${date}T12:00:00`); return Number.isNaN(parsed.getTime()) ? '' : parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
 // Hints for new players, each shown once in the task card's last line
 export const HINTS = {
-  chain: 'Smash things one after another to build a chain',
-  bank: 'Stop smashing for a moment to bank the chain',
+  chain: 'Keep smashing to build a chain',
+  bank: 'Stop for a moment to bank the chain',
   time: 'Takedowns and contracts add time',
 };
 const HINTS_KEY = 'citydriver-demolition-hints';
@@ -78,9 +78,9 @@ export class DemolitionView {
     $('demolition-scores').innerHTML = this.scoreList(records.scores);
     text('scores-summary', records.runs ? `${records.runs} run${records.runs === 1 ? '' : 's'} · ${money(records.lifetime)} of damage in all` : '');
   }
-  // (`saving`: what the balance is going toward, see savingFor)
-  results(run, saving = '') {
+  results(run) {
     const model = demolitionResultModel(run), { rank } = model, summary = run.summary, records = run.records;
+    $('demolition-result-title').firstChild.textContent = model.heading;
     $('demolition-result-time').textContent = clock(Math.round(run.elapsed));
     $('demolition-result-score').textContent = model.cash;
     $('demolition-result-rank').dataset.license = rank.id;
@@ -99,7 +99,7 @@ export class DemolitionView {
       + `<ol class="demolition-score-list">${this.scoreList(records.scores, placement)}</ol>`;
     $('demolition-result-best').textContent = `${records.runs} run${records.runs === 1 ? '' : 's'} · ${compact(records.lifetime)} of damage in all`;
     // (the contractor's cut, paid into the fleet balance as each chain banked)
-    $('demolition-result-total').textContent = [run.paid && `+${money(run.paid)} to your balance`, saving].filter(Boolean).join(' · ');
+    $('demolition-result-total').textContent = run.paid ? `+${money(run.paid)} to your balance` : '';
     $('demolition-results').hidden = false;
   }
   dispose() {

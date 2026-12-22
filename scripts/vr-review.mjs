@@ -158,7 +158,7 @@ try {
   check('End shift opens the results', (await state()).menu === 'taxi-results');
   await aim('right', 'Free drive'); await press('right', 'trigger'); await wait(1000);
   now = await shot('11-free');
-  check('Free drive carries on in free drive, where the cab is', now.mode === 'free' && !now.paused);
+  check('Free drive after a shift is in the player\'s own car', now.mode === 'free' && !now.paused && await page.evaluate(() => window.__citydriver.vehicle.carId === window.__citydriver.carId));
   const address = await page.evaluate(() => location.href);
   await press('left', 'x-button'); await wait(500);
   check('X resets the car and keeps the session and the city', (await state()).vr && await page.evaluate(() => location.href) === address);
@@ -203,9 +203,8 @@ try {
   await press('right', 'b-button'); now = await state();
   check('B goes back from an offer to the garage', now.menu === 'car-dialog' && now.paused, now.menu);
   await press('right', 'b-button');
-  // (back in the cab, on standby: the pause menu offers Free drive in Taxi shift's place, and Resume carries on waiting for a fare)
-  await aim('right', 'Free drive');
-  await aim('right', 'Resume'); await press('right', 'trigger');
+  // (back into the cab, on standby)
+  await aim('right', 'Taxi shift'); await press('right', 'trigger'); await wait(600);
   await page.evaluate(() => {
     const game = window.__citydriver, rider = game.taxi.customers.find(rider => rider.id !== game.taxi.blockedPickup?.id);
     Object.assign(game.vehicle, { s: rider.s, u: rider.u, heading: rider.heading, speed: 0 }); game.vehicle.update(0, {});

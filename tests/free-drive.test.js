@@ -173,7 +173,7 @@ test('free drive\'s card shows the chain, then a fare by the cab, and otherwise 
   // With no fare near, the cab's card still says what starts the shift (it was a one-off tip, then nothing)
   const waiting = freeHudModel(new StuntChain(), player(), { taxi: { waiting: true, customers: [], boarding: null, timeLeft: SHIFT_SECONDS } });
   assert.equal(waiting.task, true); assert.equal(waiting.stage, 'Taxi shift'); assert.equal(waiting.title, 'Find a passenger');
-  assert.equal(waiting.fareStatus, `Clock ${SHIFT_SECONDS} s`); assert.match(waiting.party, /clock starts/);
+  assert.equal(waiting.fareStatus, `Clock ${SHIFT_SECONDS} s`); assert.match(waiting.party, /in a ring to start/);
 });
 
 test('the demolition truck on standby says what starts its run, and which contracts it holds', () => {

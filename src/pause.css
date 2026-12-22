@@ -1,16 +1,14 @@
-/* Pause layout only; colors and control finishes come from the existing UI.
-   The settings come in three groups (driving, the city, display and sound):
-   one column on a phone and side by side where the screen has room. The
-   header is a bar pinned to the top, so Resume stays in reach however far
-   the settings scroll. */
+/* The pause menu: a bar pinned to the top with Resume and the tabs, and a page
+   under it for each tab (see pause-tabs.js). Colors and control finishes come
+   from city-theme.css. One column on a phone, two where there is room. */
 /* (clipped sideways: the header's bar reaches 100vmax either side, which let
    a phone scroll the menu sideways) */
-.pause-overlay { padding: 0 max(16px, var(--ui-right)) max(24px, var(--ui-bottom)) max(16px, var(--ui-left)); scrollbar-width: thin; overflow-x: hidden; }
-.pause-content { width: 380px; max-width: 100%; margin: 0 auto; }
+.pause-overlay { padding: 0 max(16px, var(--ui-right)) max(16px, var(--ui-bottom)) max(16px, var(--ui-left)); scrollbar-width: thin; overflow-x: hidden; }
+.pause-content { width: 460px; max-width: 100%; margin: 0 auto; }
 .pause-header {
   position: sticky; top: 0; z-index: 1;
-  display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 2px 16px;
-  margin-bottom: 20px; padding: max(16px, var(--ui-top)) 0 12px;
+  display: grid; grid-template: 'title resume' auto 'info resume' auto 'tabs tabs' auto / minmax(0, 1fr) auto; align-items: center; gap: 0 16px;
+  margin-bottom: 16px; padding: max(12px, var(--ui-top)) 0 10px;
   clip-path: inset(0 -100vmax -10px);
 }
 /* (the bar runs the full width of the screen behind the column, a glossy
@@ -20,24 +18,58 @@
   background: var(--city-grain), linear-gradient(#46535d, #2b353d 50%, #242d34 51%, #191f24);
   border-bottom: 1px solid var(--city-edge); box-shadow: inset 0 1px 0 #ffffff1f, 0 1px 0 #ffffff0d, 0 3px 8px #00000099;
 }
-.pause-header h2 { grid-area: 1 / 1; }
-.pause-header .start-button { grid-area: 1 / 2 / span 2; }
-.pause-overlay .pause-header .location { position: static; grid-area: 2 / 1; justify-self: start; width: auto; max-width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; border-radius: 0; background: none; backdrop-filter: none; text-shadow: none; }
-.pause-header .location-copy { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
-.pause-header .location > svg { display: none; }
-.pause-header .location-title { font-size: 12px; font-weight: 650; }
-.pause-header .location-sub { max-width: none; font-size: 14px; font-weight: 500; opacity: 1; }
-.pause-header :is(h2, .location-copy), .pause-settings h3 { text-shadow: 0 1px 3px var(--cream); }
-.pause-header h2 { margin: 0; font-size: 32px; line-height: 1.15; }
-.pause-header .start-button { min-width: 0; min-height: 48px; margin: 0; padding: 12px 16px; gap: 12px; }
-.pause-header .start-button span { font-size: 14px; white-space: nowrap; }
+.pause-header h2 { grid-area: title; margin: 0; font-size: 28px; line-height: 1.15; }
+.pause-header .start-button { grid-area: resume; min-width: 0; min-height: 48px; margin: 0; padding: 10px 18px; gap: 12px; }
+.pause-header .start-button span { font-size: 16px; white-space: nowrap; }
 .pause-header .wheel-icon { width: 24px; height: 24px; }
-/* Taxi shift and Demolition (Free drive in a job's place on its standby)
-   get a row of their own under the bar, glossy like the title's buttons but
-   smaller, each in its own mode's colors whatever the screen's accent.
-   The label comes first in the markup for menu-dom, so the icon is moved
-   before it. */
-.pause-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; margin-bottom: 22px; }
+.pause-overlay .pause-header .location { grid-area: info; position: static; width: auto; max-width: 100%; min-width: 0; margin: 0; padding: 0; border: 0; border-radius: 0; backdrop-filter: none; }
+.pause-header .location-copy { flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 0 10px; }
+.pause-header .location > svg, .pause-header .location-title { display: none; }
+.pause-header .location-sub { max-width: none; margin: 0; font-size: 13px; line-height: 1.4; font-weight: 500; opacity: 1; }
+#pause-career { order: -1; color: var(--city-accent-soft); font-weight: 700; }
+
+/* The tabs are one sunk strip, the page showing lit in the accent */
+.pause-tabs { grid-area: tabs; display: flex; align-items: center; gap: 3px; margin-top: 10px; padding: 3px; }
+.pause-tabs button { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 0 4px; font-size: 15px; white-space: nowrap; }
+.pause-tabs .pad-hint { display: none; width: auto; margin: 0 4px; padding: 2px 5px; font-size: 10px; }
+body[data-controller=true] .pause-tabs .pad-hint { display: inline-block; }
+/* From the title it is the settings alone: no drive to go back to yet */
+.pause-overlay[data-title=true] :is(.pause-tabs, .location) { display: none; }
+/* (the title has a camera of its own: a drive's is set from the drive) */
+.pause-overlay[data-title=true] :is(#camera-summary, .weather-setting[for=camera-view], .pixel-density-control:has(#camera-distance), #camera-recenter, #camera-profile-note) { display: none; }
+
+.pause-tab { display: grid; gap: 14px; min-width: 0; align-items: start; }
+.pause-tab[hidden] { display: none; }
+.pause-content :is(.pause-panel, .graphics-panel, #enter-vr-pause) { width: 100%; margin: 0; min-width: 0; }
+.pause-content h3 { margin: 0 0 10px; font-size: 13px; }
+.pause-content :is(.panel-button, .panel-toggle) { font-size: 14px; }
+.pause-content .weather-setting { min-height: 50px; padding-block: 2px; font-size: 14px; font-weight: 550; }
+.pause-content .panel-button-label { text-align: left; }
+.pause-content .panel-toggle { margin-top: 0; }
+.pause-content :is(.audio-channel input, .graphics-slider) { height: 44px; }
+.pause-content :is(.audio-presets button, .graphics-levels button) { min-height: 44px; }
+
+/* The garage and the city map: a picture of each, what it holds, and the way in */
+.pause-tiles, .pause-side { display: grid; gap: 14px; min-width: 0; }
+.pause-tile {
+  position: relative; display: grid; grid-template-columns: minmax(0, 11fr) minmax(0, 12fr); align-items: stretch; width: 100%; min-height: 108px; padding: 0; overflow: hidden; text-align: left;
+}
+.pause-tile-art { position: relative; display: grid; place-items: center; min-width: 0; min-height: 0; overflow: hidden; }
+.pause-tile-art .car-art { display: block; width: 100%; height: auto; }
+.pause-tile-art canvas { position: absolute; inset: 0; width: 100%; height: 100%; }
+.pause-tile-copy { display: flex; flex-direction: column; justify-content: center; gap: 2px; min-width: 0; padding: 12px 30px 12px 14px; }
+.pause-tile .panel-button-label { font-size: 21px; line-height: 1.2; }
+.pause-tile .panel-button-value { margin: 0; font-size: 14px; line-height: 1.25; opacity: 1; overflow: hidden; }
+.pause-tile small { font-size: 12px; line-height: 1.35; }
+.pause-tile progress { width: 100%; height: 7px; margin: 6px 0 3px; }
+/* (a chevron, as a row that opens another screen has) */
+.pause-tile::after { content: ''; position: absolute; right: 13px; top: 50%; width: 8px; height: 8px; border: solid currentColor; border-width: 2px 2px 0 0; opacity: .6; transform: translateY(-50%) rotate(45deg); }
+.pause-tile-badge { position: absolute; top: 8px; left: 8px; padding: 2px 8px; font-size: 12px; }
+
+/* The modes, glossy like the title's buttons but smaller, each in its own
+   mode's colors whatever the screen's accent. The label comes first in the
+   markup for menu-dom, so the icon is moved before it. */
+.pause-modes { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
 #app .pause-modes .mode-button {
   --mode-top: #ffe983; --mode-bottom: #f4b400; --mode-edge: #8f6a00; --mode-hover: #ffe177; --mode-glow: #ffd2388c;
   display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-width: 0; min-height: 54px; margin: 0; padding: 8px 14px;
@@ -58,100 +90,115 @@
   .pause-modes .mode-button svg { width: 22px; height: 22px; }
   .pause-modes .mode-button .wheel-icon { width: 20px; height: 20px; }
 }
-.pause-settings { display: grid; gap: 22px; min-width: 0; }
-.pause-settings :is(.pause-panel, .graphics-panel, #enter-vr-pause) { width: 100%; margin: 0; min-width: 0; }
-.pause-settings h3 { margin: 0 0 10px; font-size: 12px; letter-spacing: 1.5px; opacity: 1; }
-.pause-settings :is(.panel-button, .panel-toggle) { font-size: 13px; }
-.pause-settings .panel-button-label { text-align: left; }
-.pause-settings .panel-toggle:first-of-type { margin-top: 0; }
-.pause-settings .controller-hint { margin: 0; justify-self: center; text-align: center; }
-.pause-settings .pwa-install { width: 100%; margin: 0; }
-.pause-settings :is(.audio-channel input, .graphics-slider) { height: 44px; }
-.pause-settings :is(.audio-presets button, .graphics-levels button) { min-height: 44px; }
-.graphics-toggle { min-height: 58px; margin-top: 6px; text-align: left; }
-.graphics-toggle small { display: block; font-size: 11px; line-height: 1.4; font-weight: 400; opacity: .65; margin-top: 3px; }
+
+/* The drawers under Camera, Graphics and Audio settings */
+.graphics-toggle { min-height: 58px; text-align: left; }
+.graphics-toggle small { display: block; font-size: 12px; line-height: 1.4; font-weight: 400; margin-top: 3px; }
 .graphics-toggle .settings-chevron { width: 18px; height: 18px; margin-left: auto; opacity: .7; transition: transform .18s ease; }
-.graphics-toggle[aria-expanded=true] { border-radius: 12px 12px 0 0; }
 .graphics-toggle[aria-expanded=true] .settings-chevron { transform: rotate(180deg); }
-.graphics-settings { margin-top: -1px; padding: 16px; border: 1px solid var(--ui-line); border-radius: 0 0 12px 12px; background: color-mix(in srgb, var(--cream) 88%, transparent); }
+.graphics-settings { margin-top: -1px; padding: 16px; }
 .graphics-settings[hidden] { display: none; }
+.graphics-settings + .panel-button { margin-top: 6px; }
 .graphics-settings .graphics-levels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .graphics-settings .graphics-levels button { padding-inline: 4px; }
 .graphics-settings .pixel-density-control label { flex-wrap: wrap; gap: 4px 12px; }
 .graphics-settings .graphics-status { margin: 10px 0 0; }
-.graphics-toggle:focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-body[data-controller=true] .pause-settings input:focus { outline: 2px solid var(--ink); outline-offset: 3px; }
+@media (prefers-reduced-motion: reduce) { .graphics-toggle .settings-chevron { transition: none; } }
 
 /* A run (taxi or demolition) has no autodrive and always has traffic, so neither switch shows. */
 body:not([data-mode=free]) .pause-panel :is(#autodrive, #traffic) { display: none; }
-/* Two groups side by side, then three. Of the two columns, one holds a
-   single long group: the discoveries in free drive, the shift goals in a
-   taxi run, the contracts and high scores in a demolition run. The other
-   takes the two short ones. */
-.pause-column { display: contents; }
-@media (min-width: 560px) {
-  .pause-header { grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 20px; }
-  .pause-overlay .pause-header .location { grid-area: 1 / 2; }
-  .pause-header .start-button { grid-area: 1 / 3; }
-}
-@media (min-width: 640px), (min-width: 560px) and (orientation: landscape) {
-  .pause-content { width: 720px; }
-  .pause-settings { grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: auto 1fr; align-items: start; column-gap: 24px; }
-  .pause-column { display: grid; gap: 22px; align-content: start; min-width: 0; }
-  .pause-column:nth-child(1) { grid-area: 1 / 1; }
-  .pause-column:nth-child(2) { grid-area: 1 / 2 / span 2; }
-  .pause-column:nth-child(3) { grid-area: 2 / 1; }
-  body:not([data-mode=free]) .pause-column:nth-child(1) { grid-area: 1 / 1 / span 2; }
-  body:not([data-mode=free]) .pause-column:nth-child(2) { grid-area: 1 / 2; }
-  body:not([data-mode=free]) .pause-column:nth-child(3) { grid-area: 2 / 2; }
-  .pause-settings > :not(.pause-column) { grid-column: 1 / -1; }
-  /* (the mode buttons line up with the columns under them) */
-  .pause-modes { column-gap: 24px; }
-}
-@media (min-width: 1000px) {
-  .pause-content { width: 1100px; }
-  .pause-settings { grid-template-columns: repeat(3, minmax(0, 1fr)); grid-template-rows: auto; column-gap: 28px; }
-  .pause-column:nth-child(n), body:not([data-mode=free]) .pause-column:nth-child(n) { grid-row: 1; grid-column: auto; }
-  .pause-modes { grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 28px; }
-}
-/* The bar leaves out the game's name: it is on the title screen already, and
-   a narrow phone keeps the bar to two lines. */
-.pause-header .location-title { display: none; }
-/* A short screen keeps the bar low. */
-@media (max-height: 560px) {
-  .pause-header { margin-bottom: 14px; padding: max(10px, var(--ui-top)) 0 8px; }
-  .pause-header h2 { font-size: 28px; }
-  .pause-header .start-button { min-height: 44px; padding-block: 8px; }
-  .pause-settings { gap: 16px; }
-  .pause-column { gap: 16px; }
-  .pause-modes { margin-bottom: 16px; }
-  #app .pause-modes .mode-button { min-height: 48px; padding-block: 6px; font-size: 16px; }
-}
-@media (prefers-reduced-motion: reduce) { .graphics-toggle .settings-chevron { transition: none; } }
-
-/* Shift goals (or a demolition run's contracts) sit with the driving settings while a run is paused. */
+/* Shift goals (or a demolition run's contracts) come first while a run is paused */
 #goals-panel[hidden], #scores-panel[hidden] { display: none; }
+body:not([data-mode=free]) .pause-side { order: -1; }
+#scores-panel { order: 1; }
+body:not([data-mode=free]) .pause-modes { order: 2; }
 .shift-goals { margin: 0; padding: 0; list-style: none; display: grid; }
-.shift-goals li { display: flex; align-items: center; gap: 10px; padding: 8px 0; border-bottom: 1px solid var(--ui-line); font-size: 12px; }
+.shift-goals li { display: flex; align-items: center; gap: 10px; padding: 6px 0; border-bottom: 1px solid var(--ui-line); font-size: 13px; }
 .shift-goals .goal-check { display: grid; place-items: center; flex: none; width: 24px; height: 24px; border-radius: 50%; border: 1px dashed #ffffff40; font-size: 13px; }
 .shift-goals li[data-done=true] .goal-check { background: radial-gradient(circle at 50% 25%, #e0fbe2, #7ce787 45%, #3e9f4b); border: 1px solid #1f5a27; color: #10230f; box-shadow: 0 1px 2px #00000080; }
-.shift-goals .goal-copy { display: grid; gap: 2px; min-width: 0; }
+.shift-goals .goal-copy { display: flex; flex: 1; flex-wrap: wrap; align-items: baseline; justify-content: space-between; gap: 1px 12px; min-width: 0; }
 .shift-goals strong { font-weight: 600; }
 .shift-goals li[data-done=true] strong { text-decoration: line-through; opacity: .8; }
-.shift-goals small { font-size: 11px; opacity: .72; }
+.shift-goals small { font-size: 12px; color: var(--city-muted); font-variant-numeric: tabular-nums; }
 #goals-summary { margin: 10px 0 0; }
 #goals-summary:empty { display: none; }
-#city-seed { margin: 10px 0 0; font-size: 12px; line-height: 1.5; font-variant-numeric: tabular-nums; }
-/* In the one column of a phone, the discoveries (a long list) come after
-   display and sound, which would otherwise be a long scroll away. Beside
-   other columns they are already last in theirs. */
-.pause-settings .notebook-panel { order: 1; }
-.pause-settings > .controller-hint { order: 2; }
-/* The last row, under every column: Install City Driver (web only) and Buy
-   me a coffee, the link sized like the install button. */
-.pause-settings > .pause-links { order: 3; display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 12px; }
+
+/* Places and jumps: a page of stamps, two to a row */
+#city-notebook { display: grid; grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); column-gap: 14px; }
+#city-notebook .notebook-check { display: none; }
+#city-notebook .notebook-place:not([data-found=true]) { opacity: .75; }
+.pause-content .weather-note { margin: 10px 0 0; font-size: 12px; }
+
+/* What does what: keys and buttons down the left, what they do beside them */
+.controls-panel { order: 1; }
+#controls-list { columns: 250px; column-gap: 24px; }
+#controls-list section { break-inside: avoid; margin-bottom: 16px; }
+#controls-list h4 { margin: 0 0 4px; }
+#controls-list dl { margin: 0; }
+#controls-list dl > div { display: grid; grid-template-columns: 116px minmax(0, 1fr); align-items: center; gap: 12px; min-height: 30px; padding: 4px 0; border-bottom: 1px solid var(--ui-line); font-size: 13px; line-height: 1.35; }
+#controls-list dt { display: flex; flex-wrap: wrap; gap: 3px; }
+#controls-list dd { margin: 0; }
+#controls-list kbd { width: auto; height: auto; min-width: 24px; padding: 2px 6px; font-size: 12px; line-height: 1.3; text-align: center; }
+
+/* Which thumb steers and how big the buttons are, where there is a touch screen */
+.touch-options { display: none; }
+@media (any-pointer: coarse) { .touch-options { display: grid; gap: 6px; } }
+.button-size { display: grid; gap: 8px; padding: 10px 12px 12px; font-size: 14px; font-weight: 550; }
+.button-size .graphics-levels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+
+/* The last row, under every page: Install City Driver (web only) and Buy me a
+   coffee, the link sized like the install button, then the city's seed */
+.pause-footer { margin-top: 18px; }
+.pause-links { display: flex; flex-wrap: wrap; justify-content: center; align-items: flex-start; gap: 12px; }
 /* (the install instructions wrap onto a line of their own under both) */
-.pause-settings .pause-links .pwa-install { display: contents; }
+.pause-links .pwa-install { display: contents; }
 #pause-overlay .pause-links .pwa-install-help { order: 1; flex: 0 0 100%; max-width: none; margin: -4px 0 0; padding-inline: max(0px, (100% - 280px) / 2); }
 #app .support-link { display: inline-flex; justify-content: center; gap: 8px; width: auto; padding: 8px 14px; font-size: 12px; font-weight: inherit; text-decoration: none; }
 #app .support-link:focus-visible, body[data-controller=true] #app .support-link:focus { outline: 3px solid var(--city-gold); outline-offset: 3px; }
+#pause-overlay #city-seed { margin: 10px 0 0; font-size: 12px; line-height: 1.5; text-align: center; font-variant-numeric: tabular-nums; }
+
+/* Room for two columns: a tablet, a desktop, or a phone on its side, with the
+   tabs up in the bar between the title and Resume */
+@media (min-width: 700px), (min-width: 540px) and (orientation: landscape) {
+  .pause-content { width: 960px; }
+  .pause-tab { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 16px 20px; }
+  .pause-header { grid-template: 'title tabs resume' auto 'info tabs resume' auto / auto minmax(0, 1fr) auto; gap: 0 24px; }
+  .pause-tabs { justify-self: center; width: 100%; max-width: 460px; margin: 0; }
+  body:not([data-mode=free]) .pause-side, .controls-panel { order: 0; }
+  .pause-tile { min-height: 128px; }
+  #enter-vr-pause { grid-column: 1 / -1; }
+}
+@media (min-width: 1000px) {
+  .pause-tiles, .pause-side { gap: 16px; }
+  .pause-tile { min-height: 196px; }
+  .pause-tile-copy { padding: 18px 34px 18px 20px; }
+  .pause-tile .panel-button-label { font-size: 26px; }
+  .pause-tile .panel-button-value { font-size: 16px; }
+  .pause-tile small { font-size: 13px; }
+  #pause-controls { grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); }
+  .pause-header h2 { font-size: 32px; }
+}
+/* A short screen keeps the bar low */
+@media (max-height: 560px) {
+  .pause-header { margin-bottom: 12px; padding: max(8px, var(--ui-top)) 0 8px; }
+  .pause-header h2 { font-size: 22px; }
+  .pause-header .location-sub { font-size: 12px; }
+  .pause-header .start-button { min-height: 44px; padding-block: 6px; }
+  .pause-tab, .pause-tiles, .pause-side { gap: 12px; }
+  .pause-tab { column-gap: 14px; }
+  .pause-tile { min-height: 104px; }
+  #app .pause-modes .mode-button { min-height: 48px; padding-block: 6px; font-size: 16px; }
+}
+@media (max-width: 350px) {
+  .pause-tabs button { font-size: 13px; letter-spacing: 0; }
+  .pause-header .location-sub:not(#pause-career) { display: none; }
+}
+@media (max-height: 560px) and (orientation: landscape) {
+  .pause-header { column-gap: 14px; }
+  .pause-header .location-sub:not(#pause-career) { display: none; }
+}
+/* (the smallest phones on their side: just the wheel for Resume's icon goes) */
+@media (max-width: 700px) and (orientation: landscape) {
+  .pause-header .start-button .wheel-icon, #app .pause-modes .mode-button svg { display: none; }
+  .pause-tabs button { font-size: 13px; letter-spacing: 0; }
+}

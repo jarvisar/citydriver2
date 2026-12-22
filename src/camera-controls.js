@@ -47,10 +47,10 @@ export function setupCameraControls(rendering, { action, chooseView, changed, in
     press('mouse-look', preferences.mouseLook); $('mouse-look').hidden = source.value !== 'mouse';
     $('reset-look').disabled = settings.sensitivity === 1 && !settings.invertX && !settings.invertY;
   }
-  toggle.addEventListener('click', () => {
+  pressOnRelease(toggle, () => {
     panel.hidden = !panel.hidden; toggle.setAttribute('aria-expanded', String(!panel.hidden));
     if (!panel.hidden) { source.value = inputSource(); refresh(); }
-  });
+  }, { keepFocus: true });
   view.addEventListener('change', () => chooseView(Number(view.value)));
   distance.addEventListener('input', () => { if (rendering.firstPersonView) return; rendering.setZoom(Number(distance.value) / 100, true); changed(); });
   $('camera-recenter').addEventListener('click', () => action('recenter'));

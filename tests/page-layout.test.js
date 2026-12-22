@@ -12,6 +12,8 @@ function fakeButton() {
     blur() {},
     addEventListener(type, listener) { (listeners[type] ??= []).push(listener); },
     getBoundingClientRect: () => ({ left: 300, right: 344, top: 20, bottom: 64 }),
+    // (a finger down on it, then up)
+    touch(clientX, clientY) { for (const type of ['pointerdown', 'pointerup']) this.fire(type, { pointerType: 'touch', pointerId: 1, clientX, clientY }); },
     fire(type, fields = {}) {
       const event = { cancelable: true, defaultPrevented: false, preventDefault() { this.defaultPrevented = true; }, ...fields };
       for (const listener of listeners[type] ?? []) listener(event);
@@ -23,7 +25,10 @@ function fakeButton() {
 test('a tap on a driving HUD button presses it once, on release, and makes no click', () => {
   const button = fakeButton(); let presses = 0;
   pressOnRelease(button, () => presses++);
-  button.fire('pointerup', { pointerType: 'touch', clientX: 320, clientY: 40 });
+  button.touch(320, 40);
+  assert.equal(presses, 1);
+  // A finger that landed somewhere else, on the stick as the pause menu came up over it, presses nothing
+  button.fire('pointerup', { pointerType: 'touch', pointerId: 2, clientX: 320, clientY: 40 });
   assert.equal(presses, 1);
   // The browser's own click after the tap is stopped where it starts...
   assert.ok(button.fire('touchend').defaultPrevented, 'the tap makes no click');
@@ -35,19 +40,26 @@ test('a tap on a driving HUD button presses it once, on release, and makes no cl
 test('sliding off a HUD button before lifting cancels the press, a small slip does not', () => {
   const button = fakeButton(); let presses = 0;
   pressOnRelease(button, () => presses++);
-  button.fire('pointerup', { pointerType: 'touch', clientX: 352, clientY: 70 });
+  button.touch(352, 70);
   assert.equal(presses, 1, 'a finger 8px off the edge still taps');
-  button.fire('pointerup', { pointerType: 'touch', clientX: 200, clientY: 40 });
+  button.touch(200, 40);
   assert.equal(presses, 1, 'a finger slid well away cancels');
 });
 
-test('a mouse, pen or key presses a HUD button with its click', () => {
+test('a mouse or key presses a HUD button with its click, a pen as a finger does', () => {
   const button = fakeButton(); let presses = 0;
   pressOnRelease(button, () => presses++);
-  for (const pointerType of ['mouse', 'pen', '']) {
-    button.fire('pointerup', { pointerType, clientX: 320, clientY: 40 });
+  for (const pointerType of ['mouse', '']) {
+    button.fire('pointerdown', { pointerType, pointerId: 1 });
+    button.fire('pointerup', { pointerType, pointerId: 1, clientX: 320, clientY: 40 });
     button.fire('click', { pointerType });
   }
+  assert.equal(presses, 2);
+  // (a stylus with touch events has its click stopped with theirs, one without makes a click)
+  button.fire('pointerdown', { pointerType: 'pen', pointerId: 2 });
+  button.fire('pointerup', { pointerType: 'pen', pointerId: 2, clientX: 320, clientY: 40 });
+  assert.equal(presses, 3);
+  button.fire('click', { pointerType: 'pen' });
   assert.equal(presses, 3);
 });
 

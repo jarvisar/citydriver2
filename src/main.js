@@ -8,10 +8,11 @@ import './audio/mixer.css';
 import './pause.css';
 import './city-ui.css';
 import './taxi.css';
-import './demolition.css';
 import './city-theme.css';
+import './hud.css';
+import './demolition.css';
 import './update-notice.css';
-import { garageModel, savingFor, UNSAVED } from './chooser-model.js';
+import { garageModel, savingFor, readyToBuy, fleetMoney, UNSAVED } from './chooser-model.js';
 import { menuControls, menuModel, WEATHER_CHOICES, cycleChoice } from './menu-model.js';
 import { bindMenuControls, renderMenuControls } from './menu-dom.js';
 import { locationHudModel, headsetHudModel, freeHudModel } from './run-hud-model.js';
@@ -37,7 +38,7 @@ import { loadingStage, startupErrorMessage } from './loading-status.js';
 import { warmInterface } from './interface-warmup.js';
 import { navGraph } from './world/nav-graph.js';
 import { CityGuide, placePay } from './city-guide.js';
-import { CITY_PLACES } from './world/city-places.js';
+import { CITY_PLACES, PLACE_TYPES } from './world/city-places.js';
 import { Pigeons } from './world/city-pigeons.js';
 import { WorldMap, DISTRICT_COLORS } from './city-world-map.js';
 import { TaxiRun } from './taxi-run.js';
@@ -61,7 +62,8 @@ import { collideScenery, CameraSight, cameraClearance } from './collision.js';
 import { PedestrianContacts } from './world/pedestrian-reactions.js';
 import { CityAutodrive as Autodrive } from './city-autodrive.js';
 import { Input } from './input.js';
-import { touchDrivingInput, thirdPersonDrivingInput, pressOnRelease } from './touch-stick.js';
+import { touchDrivingInput, thirdPersonDrivingInput, flyingStickInput, pressOnRelease } from './touch-stick.js';
+import { setupTouchLayout } from './touch-layout.js';
 import { MouseLook } from './mouse-look.js';
 import { StickLook, flyingStick } from './stick-look.js';
 import { createFullscreen } from './fullscreen.js';
@@ -73,6 +75,8 @@ import { BrowserVR } from './vr.js';
 import { VRStatus } from './vr-status.js';
 import { moveMenuFocus, confirmMenuFocus, scrollMenu, handleMenuKey } from './menu-focus.js';
 import { setupMenuIdle } from './menu-idle.js';
+import { setupPauseTabs } from './pause-tabs.js';
+import { renderControls } from './controls-list.js';
 import { OnceHints, readHintFlags } from './hud-dom.js';
 
 setupControlHelp();
@@ -196,6 +200,8 @@ async function boot() {
     const weather = new CityWeather(scene);
     try { weather.setMode(localStorage.getItem('citydriver-weather') ?? 'auto', { immediate: true }); } catch { /* Storage is optional. */ }
     let changingJourney = true, journeyWasPaused = false;
+    // What the menus have asked once (see askTwice)
+    let asked = null, askedUntil = -Infinity;
     // The menu cruises in a cab; starting either mode applies its own saved car.
     const vehicle = new PlayerController(JOURNEYS[journey].route, journeyStart(), 'taxi'); const audio = new DriveAudio();
     // (the roofs the helicopter can set down on)
@@ -224,6 +230,7 @@ async function boot() {
     const clearPauseHeader = () => { pauseOverlay.style.scrollPaddingTop = `${Math.ceil(pauseHeader.getBoundingClientRect().height) + 8}px`; };
     if (globalThis.ResizeObserver) new ResizeObserver(clearPauseHeader).observe(pauseHeader);
     window.addEventListener('resize', clearPauseHeader);
+    const pauseTabs = setupPauseTabs(pauseOverlay);
     const worldMapDialog = $('#world-map-dialog');
     const choosers = [carDialog, worldMapDialog];
     const chooserDialogs = { garage: carDialog, map: worldMapDialog };
@@ -373,9 +380,49 @@ async function boot() {
     // The pause screen's header names the driver's rank (from everything
     // earned, anywhere) and the fleet balance
     const careerText = () => `${taxi.career.rank.name} · ${cashText()}${taxi.fleet.saved && taxi.career.saved ? '' : ` · ${UNSAVED}`}`;
-    function renderCareer() { $('#pause-career').textContent = careerText(); }
+    // The pause menu's Garage and City map tiles: the car (in a shift, the
+    // next shift's cab), what is next to buy, and a small map of the city
+    let tileCar = null;
+    function renderPauseTiles() {
+      $('#pause-career').textContent = careerText();
+      const id = inShift() ? taxi.fleet.selected : carId, saving = savingFor(taxi.fleet), ready = newToBuy();
+      if (tileCar !== id) { tileCar = id; $('#garage-tile-art').innerHTML = carArt(id); }
+      $('#garage-tile-art').style.setProperty('--car-paint', cardPaint(id));
+      $('#garage-tile-next').textContent = !saving ? 'Every car is yours' : saving.short ? `${saving.label} · ${fleetMoney(saving.short)} to go` : `${saving.label} · ready to buy`;
+      $('#garage-tile-progress').value = saving?.fraction ?? 1;
+      $('#garage-tile-badge').hidden = !ready.length; $('#garage-tile-badge').textContent = ready.length > 1 ? `${ready.length} ready to buy` : 'Ready to buy';
+      $('#map-tile-found').textContent = `${cityGuide.exploration.found.size} of ${PLACE_TYPES.length} places found`;
+      worldMap?.drawTile(mapTile, vehicle, onFoot.parked);
+    }
+    const mapTile = $('#map-tile');
+    if (globalThis.ResizeObserver) new ResizeObserver(() => {
+      if (paused && mapTile.clientWidth && mapTile.dataset.drawn !== `${mapTile.clientWidth} ${mapTile.clientHeight}`) worldMap?.drawTile(mapTile, vehicle, onFoot.parked);
+    }).observe(mapTile);
+    // Cars the balance has come to cover since the garage was last open. The
+    // garage tile and the pause button are marked until it is opened again.
+    const seenKey = 'citydriver-garage-seen';
+    let garageSeen = new Set();
+    try { garageSeen = new Set(JSON.parse(localStorage.getItem(seenKey) ?? '[]')); } catch { /* Storage is optional. */ }
+    const newToBuy = () => readyToBuy(taxi.fleet).filter(id => !garageSeen.has(id));
+    function saveSeen(ids) {
+      garageSeen = new Set(ids);
+      try { localStorage.setItem(seenKey, JSON.stringify(ids)); } catch { /* Seen for this visit. */ }
+    }
+    let newsAt = null;
+    function markGarage() {
+      if (newsAt === taxi.fleet.balance) return;
+      newsAt = taxi.fleet.balance;
+      // (one the balance no longer covers is news again when it does)
+      const ready = readyToBuy(taxi.fleet), still = ready.filter(id => garageSeen.has(id));
+      if (still.length < garageSeen.size) saveSeen(still);
+      const news = String(newToBuy().length > 0);
+      for (const id of ['#pause', '#menu-garage']) $(id).dataset.news = news;
+    }
+    function seeGarage() {
+      newsAt = null; saveSeen(readyToBuy(taxi.fleet));
+    }
     // For reporting city generation bugs: ?seed=n loads the same city
-    $('#city-seed').textContent = `Seed ${SEED}`;
+    $('#city-seed').textContent = `City seed ${SEED}`;
     // The whole city, from the pause screen: built while the game loads (see
     // prepareWorldMap), drawn again whenever it opens or the window changes size
     let worldMap = null;
@@ -388,7 +435,11 @@ async function boot() {
       const canvas = dialog.querySelector('#world-map'), body = canvas.closest('.world-map-body'), key = body.lastElementChild;
       const below = getComputedStyle(body).gridTemplateColumns.split(' ').length < 2;
       const chrome = dialog.offsetHeight - body.offsetHeight + (below ? key.offsetHeight + parseFloat(getComputedStyle(body).rowGap) : 0);
-      const room = Math.max(140, parseFloat(getComputedStyle(dialog).maxHeight) - chrome - 2);
+      // (the dialog's most is a calc() of the app's box, measured by filling it for a moment)
+      dialog.style.height = '100%';
+      const most = dialog.offsetHeight;
+      dialog.style.height = '';
+      const room = Math.max(140, most - chrome - 2);
       canvas.style.width = `${Math.floor(Math.min(canvas.parentElement.clientWidth, room * worldMap.aspect))}px`;
       worldMap.draw(canvas, vehicle, onFoot.parked, cityGuide.foundPlaces(), mapJumps());
     }
@@ -400,7 +451,7 @@ async function boot() {
       return [`${site.name} by ${site.where}`, best === undefined ? '' : `best ${best} m ${starText(jumpBook.stars(site))}`].filter(Boolean).join(' · ');
     };
     function prepareWorldMap() {
-      worldMap = new WorldMap(CITY, cityGuide.mapCache);
+      worldMap = new WorldMap(CITY, cityGuide.mapCache); worldMap.tile = worldMap.tileImage();
       // The legend: each district this city has, and its share of the blocks
       const blocks = new Map();
       for (const label of worldMap.labels) blocks.set(label.style, (blocks.get(label.style) ?? 0) + label.blocks);
@@ -525,7 +576,8 @@ async function boot() {
       // (free drive's makes a new city, asked twice: a controller's Y gets in and out of cars there,
       // and it comes last, well away from Resume)
       renderMenuControls(controls());
-      if (run) $('#garage-heading').after($('#restart-run'), $('#end-run')); else $('#drift-tap').after($('#restart-run'));
+      if (run) $('#drive-heading').after($('#restart-run'), $('#end-run')); else $('#reset-car').after($('#restart-run'));
+      $('#drive-heading').textContent = { free: 'Free drive', taxi: 'Shift', demolition: 'Run' }[gameMode];
       $('#goals-panel').hidden = !run; $('#goals-heading').textContent = gameMode === 'demolition' ? 'Contracts' : 'Shift goals';
       $('#shift-goals').setAttribute('aria-label', $('#goals-heading').textContent);
       $('#scores-panel').hidden = gameMode !== 'demolition';
@@ -605,10 +657,9 @@ async function boot() {
       if (vehicle.walker || vehicle.carId !== DEMOLITION_CAR) takeCar(DEMOLITION_CAR, DEMOLITION_PAINT);
       demolition.stop(); demolitionView.reset(); driftEffects.reset();
       showFree();
-      toast(`Demolition · ${standbyText('demolition')}`);
     }
     // What a job on standby asks, said on getting into its car
-    const standbyText = job => job === 'taxi' ? 'Stop in a ring for a fare' : 'Hit anything to start the clock';
+    const standbyText = job => job === 'taxi' ? 'Stop in a ring for a fare' : 'Hit anything to start';
     // Into a cab or the demolition truck off the street: its job
     function tellJob() {
       const job = carEntry(vehicle.carId).taxi ? 'taxi' : vehicle.carId === DEMOLITION_CAR ? 'demolition' : null;
@@ -682,7 +733,8 @@ async function boot() {
       const refused = !value && graphicsLost;
       if (refused) value = true;
       menuIdle.stop();
-      paused = value; if (!preserveInput) input.clear(); frameClock.suspend();
+      const was = paused;
+      asked = null; paused = value; if (!preserveInput) input.clear(); frameClock.suspend();
       if (!paused && autodrive.enabled && !started) beginFree();
       if (!paused) fullscreen.resume();
       if (paused) { clearTimeout(toastTimer); $('#toast').classList.remove('show'); }
@@ -690,10 +742,18 @@ async function boot() {
       audio.setPaused(paused || !started);
       pauseOverlay.hidden = !paused; $('#pause').setAttribute('aria-pressed', String(paused)); $('#pause').setAttribute('aria-label', paused ? 'Resume' : 'Pause');
       $('#pause .control-label').textContent = paused ? 'resume' : 'pause';
-      // (the menu opens at the top, wherever it was last scrolled)
-      if (paused) { renderGoals(); renderCareer(); pauseOverlay.scrollTop = 0; $('#resume').focus(); } else $('#pause').blur();
+      // (the menu opens on its first page, at the top, and is as it was left once the garage or the map closes over it.
+      // From the title it is only the settings: see pause.css)
+      if (paused) {
+        $('#pause-heading').textContent = started ? 'Paused' : 'Settings'; pauseOverlay.dataset.title = String(!started);
+        renderMenuControls(controls()); showControls();
+        if (!was) pauseTabs.select(started ? 'drive' : 'settings');
+        renderGoals(); renderPauseTiles(); $('#resume').focus({ preventScroll: was });
+      } else if (was && !started) $('#menu-settings').focus();
+      else $('#pause').blur();
       if (refused) toast(GRAPHICS_LOST);
     }
+    function showControls() { renderControls($('#controls-list'), { vr: 'keys' }[inputDevice()] ?? inputDevice(), touchLayout.swapped); }
     function updateJourneyUi() {
       const data = JOURNEYS[journey];
       document.body.dataset.journey = journey;
@@ -728,8 +788,8 @@ async function boot() {
           + '<span class="car-price" hidden></span>' + gearArt(id)
           + `<span class="chooser-card-copy"><span class="chooser-card-title">${label}</span><span class="gear-about">${about}</span></span></button>`).join('') + '</div>';
       // (a car the fleet owns is picked, any other opens its offer)
-      for (const button of carDialog.querySelectorAll('[data-car]')) button.addEventListener('click', () => garageChoices().cars.find(car => car.id === button.dataset.car)?.activate());
-      for (const button of carDialog.querySelectorAll('[data-gear]')) button.addEventListener('click', () => garageChoices().gear.find(item => item.id === button.dataset.gear)?.activate());
+      for (const button of carDialog.querySelectorAll('[data-car]')) pressOnRelease(button, () => garageChoices().cars.find(car => car.id === button.dataset.car)?.activate(), { keepFocus: true });
+      for (const button of carDialog.querySelectorAll('[data-gear]')) pressOnRelease(button, () => garageChoices().gear.find(item => item.id === button.dataset.gear)?.activate(), { keepFocus: true });
       $('#garage-liveries').addEventListener('click', event => {
         const swatch = event.target.closest('[data-livery]');
         if (!swatch) return;
@@ -766,8 +826,14 @@ async function boot() {
       renderBank();
       renderOffer(garage.offer);
     }
-    // (a shift's results end on the balance and the car it is going toward)
-    function renderBank() { $('#taxi-result-bank').textContent = [`Balance ${money(taxi.fleet.balance)}`, savingFor(taxi.fleet)?.text].filter(Boolean).join(' · '); }
+    // (a run's results end on the balance and the car it is going toward.
+    // `news`: the cab just taken in the garage, since a toast doesn't show there)
+    function renderBank(news = '') {
+      const saving = savingFor(taxi.fleet);
+      for (const label of document.querySelectorAll('[data-bank=balance]')) label.textContent = `${news}Balance ${money(taxi.fleet.balance)}`;
+      for (const label of document.querySelectorAll('[data-bank=next]')) label.textContent = !saving ? '' : saving.short ? `${saving.label} · ${money(saving.short)} to go` : `${saving.label} · ready to buy`;
+      for (const bar of document.querySelectorAll('[data-bank=bar]')) bar.value = saving?.fraction ?? 1;
+    }
     let offerShown = null;
     function renderOffer(offer) {
       const panel = $('#garage-offer');
@@ -870,7 +936,7 @@ async function boot() {
     function showPaint(color) {
       paint = color;
       // (on the garage car, wherever it is: under the player, or parked)
-      if (started && !onFoot.paint(paint)) vehicle.setPaint(paint);
+      if (started && !runOver() && !onFoot.paint(paint)) vehicle.setPaint(paint);
       paintCards(); updatePaintUi();
       vehicle.render(0, world.origin); rendering.update(vehicle.car, 0, world.origin); needsRender = true;
     }
@@ -907,6 +973,12 @@ async function boot() {
       const stopping = offer.flying ? 'Landing' : 'Stopping';
       const own = offer.own && (carEntry(offer.car.actor.carId).flies ? `Your ${offer.name.toLowerCase()}` : 'Your car');
       const label = offer.out ? offer.bail ? 'Jump out' : offer.stopping ? stopping : 'Get out' : 'Get in', detail = offer.out ? offer.bail ? stopping : '' : own || offer.name;
+      // (lit and named on foot, by a car to get into: see hud.css)
+      const enter = String(!offer.out);
+      if (useButton.dataset.enter !== enter) useButton.dataset.enter = enter;
+      // (and wide for any more words than a round button holds)
+      const wide = String(label !== 'Get out');
+      if (useButton.dataset.wide !== wide) useButton.dataset.wide = wide;
       if (useButton.querySelector('span').textContent !== label) useButton.querySelector('span').textContent = label;
       if (useButton.querySelector('small').textContent !== detail) useButton.querySelector('small').textContent = detail;
     }
@@ -940,16 +1012,17 @@ async function boot() {
       const climbing = { vr: 'Right stick: climb / descend', pad: `${CARS[id].kind === 'plane' ? 'Left stick' : 'LB / RB'}: climb / descend`, touch: 'Hold Climb or Descend', keys: 'Space / Shift: climb / descend' }[device];
       return CARS[id].kind === 'plane' ? ` · ${takeOff} to take off · ${climbing}` : ` · ${climbing}`;
     }
-    // Buying or test driving goes straight to the drive, wherever the garage was opened from
+    // A car picked, bought or test driven goes straight to the drive, wherever the garage was opened from
     function leaveGarage() {
-      garageOffer = null;
-      if (started) journeyWasPaused = false;
+      garageOffer = null; journeyWasPaused = false;
       carDialog.close();
     }
     // A car the fleet owns, from the garage (`bought`: just now)
     function chooseCar(id, bought = false) {
-      if ((started && gameMode !== 'free') || !CARS[id] || !taxi.fleet.owned.has(id)) return;
-      if (bought) leaveGarage(); else { garageOffer = null; carDialog.close(); }
+      if (!shopping() || !CARS[id] || !taxi.fleet.owned.has(id)) return;
+      // (from a run's results, a cab is for the next shift, and anything else is free drive)
+      if (runOver() && carEntry(id).taxi) { chooseCab(id, bought); return; }
+      settleRun(); leaveGarage();
       // (bought while test driving it, it is theirs where it is)
       if (testDrive.id === id) testDrive.stop();
       const here = (!vehicle.walker && vehicle.actor.source === 'garage' && vehicle.carId === id) || onFoot.garage?.carId === id;
@@ -967,21 +1040,26 @@ async function boot() {
     // picked or bought there drives the next shift, and this one carries on in
     // the cab it started with, back on the pause screen.
     function inShift() { return started && gameMode === 'taxi'; }
+    // The whole garage is open but for a run under way
+    const shopping = () => !started || gameMode === 'free' || runOver();
+    // A run's results put away, for a car out of the garage they opened
+    function settleRun() { if (runOver()) { leaveRun(); showFree(); } }
     function chooseCab(id, bought = false) {
       if (!bought && !taxi.fleet.select(id)) return;
       garageOffer = null; carDialog.close(); updateCarUi();
+      if (runOver()) { renderBank(`${carEntry(id).name} ${bought ? 'bought' : 'next shift'} · `); return; }
       toast(`${carEntry(id).name} ${bought ? 'bought' : 'selected'} · ready for your next shift`, bought ? 'goal' : '');
     }
     function buyCar(id) {
-      if ((started && gameMode !== 'free' && !(inShift() && carEntry(id).taxi)) || !taxi.fleet.buy(id)) return;
+      if ((!shopping() && !(inShift() && carEntry(id).taxi)) || !taxi.fleet.buy(id)) return;
       audio.cue('goal');
       // (a cab bought is the next shift's: see TaxiFleet.buy)
-      if (inShift()) chooseCab(id, true);
-      else if (GEAR[id]) { jetTrial.stop(); leaveGarage(); if (!started) beginFree(); toast(`Jetpack bought · ${jetpackHelp()}`, 'goal'); updateCarUi(); }
+      if (!shopping()) chooseCab(id, true);
+      else if (GEAR[id]) { jetTrial.stop(); settleRun(); leaveGarage(); if (!started) beginFree(); toast(`Jetpack bought · ${jetpackHelp()}`, 'goal'); updateCarUi(); }
       else chooseCar(id, true);
     }
     // Owned gear, picked in the garage: how to use it
-    function useGear() { leaveGarage(); if (!started) beginFree(); toast(jetpackHelp()); }
+    function useGear() { settleRun(); leaveGarage(); if (!started) beginFree(); toast(jetpackHelp()); }
     const jetpackHelp = () => `Get out and hold ${{ keys: 'Space', pad: 'A', vr: 'the left grip', touch: 'Jump' }[inputDevice()]} in the air to fly`;
     // The jetpack, tried: TEST_DRIVE_SECONDS of it, counted only on foot (see
     // TestDrive). It cuts out when they're up; the parachute is still theirs.
@@ -993,10 +1071,10 @@ async function boot() {
     const testDrive = new TestDrive();
     const inTestCar = () => testDrive.active && !vehicle.walker && vehicle.actor.source === 'garage' && vehicle.carId === testDrive.id;
     function startTestDrive(id) {
-      if ((started && gameMode !== 'free') || !(CARS[id] || GEAR[id])) return;
+      if (!shopping() || !(CARS[id] || GEAR[id])) return;
       const cost = taxi.fleet.testDriveCost(id);
       if (!taxi.fleet.testDrive(id)) return;
-      leaveGarage();
+      settleRun(); leaveGarage();
       if (!started) beginFree();
       if (GEAR[id]) {
         jetTrial.start(id);
@@ -1005,7 +1083,9 @@ async function boot() {
       }
       testDrive.start(id);
       swapCar(id);
-      toast(`Test drive · ${carEntry(id).name} · ${testDrive.clock}${cost ? ` · −${money(cost)}` : ''}${flightHelp(id)}`);
+      // (the task card has the car and the time left)
+      const news = [cost && `−${money(cost)}`, flightHelp(id).replace(/^ · /, '')].filter(Boolean).join(' · ');
+      if (news) toast(news);
     }
     // Once time is up: the car stopped (or landed) and swapped for theirs,
     // through a moment of dark. A car is swapped where it stopped. Something
@@ -1201,14 +1281,14 @@ async function boot() {
     // (closing it goes back to whatever opened it: the pause screen's row, or the results' button)
     let garageReturnFocus = null;
     function openCars() {
-      if (started && gameMode === 'demolition') { toast('Garage: not in a demolition run'); return; }
+      if (started && gameMode === 'demolition' && !runOver()) { toast('Garage: not in a demolition run'); return; }
       // (pausing focuses Resume, so note the focus first)
       const focus = document.activeElement;
       if (!holdForChooser()) return;
       garageReturnFocus = focus;
-      garageOffer = null; renderGarage();
+      garageOffer = null; renderGarage(); seeGarage();
       carDialog.showModal(); chooserName = 'garage'; carDialog.scrollTop = 0;
-      carDialog.querySelector(`[data-car="${inShift() ? taxi.fleet.selected : carId}"]`).focus();
+      carDialog.querySelector(`[data-car="${shopping() ? carId : taxi.fleet.selected}"]`).focus();
     }
     // What the pause screen's Garage row says: the car, or in a shift the next shift's cab
     function garageValue() {
@@ -1222,9 +1302,9 @@ async function boot() {
     carDialog.addEventListener('cancel', event => { if (garageOffer) { event.preventDefault(); closeOffer(); } });
     // (and a custom color picked but never let go is put back)
     carDialog.addEventListener('close', () => { garageOffer = null; if (paint !== taxi.fleet.paint) showPaint(taxi.fleet.paint); });
-    $('#offer-back').addEventListener('click', closeOffer);
+    pressOnRelease($('#offer-back'), closeOffer, { keepFocus: true });
     for (const [button, item] of [['#offer-buy', 'offer-buy'], ['#offer-test', 'offer-test'], ['#offer-goal', 'offer-goal']])
-      $(button).addEventListener('click', () => garageChoices().offer?.items.find(each => each.id === item).activate());
+      pressOnRelease($(button), () => garageChoices().offer?.items.find(each => each.id === item && !each.disabled)?.activate(), { keepFocus: true });
     async function action(name) {
       if (name === 'exitVR') { if (vr?.active) await vr.toggle(); return; }
       if (name === 'recenterVR') { rendering.vrCamera.recenter(); return; }
@@ -1254,6 +1334,7 @@ async function boot() {
       const pauseMenu = openPauseMenu();
       if (pauseMenu && name.startsWith('menu')) {
         if (name === 'menuClose') { if (!runOver()) setPaused(false); }
+        else if (name === 'menuTabNext' || name === 'menuTabPrevious') { if (pauseMenu === pauseOverlay && started) pauseTabs.step(name === 'menuTabNext' ? 1 : -1); }
         else if (name !== 'menuConfirm') moveMenuFocus(pauseMenu, name);
         else confirmMenuFocus(pauseMenu, pauseMenu === pauseOverlay ? $('#resume') : pauseMenu.querySelector('button'));
         return;
@@ -1270,7 +1351,6 @@ async function boot() {
       if (name === 'map') { if ((started || paused) && !runOver()) openWorldMap(); return; }
       // N: the street map shown or folded away, while it is on screen (not in a headset, which has none)
       if (name === 'streetMap') { if (started && !paused && !vr.active && !runOver()) cityGuide.toggle(); return; }
-      if (name === 'nextJourney') return;
       if (name === 'recenter') {
         if (!started) return;
         if (vr.active) rendering.vrCamera.recenter();
@@ -1362,6 +1442,7 @@ async function boot() {
     }
     const input = new Input(action, connected => {
       toast(connected ? controlHelpDismissed() ? 'Controller connected' : 'Controller connected · RT / R2 to drive' : 'Controller disconnected');
+      if (paused) showControls();
       if (connected && openWelcomeMenu() && !$('#welcome').contains(document.activeElement)) $('#start').focus();
       if (!connected && started && !paused) setPaused(true);
     }, () => {
@@ -1371,7 +1452,7 @@ async function boot() {
       if (!paid) return;
       audio.cue('goal'); buildPaintSwatches(); renderGarage(); needsRender = true;
       // (entered on the pause screen, its header shows the new balance)
-      if (paused) renderCareer();
+      if (paused) renderPauseTiles();
     });
     vr = new BrowserVR({
       renderer, buttons: [$('#enter-vr'), $('#enter-vr-pause')], canEnter: () => !changingJourney && !openChooser(),
@@ -1420,8 +1501,8 @@ async function boot() {
       if ((document.documentElement.dataset.headset === 'true') === on) return;
       document.documentElement.dataset.headset = String(on);
       $('#enter-vr').classList.toggle('menu-secondary', !on); for (const id of ['#start', '#demolition', '#free-drive']) $(id).classList.toggle('menu-secondary', on);
-      if (on) { $('.menu-actions').prepend($('#enter-vr')); $('.pause-column').prepend($('#enter-vr-pause')); }
-      else { $('.menu-actions').append($('#enter-vr')); $('.graphics-panel').after($('#enter-vr-pause')); }
+      if (on) { $('.menu-actions').prepend($('#enter-vr')); $('.pause-tiles').prepend($('#enter-vr-pause')); }
+      else { $('.menu-actions').append($('#enter-vr')); $('.pause-tiles').append($('#enter-vr-pause')); }
     }
     // WebXR needs a secure page, which a headset opening the dev server over
     // the local network is not; say so rather than hide Enter VR unexplained.
@@ -1482,6 +1563,8 @@ async function boot() {
         lookKnown = lookHinted = true;
         try { localStorage.setItem(lookHintKey, 'known'); } catch { /* Known for this visit. */ }
       } });
+    const touchLayout = setupTouchLayout(taxiStorage);
+    input.touchStick.swapped = () => touchLayout.swapped;
     input.touchStick.lookable = looking;
     input.touchStick.onLook = (yaw, pitch) => cameraPreferences.look('touch', yaw, pitch, rendering.look);
     input.touchStick.onZoom = factor => { if (driven()) zoomCamera(factor); };
@@ -1546,8 +1629,8 @@ async function boot() {
       event.preventDefault();
       if (!event.repeat) start();
     });
-    document.addEventListener('visibilitychange', () => { if (vr.active || vr.pending) return; audio.setHidden(document.hidden); if (document.hidden) { if (openChooser() || changingJourney) journeyWasPaused = true; if (started && !paused) setPaused(true); input.clear(); } frameClock.suspend(); });
-    window.addEventListener('blur', () => { if (vr.active || vr.pending) return; audio.setHidden(true); if (openChooser() || changingJourney) journeyWasPaused = true; if (started && !paused) setPaused(true); });
+    document.addEventListener('visibilitychange', () => { if (vr.active || vr.pending) return; audio.setHidden(document.hidden); if (document.hidden) { if (started && openChooser()) journeyWasPaused = true; if (started && !paused) setPaused(true); input.clear(); } frameClock.suspend(); });
+    window.addEventListener('blur', () => { if (vr.active || vr.pending) return; audio.setHidden(true); if (started && openChooser()) journeyWasPaused = true; if (started && !paused) setPaused(true); });
     window.addEventListener('focus', () => audio.setHidden(hidden()));
     window.addEventListener('pointerdown', () => audio.unlock(), { capture: true, passive: true });
     window.addEventListener('keydown', () => audio.unlock(), { capture: true });
@@ -1558,7 +1641,7 @@ async function boot() {
     window.addEventListener('storage', event => {
       if (event.key !== FLEET_KEY && event.key !== CAREER_KEY) return;
       taxi.fleet.sync(); taxi.career.sync();
-      if (paused) renderCareer();
+      if (paused) renderPauseTiles();
       if (carDialog.open) renderGarage();
     });
     // (only a drive is paused: over results or a chooser, which hold it paused
@@ -1567,12 +1650,12 @@ async function boot() {
     $('#scene').addEventListener('webglcontextrestored', () => { graphicsLost = false; needsRender = true; toast('Graphics restored. Resume when ready.'); });
     const qualityButtons = [...document.querySelectorAll('[data-quality]')];
     const graphicsToggle = $('#graphics-toggle'), graphicsPanel = $('#graphics-settings');
-    graphicsToggle.addEventListener('click', () => {
+    pressOnRelease(graphicsToggle, () => {
       graphicsPanel.hidden = !graphicsPanel.hidden;
       graphicsToggle.setAttribute('aria-expanded', String(!graphicsPanel.hidden));
       // (the display's rate is known by now, for the frame-rate label)
       if (!graphicsPanel.hidden) updateGraphicsUi();
-    });
+    }, { keepFocus: true });
     const softShading = $('#soft-shading'), graphicsStatus = $('#graphics-status');
     const pixelDensity = $('#pixel-density'), pixelDensityValue = $('#pixel-density-value');
     const frameCapInput = $('#frame-cap'), frameCapValue = $('#frame-cap-value');
@@ -1678,7 +1761,7 @@ async function boot() {
       if (cityHud.dataset.show !== show) cityHud.dataset.show = show;
     }
     // (a phone only offers reset in a run once the car has sat still for a
-    // few seconds, see taxi.css)
+    // few seconds, see hud.css)
     let movedAt = 0;
     function updateStuck() {
       if (!started || paused || vehicle.walker || vehicle.pilot || Math.abs(vehicle.speed) > 1.5) movedAt = time;
@@ -1698,7 +1781,7 @@ async function boot() {
     function updateHud() {
       const location = locationModel();
       renderLocationHud(location);
-      updateDistrictCard(location.place); updateStuck();
+      updateDistrictCard(location.place); updateStuck(); markGarage();
       renderMenuControls(controls());
       cityGuide.update(started && !paused && !changingJourney, { draw: !vr?.active });
       const run = gameMode === 'demolition' ? demolitionView.buildHud(demolition, vehicle)
@@ -1715,18 +1798,23 @@ async function boot() {
       $('#view').title = `${rendering.viewLabel} · Change camera (V)`;
       $('#view').setAttribute('aria-label', `${rendering.viewLabel}. Change camera`);
       const thirdPerson = rendering.camera.isPerspectiveCamera, flying = document.body.dataset.flying === 'true', walking = document.body.dataset.walking === 'true';
-      $('.stick-help-copy').firstChild.textContent = walking ? rendering.firstPersonView ? 'Left side · ↑ Walk · ↔ Step' : thirdPerson ? 'Left side: drag to walk' : 'Drag anywhere to walk' : thirdPerson ? `Left side · ↑ ${flying ? 'Fly' : 'Drive'} · ↔ ${flying ? 'Turn' : 'Steer'}` : `Drag anywhere to ${flying ? 'fly' : 'drive'}`;
+      const verb = walking ? 'walk' : flying ? 'fly' : 'drive';
+      $('.stick-help-copy').firstChild.textContent = `${thirdPerson ? 'Drag here' : 'Drag anywhere'} to ${verb}${thirdPerson && verb === 'drive' ? ', down to brake' : ''}`;
       // (the plane never stops in the air: let go, it cruises)
       const cruising = flying && carEntry(vehicle.carId).kind === 'plane';
-      $('.stick-help-line').textContent = thirdPerson ? 'Right side: drag to look' : walking ? 'Push further to run'
+      $('.stick-help-line').textContent = thirdPerson ? 'Drag the other side to look' : walking ? 'Hold Sprint to run'
         : cruising ? 'Release to cruise' : flying ? 'Release to hover' : 'Release to stop';
-      $('#touch-stick').setAttribute('aria-label', walking ? 'Virtual joystick: push the way to walk, further to run' : thirdPerson ? 'Virtual joystick: up to accelerate, left and right to steer, down to brake or reverse, release to stop' : 'Virtual joystick');
+      $('#touch-stick').setAttribute('aria-label', walking ? 'Virtual joystick: push the way to walk, further to run' : thirdPerson ? 'Virtual joystick: push to accelerate, left and right to steer, down to brake or reverse, release to stop' : 'Virtual joystick');
     }
     const menuActions = {
       start: () => vr.active ? beginTaxi() : start(), taxi: beginTaxi, demolition: beginDemolition, free: beginFree, resume: () => setPaused(false),
-      back: () => openChooser()?.close(), exit: () => action('exitVR'), garage: openCars, keep: keepDriving, end: endRun, newCity: askNewCity,
+      back: () => openChooser()?.close(), exit: () => action('exitVR'), garage: openCars,
+      // (got out of the run's car to end it, they are on foot beside it)
+      keep: () => { if (outAfter) keepDriving(); else beginFree(); }, end: endRun, newCity: () => askTwice('newCity', () => action('newCity')), leave: askTwice, endTest: () => { testDrive.end(); setPaused(false); },
       autodrive: () => action('autodrive'), traffic: toggleTraffic, driftTap: () => setDriftMode(vehicle.driftMode === 'tap' ? 'hold' : 'tap'),
-      vibration: () => setVibration(!vibration), popups: () => setPopups(!popups), reset: () => action('reset'), map: openWorldMap,
+      vibration: () => setVibration(!vibration), popups: () => setPopups(!popups), swapSides: () => { touchLayout.swap(); renderMenuControls(controls()); showControls(); }, streetMap: () => cityGuide.toggle(), settings: () => setPaused(true), map: openWorldMap,
+      // (from the pause menu, back to the drive with it)
+      reset: () => { if (paused) setPaused(false); action('reset'); },
       weather: () => chooseWeather(cycleChoice(WEATHER_CHOICES.map(([id]) => id), weather.mode)),
       view: () => action('view'), recenter: () => action('recenter'), comfort: toggleComfort,
       lookSensitivity: () => cameraPreferences.setInput('controller', { sensitivity: cycleChoice([.25, .5, .75, 1, 1.25, 1.5, 2], cameraPreferences.inputs.controller.sensitivity) }),
@@ -1738,21 +1826,22 @@ async function boot() {
     function menuState() {
       return { loading: changingJourney, started, paused, mode: gameMode, chooser: chooserName, over: runOver(),
         running: taxi.running || demolition.running, location: locationModel(), carName: garageValue(),
-        autodrive: autodrive.enabled, traffic: traffic.enabled, driftTap: vehicle.driftMode === 'tap', vibration, popups,
+        autodrive: autodrive.enabled, traffic: traffic.enabled, driftTap: vehicle.driftMode === 'tap', vibration, popups, streetMap: cityGuide.expanded, swapSides: touchLayout.swapped,
         weather: weather.mode, view: rendering.viewLabel, lookSensitivity: cameraPreferences.inputs.controller.sensitivity, comfort: comfort.enabled, graphics: graphics.auto ? 'Auto' : graphics.settings.label,
         rates: headsetRates(), rateChoice: graphics.rateChoice, frameRate: vr.session?.frameRate, sound: audio.enabled, mix: audio.preset,
-        career: careerText(), newCityArmed: performance.now() < newCityUntil, standby: taxi.waiting ? 'taxi' : demolition.waiting ? 'demolition' : null };
+        career: careerText(), newCityArmed: armed('newCity'), leaveArmed: ['switchMode', 'otherRun'].find(armed), testing: testDrive.active && !testDrive.over, standby: taxi.waiting ? 'taxi' : demolition.waiting ? 'demolition' : null };
     }
-    // A new city is asked twice, the second press within a few seconds: it
-    // throws away the places found and the jump stars
-    let newCityUntil = -Infinity;
-    function askNewCity() {
-      if (performance.now() < newCityUntil) { newCityUntil = -Infinity; action('newCity'); return; }
-      newCityUntil = performance.now() + 4000; renderMenuControls(controls());
+    // What throws something away is asked twice, the second press within a few
+    // seconds: a new city (the places found and the jump stars), and another
+    // mode in the middle of a run (the run)
+    function armed(id) { return asked === id && performance.now() < askedUntil; }
+    function askTwice(id, act) {
+      if (armed(id)) { asked = null; act(); return; }
+      asked = id; askedUntil = performance.now() + 4000; renderMenuControls(controls());
       setTimeout(() => renderMenuControls(controls()), 4100);
     }
     const controls = () => menuControls(menuState(), menuActions);
-    const garageChoices = (shift = inShift()) => garageModel({ carId, paint, ownPaint, fleet: taxi.fleet, offer: garageOffer, career: taxi.career, shift },
+    const garageChoices = (shift = !shopping()) => garageModel({ carId, paint, ownPaint, fleet: taxi.fleet, offer: garageOffer, career: taxi.career, shift },
       { chooseCar, chooseCab, chooseLivery, applyPaint, openOffer, closeOffer, buyCar, testDrive: startTestDrive, saveFor, useGear });
     const brandMark = new Image(); brandMark.src = `${import.meta.env.BASE_URL}brand-mark.svg`;
     function currentMenuModel() {
@@ -1771,6 +1860,8 @@ async function boot() {
     }
     // (what the controls ask of the player on foot, refilled each step)
     const walking = { walk: { x: 0, z: 0 } };
+    // (how long the touch stick has been let go, starting again with each thumb set down: see thirdPersonDrivingInput)
+    let stickIdle = 0, stickThumb = null;
     const simulate = dt => {
       // (the autodrive drives cars: the helicopter is not one, nor are feet)
       if (autodrive.enabled && (vehicle.pilot || vehicle.walker)) action('autodrive');
@@ -1786,9 +1877,9 @@ async function boot() {
       if (vehicle.walker) state = walkingInput(state, rendering.camera, { firstPerson: rendering.firstPersonView, strafe: strafing(), behind: rendering.gaze.behind }, walking);
       else if (state.touchStick) {
         if (rendering.camera.isPerspectiveCamera) {
-          const touch = thirdPersonDrivingInput(state.touchStick);
-          touch.handbrake ||= state.handbrake;
-          state = { ...state, ...touch };
+          stickIdle = state.touchStick.x || state.touchStick.y || stickThumb !== input.touchStick.pointer ? 0 : stickIdle + dt;
+          stickThumb = input.touchStick.pointer;
+          state = { ...state, ...vehicle.pilot ? flyingStickInput(state.touchStick) : thirdPersonDrivingInput(state.touchStick, stickIdle) };
         }
         else state.touchDrive = touchDrivingInput(state.touchStick, rendering.camera, vehicle.route, vehicle.s, vehicle.u, world.origin);
       }
@@ -1970,7 +2061,7 @@ async function boot() {
         else if (event.kind === 'overtime') { say(event.text, 'slow', 5); audio.cue('overtime'); }
         else if (event.kind === 'over') {
           haltCar();
-          setPaused(true); pauseOverlay.hidden = true; demolitionView.hud(demolition, vehicle); demolitionView.results(demolition, savingFor(taxi.fleet)?.text); $('#demolition-retry').focus();
+          setPaused(true); pauseOverlay.hidden = true; demolitionView.hud(demolition, vehicle); demolitionView.results(demolition); renderBank(); $('#demolition-retry').focus();
           return;
         }
       }
@@ -2105,7 +2196,8 @@ async function boot() {
         copy($('#toast')).classList.add('show');
         const task = copy($('#taxi-task')), buttons = copy($('#taxi-buttons'));
         // (the bars part full, as they are while they fill and run down)
-        for (const bar of [task, buttons].flatMap(part => [...part.querySelectorAll('[id$=-fill], #taxi-stop-progress')])) bar.style.width = '37.3%';
+        for (const bar of task.querySelectorAll('[id$=-fill], #taxi-stop-progress')) bar.style.width = '37.3%';
+        for (const ring of buttons.querySelectorAll('#taxi-boost, #drift-charge')) ring.style.setProperty('--level', '.373');
         for (const state of buttonStates) { for (const key of ['boosting', 'drifting', 'turbo', 'stage']) delete buttons.dataset[key]; Object.assign(buttons.dataset, state); await show(); }
         task.dataset.arriving = 'true'; await show();
       },

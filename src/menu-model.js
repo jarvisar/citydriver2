@@ -12,28 +12,31 @@ const VR_POINTING = 'Point and pull the trigger, or use either stick and A · B:
 export function menuControls(state, actions) {
   const control = (label, activate, extra = {}) => ({ label, activate, ...extra });
   const run = state.mode !== 'free', taxi = state.mode === 'taxi', locked = state.started && run;
+  // (another mode out of a run is asked twice, since it drops the run unrecorded)
+  const leave = (id, control) => !run || state.over ? control : { ...control, label: state.leaveArmed === id ? `Leave ${taxi ? 'shift' : 'run'}?` : control.label, activate: () => actions.leave(id, control.activate) };
   return {
     start: control('Taxi shift', actions.start), taxi: control('Taxi shift', actions.taxi), demolition: control('Demolition', actions.demolition), free: control('Free drive', actions.free, { job: 'free' }),
-    resume: control('Resume', actions.resume), back: control('Back', actions.back), exit: control('Exit VR', actions.exit),
+    // (from the title the pause menu is only the settings)
+    resume: control(state.started ? 'Resume' : 'Back', actions.resume), settings: control('Settings', actions.settings), back: control('Back', actions.back), exit: control('Exit VR', actions.exit),
     retry: control(taxi ? 'Next shift' : 'Play again', state.mode === 'demolition' ? actions.demolition : actions.taxi),
-    // Carrying on in free drive after a run, in the same car at the same spot
+    // Free drive after a run, from the same spot in the player's own car
     keep: control('Free drive', actions.keep, { job: 'free' }),
     // (free drive's is New city, asked twice: it drops the places found and the jump stars)
     restart: control(run ? 'Restart run' : state.newCityArmed ? 'Are you sure? Your progress is saved.' : 'New city', state.mode === 'demolition' ? actions.demolition : actions.newCity),
-    end: control(taxi ? 'End shift' : 'End run', actions.end),
+    end: control(taxi ? 'End shift' : 'End run', actions.end), endTest: control('End test drive', actions.endTest, { shown: Boolean(state.testing) }),
     // (in free drive on a job's standby, its button would start what is
     // already waiting: Free drive takes its place, back in their own car)
     // (`job`: which mode the button starts, for its color and icon on the
     // pause screen. In a run it is Free drive, beside the other run.)
-    switchMode: run || state.standby === 'taxi' ? control('Free drive', actions.free, { job: 'free' }) : control('Taxi shift', actions.taxi, { job: 'taxi' }),
-    otherRun: state.mode === 'demolition' ? control('Taxi shift', actions.taxi, { job: 'taxi' })
-      : state.standby === 'demolition' ? control('Free drive', actions.free, { job: 'free' }) : control('Demolition', actions.demolition, { job: 'demolition' }),
+    switchMode: leave('switchMode', run || state.standby === 'taxi' ? control('Free drive', actions.free, { job: 'free' }) : control('Taxi shift', actions.taxi, { job: 'taxi' })),
+    otherRun: leave('otherRun', state.mode === 'demolition' ? control('Taxi shift', actions.taxi, { job: 'taxi' })
+      : state.standby === 'demolition' ? control('Free drive', actions.free, { job: 'free' }) : control('Demolition', actions.demolition, { job: 'demolition' })),
     // (the cabs and their liveries are in it too: in a shift only those, for the next shift)
-    garage: control('Garage', actions.garage, { value: state.carName, disabled: state.started && state.mode === 'demolition' }),
+    garage: control('Garage', actions.garage, { value: state.carName, disabled: state.started && state.mode === 'demolition' && !state.over }),
     autodrive: control('Autodrive', actions.autodrive, { toggle: state.autodrive, disabled: locked }),
     traffic: control('Traffic', actions.traffic, { toggle: state.traffic, disabled: locked }),
     driftTap: control('Tap to drift', actions.driftTap, { toggle: state.driftTap }),
-    popups: control('Popups', actions.popups, { toggle: state.popups }),
+    popups: control('Popups', actions.popups, { toggle: state.popups }), swapSides: control('Swap sides', actions.swapSides, { toggle: state.swapSides }), streetMap: control('Street map', actions.streetMap, { toggle: state.streetMap }),
     reset: control('Reset car', actions.reset, { value: state.running ? '−5 seconds' : '' }),
     map: control('City map', actions.map, { value: state.location.place }),
     weather: control('Weather', actions.weather, { value: WEATHER_CHOICES.find(([id]) => id === state.weather)?.[1] }),
@@ -59,9 +62,9 @@ export function menuModel(state, controls, { garage, result, mapImage, mapKey, m
   if (state.chooser === 'garage') return { id: 'car-dialog', title: 'Garage', flow: true, hint: VR_POINTING,
     subtitle: garage.shift ? `${garage.balance}${garage.unsaved ? ` · ${UNSAVED}` : ''} · Cab changes apply to your next shift` : `${garage.summary} · Paint ${garage.paintPrice} a color, on every car`,
     items: [...garage.paints, ...garage.liveries, ...garage.cars, ...garage.gear, back] };
-  if (state.over) return { id: `${state.mode}-results`, title: `Time up · ${result.cash}`,
+  if (state.over) return { id: `${state.mode}-results`, title: `${result.heading} · ${result.cash}`,
     subtitle: [result.name, state.mode === 'demolition' ? result.next : result.best].filter(Boolean).join(' · '), hint: VR_POINTING,
-    items: [item('retry', { primary: true }), item('keep'), item(state.mode === 'demolition' ? 'taxi' : 'garage', { value: undefined }), item('exit', { footer: true })] };
+    items: [item('retry', { primary: true }), item('keep'), item('garage', { value: undefined }), item('exit', { footer: true })] };
   if (!state.started) return { id: 'title', title: 'city driver', wordmark: true, mark, hint: VR_CONTROLS,
     items: [item('start', { primary: true }), item('demolition'), item('free'), item('exit')] };
   if (!state.paused) return null;

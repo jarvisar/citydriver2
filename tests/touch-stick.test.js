@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { touchDrivingInput, pressOnRelease } from '../src/touch-stick.js';
+import { touchDrivingInput, thirdPersonDrivingInput, pressOnRelease } from '../src/touch-stick.js';
 import { DrivingController } from '../src/vehicle.js';
 import { citydriverRoute } from '../src/world/city-route.js';
 
@@ -24,10 +24,14 @@ test('HUD pointer presses free keyboard focus while keyboard activation keeps it
   focused = true;
   listeners.click({ pointerType: '', detail: 0 });
   assert.equal(presses, 2); assert.equal(focused, true);
-  listeners.pointerup({ pointerType: 'touch', clientX: 50, clientY: 50, preventDefault() {} });
+  listeners.pointerdown({ pointerType: 'touch', pointerId: 4 }); listeners.pointerup({ pointerType: 'touch', pointerId: 4, clientX: 50, clientY: 50, preventDefault() {} });
   listeners.click({ pointerType: 'touch', detail: 1 });
   assert.equal(presses, 3, 'a touch and its compatibility click activate once');
   assert.equal(focused, false);
+  // A menu's button keeps the focus a click gave it, for the keyboard to go on from
+  focused = true; pressOnRelease(button, () => presses++, { keepFocus: true });
+  listeners.click({ pointerType: 'mouse', detail: 1 });
+  assert.equal(presses, 4); assert.equal(focused, true);
 });
 const directions = [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [-1, 1], [1, -1], [-1, -1]];
 
@@ -63,6 +67,18 @@ test('joystick distance controls speed and release stops without reversing', () 
     assert.ok(car.speed >= 0);
   }
   assert.equal(car.speed, 0);
+});
+
+test('a thumb set down again keeps the speed, and one let go stops as short as a ring needs', () => {
+  const stops = idle => thirdPersonDrivingInput({ x: 0, y: 0 }, idle).stop;
+  assert.equal(stops(0), 0); assert.equal(stops(.12), 0); assert.ok(stops(.18) > 0 && stops(.18) < 1); assert.equal(stops(.24), 1); assert.equal(thirdPersonDrivingInput({ x: 0, y: 0 }).stop, 1);
+  const run = lifted => {
+    const car = new DrivingController(); car.speed = 25; let gone = 0;
+    for (let t = 0; t < lifted; t += 1 / 120) { const { s, u } = car; car.update(1 / 120, thirdPersonDrivingInput({ x: 0, y: 0 }, t)); gone += Math.hypot(car.s - s, car.u - u); }
+    return { speed: car.speed, gone };
+  };
+  assert.ok(run(.12).speed > 24, 'a change of grip');
+  const stop = run(1.5); assert.ok(Math.abs(stop.speed) < .1); assert.ok(stop.gone < 12, `let go at 25 m/s it goes ${stop.gone.toFixed(1)} m`);
 });
 
 test('touch direction is independent of prior car heading and reverse speed', () => {

@@ -1,4 +1,4 @@
-import { $, text, hide, data, attribute, width } from './hud-dom.js';
+import { $, text, hide, data, attribute, property, width } from './hud-dom.js';
 
 // A run shows every panel. Free drive (see freeHudModel) shows only the task
 // card, and only while it has something to say.
@@ -11,7 +11,7 @@ export function renderRunHud(model) {
     text('taxi-boost-state', model.boostState);
     data('taxi-buttons', 'boosting', model.boosting); data('taxi-buttons', 'drifting', model.drifting);
     data('taxi-buttons', 'stage', String(model.driftStage)); data('taxi-buttons', 'turbo', model.turbo);
-    width('drift-charge-fill', `${Math.round(model.driftCharge * 100)}%`);
+    property('drift-charge', '--level', Math.round(model.driftCharge * 100) / 100);
     const state = $('drift-state');
     text('drift-state', model.driftState ?? state.dataset.idle ?? '');
   }
@@ -21,7 +21,7 @@ export function renderRunHud(model) {
     data('taxi-clock', 'urgent', model.urgent); data('taxi-hud', 'overtime', model.overtime);
     text('taxi-cash', model.cash); attribute($('taxi-cash'), 'aria-label', model.cashLabel);
     text('taxi-fares', model.fares); text('taxi-speed', model.speed);
-    width('taxi-boost-fill', `${model.boost * 100}%`);
+    property('taxi-boost', '--level', Math.round(model.boost * 100) / 100);
     attribute($('taxi-boost'), 'aria-valuenow', Math.round(model.boost * 100));
     if ($('taxi-controller-boost').value !== model.boost) $('taxi-controller-boost').value = model.boost;
   }

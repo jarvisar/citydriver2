@@ -94,7 +94,7 @@ test('stick deadzone and analog triggers, and only the triggers drive', () => {
 
 test('shortcuts fire once per press and Start works while paused', () => {
   const { input, device, actions } = fixture();
-  for (const [index, action] of [[9, 'pause'], [1, 'view'], [3, 'use'], [5, 'nextJourney'], [8, 'map'], [13, 'reset'], [14, 'zoomIn'], [15, 'zoomOut']]) {
+  for (const [index, action] of [[9, 'pause'], [1, 'view'], [3, 'use'], [8, 'map'], [13, 'reset'], [14, 'zoomIn'], [15, 'zoomOut']]) {
     hold(device, index); input.update(); input.update(); input.update();
     assert.equal(actions.filter(item => item === action).length, 1);
     hold(device, index, 0); input.update();
@@ -119,16 +119,19 @@ test('a click of R3 recenters, and holding it looks behind until it is let go', 
   hold(device, 11); frames(.05); input.clear(); hold(device, 11, 0); frames(.1); assert.deepEqual(actions, ['recenter']); assert.equal(input.state.lookBehind, 0);
 });
 
-test('scene shortcut works paused and consumes presses made in a modal', () => {
-  const { input, device, actions } = fixture();
-  hold(device, 5); input.update({ paused: true }); input.update({ paused: true });
-  assert.deepEqual(actions, ['nextJourney']);
+test('the shoulders switch the pause menu\'s tabs, once a press, and nothing else while driving or blocked', () => {
+  const { input, device, actions } = fixture(), pauseMenu = { paused: true, menu: 'pause' };
+  hold(device, 5); input.update(pauseMenu); input.update(pauseMenu);
+  assert.deepEqual(actions, ['menuTabNext']);
+  hold(device, 5, 0); input.update(pauseMenu);
+  hold(device, 4); input.update(pauseMenu); input.update(pauseMenu);
+  assert.deepEqual(actions, ['menuTabNext', 'menuTabPrevious']);
+  hold(device, 4, 0); input.update(pauseMenu);
+  hold(device, 5); input.update({ ...pauseMenu, blocked: true }); input.update(pauseMenu);
   hold(device, 5, 0); input.update();
-  hold(device, 5); input.update({ blocked: true }); input.update();
-  assert.deepEqual(actions, ['nextJourney']);
-  hold(device, 5, 0); input.update();
-  hold(device, 5); input.update();
-  assert.deepEqual(actions, ['nextJourney', 'nextJourney']);
+  hold(device, 5); input.update(); hold(device, 5, 0); input.update();
+  for (const menu of ['chooser', 'welcome']) { hold(device, 5); input.update({ menu }); hold(device, 5, 0); input.update({ menu }); }
+  assert.deepEqual(actions, ['menuTabNext', 'menuTabPrevious']);
 });
 
 test('A boosts and X drifts, as in Need for Speed and Burnout, or RB and LB as Shift and Space do', () => {
@@ -143,7 +146,7 @@ test('A boosts and X drifts, as in Need for Speed and Burnout, or RB and LB as S
   hold(device, 5); input.update(); assert.equal(input.state.descend, 1); assert.equal(input.state.sprint, 1); hold(device, 5, 0);
   hold(device, 2); input.update(); assert.equal(input.state.climb, 0, 'X drifts and nothing else'); hold(device, 2, 0);
   input.update();
-  assert.deepEqual(actions.filter(action => action !== 'nextJourney'), [], 'none of them is a shortcut');
+  assert.deepEqual(actions, [], 'none of them is a shortcut');
 });
 
 test('D-pad Down resets the car while driving but moves the focus in menus, and Y gets in and out in every mode', () => {
@@ -230,7 +233,7 @@ test('the pause screen takes the pad as a menu while its shortcuts stay live', (
   assert.equal(actions.length, 6);
   // The pause screen is a layer over the drive, not a modal, so its shortcuts
   // still work.
-  for (const [index, action] of [[9, 'pause'], [8, 'map'], [5, 'nextJourney'], [11, 'recenter']]) {
+  for (const [index, action] of [[9, 'pause'], [8, 'map'], [5, 'menuTabNext'], [11, 'recenter']]) {
     hold(device, index); input.update(pauseMenu); input.update(pauseMenu);
     assert.equal(actions.at(-1), action);
     hold(device, index, 0); input.update(pauseMenu);

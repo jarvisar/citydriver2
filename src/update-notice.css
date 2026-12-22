@@ -19,7 +19,7 @@
 @keyframes update-toast { from { opacity: 0; transform: translate(-50%, -14px) scale(.92); } }
 @media (prefers-reduced-motion: reduce) { #welcome .update-notice { animation: update-fade .3s ease-out both; } }
 @keyframes update-fade { from { opacity: 0; } }
-.pause-header .update-notice { grid-area: 3 / 1 / 4 / 3; margin-top: 10px; border-color: var(--city-edge); background: var(--city-recessed); box-shadow: var(--city-well); }
+.pause-header .update-notice { grid-column: 1 / -1; margin-top: 10px; border-color: var(--city-edge); background: var(--city-recessed); box-shadow: var(--city-well); }
 /* (a short landscape title fills the height, with room at the top) */
 @media (orientation: landscape) and (max-height: 460px) { #welcome .update-notice { top: 0; bottom: auto; margin: 0; } }
 @media (pointer: coarse) { .update-notice button { min-height: 44px; } }

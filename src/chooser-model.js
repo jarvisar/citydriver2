@@ -19,6 +19,9 @@ export function savingFor(fleet) {
     text: short ? `${label} in ${fleetMoney(short)}` : `${label} · ready to buy` };
 }
 
+// What the balance covers now, cars and gear
+export const readyToBuy = fleet => SHOP_IDS.filter(id => !fleet.owned.has(id) && carPrice(id) !== null && carPrice(id) <= fleet.balance);
+
 // Shown with the balance while saves are failing
 export const UNSAVED = 'Progress not saved';
 

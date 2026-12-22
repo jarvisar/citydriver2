@@ -58,13 +58,13 @@ const SPARE_RIDERS = 48;
 const PLACED_A_FRAME = 2, PLACED_NEAR = 80;
 // Hints for new drivers, each shown once in the instruction line and saved
 export const HINTS = {
-  rings: 'Stop in any ring for a fare · green rings pay most',
-  drive: 'Follow the arrow · arrive while the pill is green',
-  group: 'Each rider has a stop · the group pays at the last',
-  tips: 'Drifts, jumps and near misses tip · crashes end the combo',
+  rings: 'Stop in any ring · green pays most',
+  drive: 'Follow the green arrow',
+  group: 'Each rider has their own stop',
+  tips: 'Drifts and jumps earn tips',
 };
 const HINT_SECONDS = 7, HINTS_KEY = 'citydriver-taxi-hints';
-// Rating colors, as in taxi.css
+// Rating colors, as in hud.css
 const RATING_COLOURS = { speedy: '#7ce787', normal: '#ffd238', slow: '#ff8a7a' };
 // The ring's outline round a drop-off stretch, in the marker's frame (local -z
 // is the stop's heading). Each end is a half ring, so a one-point stretch
@@ -127,13 +127,6 @@ export class TaxiView {
     this.storage = storage;
     this.navigation = new DestinationArrow(globalThis.document ? $('taxi-arrow') : null);
     scene.add(this.navigation.headset);
-    this.measureTask = () => {
-      const task = $('taxi-task');
-      if (!task.hidden) $('app').style.setProperty('--taxi-task-bottom', `${task.getBoundingClientRect().bottom}px`);
-    };
-    this.taskObserver = globalThis.ResizeObserver && globalThis.document ? new ResizeObserver(this.measureTask) : null;
-    this.taskObserver?.observe($('taxi-task'));
-    globalThis.window?.addEventListener('resize', this.measureTask);
     this.group = new THREE.Group(); this.group.name = 'taxi-markers'; scene.add(this.group);
     this.ring = new THREE.RingGeometry(6 * markerScale, 6.5 * markerScale, 40); this.ring.rotateX(-Math.PI / 2);
     this.beam = new THREE.CylinderGeometry(6.3 * markerScale, 6.3 * markerScale, 5, 32, 1, true);
@@ -331,6 +324,7 @@ export class TaxiView {
   results(run, found = []) {
     const model = taxiResultModel(run, found), { license } = model;
     const summary = run.summary, career = run.career, beaten = id => Boolean(summary?.beaten.includes(id));
+    $('taxi-result-title').firstChild.textContent = model.heading;
     $('taxi-result-shift').textContent = `Shift ${clock(Math.round(run.elapsed))}`; $('taxi-result-shift').dataset.new = String(beaten('shift'));
     $('taxi-result-cash').textContent = model.cash;
     $('taxi-result-license').dataset.license = license.id;
@@ -364,7 +358,6 @@ export class TaxiView {
   }
   dispose() {
     this.navigation.dispose();
-    this.taskObserver?.disconnect(); globalThis.window?.removeEventListener('resize', this.measureTask);
     for (const { solid, glow } of this.palette.values()) { solid.dispose(); glow.dispose(); }
     for (const material of this.partyBadges.values()) { material.map.dispose(); material.dispose(); }
     for (const marker of this.markers) { marker.person?.dispose(); marker.shape?.band.dispose(); marker.shape?.wall.dispose(); }

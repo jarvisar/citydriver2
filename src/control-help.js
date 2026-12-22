@@ -1,4 +1,4 @@
-const storageKey = 'citydriver-control-help-dismissed';
+const storageKey = 'citydriver-control-help-dismissed', stickKey = 'citydriver-stick-help';
 let dismissed = false;
 let drivingHelpStarted = false;
 try { dismissed = localStorage.getItem(storageKey) === 'true'; } catch { /* Storage is optional. */ }
@@ -6,15 +6,22 @@ try { dismissed = localStorage.getItem(storageKey) === 'true'; } catch { /* Stor
 export const controlHelpDismissed = () => dismissed;
 
 export function updateControlHelp(speed) {
-  if (dismissed || drivingHelpStarted || Math.abs(speed) < .5) return;
+  if (drivingHelpStarted || Math.abs(speed) < .5) return;
   drivingHelpStarted = true;
   // Use elapsed time so the hint lasts five seconds even at low frame rates.
-  setTimeout(() => { document.body.dataset.drivingHelpExpired = 'true'; }, 5000);
+  setTimeout(() => {
+    document.body.dataset.drivingHelpExpired = 'true';
+    // (someone who has driven by touch has no more need of the stick's)
+    if (matchMedia('(pointer: coarse)').matches) try { localStorage.setItem(stickKey, 'known'); } catch { /* Told again next visit. */ }
+  }, 5000);
 }
 
 export function setupControlHelp() {
   document.body.dataset.controlHelpDismissed = String(dismissed);
-  for (const help of document.querySelectorAll('.controller-hint, #stick-help, .controls > span:first-child')) {
+  // The touch stick's goes by itself after the first drive: a close button
+  // there was under the steering thumb
+  try { document.querySelector('#stick-help').hidden = localStorage.getItem(stickKey) === 'known'; } catch { /* Storage is optional. */ }
+  for (const help of document.querySelectorAll('.controller-hint, .controls > span:first-child')) {
     help.setAttribute('data-control-help', '');
     const close = document.createElement('button');
     close.type = 'button'; close.className = 'dismiss-control-help';

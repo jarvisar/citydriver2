@@ -77,7 +77,10 @@ try {
       game.currentMenuModel().items.find(item => item.id === 'taxi').activate();
       check(game.carId === 'taxi', 'car command applies without a click');
       await garageClosed;
-      check(game.paused && game.currentMenuModel().id === 'pause', 'picking a car restores the pause menu');
+      check(!game.paused, 'a car picked goes straight to the drive too');
+      await game.action('pause'); await row('garage').activate();
+      const garageShut = closed('car-dialog'); game.currentMenuModel().items.find(item => item.id === 'back').activate(); await garageShut;
+      check(game.paused && game.currentMenuModel().id === 'pause', 'and Back goes back to the pause menu');
       // (the cabs are the garage's too)
       await row('taxi').activate(); await game.action('pause'); await row('garage').activate();
       game.taxi.fleet.credit(10000);

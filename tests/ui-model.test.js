@@ -35,6 +35,15 @@ test('menu choices and commands cover the title, pause modes, choosers and resul
     const controls = menuControls(state(extra), commands);
     assert.deepEqual([controls.switchMode, controls.otherRun].map(({ label, job }) => [label, job]), modes, JSON.stringify(extra));
   }
+  // Leaving a run for another mode is asked twice (the run goes unrecorded), and picking one in free drive is not
+  const asked = [], leaving = new Proxy({}, { get: (_, key) => key === 'leave' ? (id, go) => asked.push([id, go]) : () => calls.push(key) });
+  menuControls(state({ mode: 'free' }), leaving).switchMode.activate(); assert.equal(calls.pop(), 'taxi'); assert.equal(asked.length, 0);
+  menuControls(state({ mode: 'taxi' }), leaving).otherRun.activate();
+  assert.equal(asked[0][0], 'otherRun'); assert.notEqual(calls.at(-1), 'demolition'); asked[0][1](); assert.equal(calls.pop(), 'demolition');
+  assert.equal(menuControls(state({ mode: 'taxi', leaveArmed: 'otherRun' }), leaving).otherRun.label, 'Leave shift?');
+  assert.equal(menuControls(state({ mode: 'demolition', leaveArmed: 'switchMode' }), leaving).switchMode.label, 'Leave run?');
+  assert.equal(menuControls(state({ started: false }), commands).resume.label, 'Back', 'the title\'s settings go back to the title');
+  assert.equal(menuControls(state({ mode: 'free', testing: true }), commands).endTest.shown, true); assert.equal(menuControls(state({ mode: 'free' }), commands).endTest.shown, false);
   for (const [mode, driving] of [['taxi', ['End shift', 'Free drive', 'Demolition', 'Garage', 'Tap to drift', 'Popups', 'Reset car']],
     ['demolition', ['Restart run', 'End run', 'Free drive', 'Taxi shift', 'Tap to drift', 'Popups', 'Reset car']], ['free', ['Taxi shift', 'Demolition', 'Garage', 'Autodrive', 'Traffic', 'Tap to drift', 'Popups', 'Reset car']]]) {
     model = build(state({ mode, running: mode !== 'free' }));
@@ -50,9 +59,10 @@ test('menu choices and commands cover the title, pause modes, choosers and resul
   model = build(state({ over: true, chooser: 'map' }), { mapKey: 1 });
   assert.equal(model.id, 'map', 'a chooser can cover results'); model.items[0].activate(); assert.equal(calls.at(-1), 'back');
   for (const mode of ['taxi', 'demolition']) {
-    model = build(state({ mode, over: true }), { result: { cash: '$500', name: 'Class D', next: 'Next rating', best: 'Best $600' } });
+    model = build(state({ mode, over: true }), { result: { heading: 'Time up', cash: '$500', name: 'Class D', next: 'Next rating', best: 'Best $600' } });
     assert.equal(model.title, 'Time up · $500');
-    assert.deepEqual(model.items.slice(0, 3).map(item => item.label), mode === 'taxi' ? ['Next shift', 'Free drive', 'Garage'] : ['Play again', 'Free drive', 'Taxi shift']);
+    assert.deepEqual(model.items.slice(0, 3).map(item => item.label), mode === 'taxi' ? ['Next shift', 'Free drive', 'Garage'] : ['Play again', 'Free drive', 'Garage']);
+    assert.equal(model.items[2].disabled, false, 'the garage is open from either run\'s results');
     assert.equal(model.items[2].value, undefined, 'results keep the short action labels');
     model.items[0].activate(); assert.equal(calls.at(-1), mode);
     model.items[1].activate(); assert.equal(calls.at(-1), 'keep');
@@ -208,7 +218,8 @@ test('rendering the same HUD twice does not advance cash or hints, and desktop e
   let writes = 0;
   const element = () => {
     const attributes = new Map();
-    return { textContent: '', hidden: false, dataset: {}, style: {}, value: 0,
+    const style = { getPropertyValue: name => style[name] ?? '', setProperty: (name, value) => { writes++; style[name] = value; } };
+    return { textContent: '', hidden: false, dataset: {}, style, value: 0,
       getAttribute: name => attributes.get(name), setAttribute: (name, value) => { writes++; attributes.set(name, value); } };
   };
   const previous = globalThis.document;

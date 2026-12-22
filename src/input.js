@@ -6,6 +6,15 @@ import { XRInput } from './xr-input.js';
 // Held along with the stick, not in place of it: what the touch buttons press, and the look behind
 const BUTTONS = new Set(['boost', 'handbrake', 'climb', 'descend', 'jump', 'sprint', 'lookBehind']);
 
+// A thumb this far (px) outside a round drive button still has it, and one
+// between the two, this near both, has both
+const NEAR = 13, BETWEEN = 25;
+// How far outside a round button a touch is
+function beside(button, event) {
+  const box = button.getBoundingClientRect(), radius = box.width / 2;
+  return Math.hypot(event.clientX - box.left - radius, event.clientY - box.top - radius) - radius;
+}
+
 export class Input {
   constructor(onAction, onControllerConnection = () => {}, onKonami = () => {}) {
     this.keys = new Set(); this.onAction = onAction;
@@ -18,25 +27,43 @@ export class Input {
     this.codes = { forward: ['KeyW', 'ArrowUp', 'Numpad8'], brake: ['KeyS', 'ArrowDown', 'Numpad2'], left: ['KeyA', 'ArrowLeft', 'Numpad4'], right: ['KeyD', 'ArrowRight', 'Numpad6'], handbrake: ['Space'], boost: ['ShiftLeft', 'ShiftRight'], climb: ['Space'], descend: ['ShiftLeft', 'ShiftRight'], jump: ['Space'], sprint: ['ShiftLeft', 'ShiftRight'], lookBehind: ['KeyC'] };
     this.touchButtons = {}; this.buttonPointers = new Map();
     // Each touch button presses what its key does: Space's drifts, climbs or jumps, Shift's boosts, descends or sprints
-    for (const [key, actions] of [['boost', ['boost', 'descend', 'sprint']], ['handbrake', ['handbrake', 'climb', 'jump']]]) {
-      const button = document.querySelector(`[data-drive-button="${key}"]`);
-      if (!button) continue;
-      const hold = held => { for (const action of actions) this.touchButtons[action] = held; };
+    const buttons = [['boost', ['boost', 'descend', 'sprint']], ['handbrake', ['handbrake', 'climb', 'jump']]]
+      .map(([key, actions]) => ({ button: document.querySelector(`[data-drive-button="${key}"]`), actions })).filter(({ button }) => button);
+    const hold = () => { for (const { button, actions } of buttons) {
+      const held = [...this.buttonPointers.values()].some(pointer => pointer.buttons.includes(button));
+      for (const action of actions) this.touchButtons[action] = held;
+    } };
+    const under = event => {
+      if (event.pointerType === 'mouse') return [];
+      const near = buttons.map(({ button }) => ({ button, off: beside(button, event) })), on = near.find(each => each.off <= 0);
+      if (on) return [on.button];
+      return near.filter(near.every(each => each.off <= BETWEEN) ? () => true : each => each.off <= NEAR).map(each => each.button);
+    };
+    // (and the space between them, on a touch screen: see hud.css)
+    const seam = document.querySelector('.drive-seam');
+    for (const button of [...buttons.map(each => each.button), ...seam ? [seam] : []]) {
       button.addEventListener('pointerdown', event => {
-        event.preventDefault(); this.buttonPointers.set(event.pointerId, { button, x: event.clientX, y: event.clientY });
-        button.setPointerCapture(event.pointerId); hold(true);
+        // (a thumb down between the two holds both)
+        event.preventDefault(); this.buttonPointers.set(event.pointerId, { button, buttons: button === seam ? buttons.map(each => each.button) : [...new Set([button, ...under(event)])], x: event.clientX, y: event.clientY });
+        button.setPointerCapture(event.pointerId); hold();
       });
       button.addEventListener('pointermove', event => {
         const held = this.buttonPointers.get(event.pointerId);
-        if (held) this.touchStick.dragButton(held, event);
+        if (!held) return;
+        // (sliding onto the other presses it instead. Off them both, what was held still is, and the view turns)
+        const on = under(event);
+        if (on.length && (on.length !== held.buttons.length || on.some(each => !held.buttons.includes(each)))) { held.buttons = on; hold(); }
+        this.touchStick.dragButton(held, event, !on.length);
       });
       for (const type of ['pointerup', 'pointercancel', 'lostpointercapture']) button.addEventListener(type, event => {
         this.buttonPointers.delete(event.pointerId); this.touchStick.liftButton(event.pointerId);
-        hold([...this.buttonPointers.values()].some(held => held.button === button));
+        hold();
         if (type === 'pointerup') button.blur();
       });
     }
-    window.addEventListener('resize', () => this.clearTouchButtons());
+    // (turned over, not its browser's bars sliding away: see TouchStick)
+    let width = window.innerWidth;
+    window.addEventListener('resize', () => { if (window.innerWidth !== width) { width = window.innerWidth; this.clearTouchButtons(); } });
     // The driving simulation reads this up to twelve times per displayed frame, so
     // it fills one reused record rather than building a fresh object each step.
     this.actions = Object.keys(this.codes);

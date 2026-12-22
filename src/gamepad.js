@@ -118,7 +118,7 @@ export class GamepadInput {
     // Sample once per display frame, including while paused, so held shortcuts
     // fire once and Start can resume the game without a keyboard or touchscreen.
     this.state = paused ? {} : state;
-    const pause = pressed(9), view = pressed(1), use = pressed(3), nextJourney = pressed(5);
+    const pause = pressed(9), view = pressed(1), use = pressed(3), tabNext = pressed(5), tabPrevious = pressed(4);
     const map = pressed(8), recenter = paused ? pressed(11) : unclicked, reset = pressed(13);
     const back = pressed(1), confirm = pressed(0), autodrive = pressed(12);
     const zoomIn = pressed(14), zoomOut = pressed(15);
@@ -152,14 +152,16 @@ export class GamepadInput {
     }
     if (map) { this.onAction('map'); return; }
     if (pause) { this.onAction('pause'); return; }
-    if (nextJourney) this.onAction('nextJourney');
     if (recenter) { this.onAction('recenter'); return; }
     if (paused) {
       // Paused, the D-pad and sticks move the pause screen's focus ring rather
       // than the car, so resume, the garage and the graphics settings are all
       // reachable without a keyboard or a touchscreen.
+      // The shoulders switch its tabs.
       if (menu !== 'pause') return;
-      if (previous) this.onAction('menuPrevious');
+      if (tabPrevious) this.onAction('menuTabPrevious');
+      else if (tabNext) this.onAction('menuTabNext');
+      else if (previous) this.onAction('menuPrevious');
       else if (next) this.onAction('menuNext');
       else if (up) this.onAction('menuUp');
       else if (down) this.onAction('menuDown');

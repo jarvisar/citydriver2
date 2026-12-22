@@ -18,6 +18,8 @@ export class TestDrive {
     Object.assign(this, { id, left: seconds, total: seconds, over: false, ending: 0, warned: false });
   }
   stop() { this.id = null; this.over = false; }
+  // Handed back early: the next step finds its time up
+  end() { this.left = Math.min(this.left, 1e-6); this.warned = true; }
   // A step. `inCar`: the player is driving it. `still`: it has stopped (and
   // landed). Returns 'warn' as it nears the end, 'over' as time runs out,
   // 'done' once the car can be swapped, 'gone' if they weren't in it then

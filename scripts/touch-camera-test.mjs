@@ -71,7 +71,7 @@ try {
     assert.equal(after.drive, null); assert.notEqual(after.look, null);
     assert.ok(changed(before.camera, after.camera), 'the right thumb alone must move the camera');
     assert.ok(Math.abs(after.speed) < .1, 'and not the car');
-    assert.match(after.hint, /Right side/);
+    assert.match(after.hint, /other side to look/);
     await touch('touchEnd', []);
     assert.equal((await state()).look, null);
 
@@ -82,7 +82,7 @@ try {
     assert.ok(steering.y > .3); assert.equal((await state()).look, null);
     await page.waitForTimeout(400);
     assert.ok((await state()).speed > 1, 'the left thumb alone must drive');
-    // and another on its side does nothing
+    // and another on its side does nothing while the first is down
     await touch('touchStart', [drive, [7, drive[1] + 60, drive[2] + 40]]);
     after = await state(); assert.equal(after.look, null); assert.deepEqual(after.vector, steering);
     await touch('touchEnd', [drive]);
@@ -164,15 +164,26 @@ try {
 
     // A thumb dragged off Boost looks round and boosts on
     await touch('touchStart', [boost]);
-    await touch('touchMove', [[3, boost[1] - 8, boost[2]]]);
-    before = await state(); assert.equal(before.look, null, 'a resting thumb is no look'); assert.ok(before.boost);
-    await touch('touchMove', [[3, boost[1] - 90, boost[2] - 30]]);
+    await touch('touchMove', [[3, boost[1] - 25, boost[2] - 10]]);
+    before = await state(); assert.equal(before.look, null, 'a thumb rolling about on it is no look'); assert.ok(before.boost);
+    await touch('touchMove', [[3, boost[1] - 50, boost[2] - 60]]); await touch('touchMove', [[3, boost[1] - 90, boost[2] - 90]]);
     await page.waitForTimeout(200);
     after = await state();
     assert.ok(after.boost, 'Boost stays held'); assert.notEqual(after.look, null);
     assert.ok(changed(before.camera, after.camera), 'a drag off Boost must move the camera');
     await touch('touchEnd', []);
     after = await state(); assert.equal(after.boost, false); assert.equal(after.look, null);
+
+    // One thumb has Boost and Drift from between them, and slides from one to
+    // the other without turning the view
+    const driftBox = await page.locator('[data-drive-button="handbrake"]').boundingBox(), drift = [3, driftBox.x + driftBox.width / 2, driftBox.y + driftBox.height / 2];
+    const held = () => page.waitForTimeout(60).then(() => page.evaluate(() => { const { boost, handbrake } = window.__citydriver.input.state; return [boost, handbrake].map(Boolean); }));
+    before = await state();
+    await touch('touchStart', [[3, (boost[1] + drift[1]) / 2, (boost[2] + drift[2]) / 2]]); assert.deepEqual(await held(), [true, true], 'between them');
+    await touch('touchMove', [drift]); assert.deepEqual(await held(), [false, true]);
+    await touch('touchMove', [boost]); assert.deepEqual(await held(), [true, false]);
+    assert.equal((await state()).look, null);
+    await touch('touchEnd', []); assert.deepEqual(await held(), [false, false]);
 
     // First-person gets the same gesture. Pausing with a third finger must
     // release both captures and must not click the new Resume button.

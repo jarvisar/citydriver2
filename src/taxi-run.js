@@ -149,9 +149,9 @@ export function partySize(seed) {
 // pay for arriving early), thrill seekers (double stunt tips) or nervous
 // (half the fare again for no crashes).
 export const MOODS = {
-  hurry: { label: 'In a hurry', rule: 'Double pay for arriving early', clock: .7, early: 1 },
-  thrill: { label: 'Thrill seeker', rule: 'Stunt tips count double', tips: 2 },
-  nervous: { label: 'Nervous', rule: 'Pays half again for no crashes', smooth: .5 },
+  hurry: { label: 'In a hurry', rule: 'Double pay if early', clock: .7, early: 1 },
+  thrill: { label: 'Thrill seeker', rule: 'Stunts tip double', tips: 2 },
+  nervous: { label: 'Nervous', rule: '+50% for no crashes', smooth: .5 },
 };
 // Whether a special rider was satisfied: Speedy, a stunt tip, or no crash
 export const pleased = (mood, { rating, tips, shaken }) => mood === 'hurry' ? rating === 'speedy' : mood === 'thrill' ? tips > 0 : mood === 'nervous' ? !shaken : false;

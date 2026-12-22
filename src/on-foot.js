@@ -63,7 +63,8 @@ const CLIMB = 1.4;
 const STOPPING = { stop: 1 }, LANDING = { land: true }, STILL = { walk: { x: 0, z: 0 }, jump: false, sprint: false, face: true, aim: NaN };
 // (whether the controls ask anything of something flying: any of it takes over from its landing)
 const FLYING = ['forward', 'brake', 'left', 'right', 'climb', 'descend'];
-const flown = state => FLYING.some(key => state[key]) || Boolean(state.touchStick || state.touchDrive?.amount);
+// (a stick let go still reads 0, 0)
+const flown = state => FLYING.some(key => state[key]) || Boolean(state.touchStick?.x || state.touchStick?.y || state.touchDrive?.amount);
 
 // From someone's side at `p` to a car's (`shape`, see shapeOf), in meters
 function gapTo(p, shape) {

@@ -24,9 +24,11 @@ function baseHud(run, vehicle, free = false) {
     combo: '', party: '', band: '', nextStop: '', mood: '', detail: '', info: '', fareStatus: '', arriving: false, taskUrgent: false, overtime: false };
 }
 
-// The waiting fare the cab is closest to, within sight of its ring
-const NEARBY_FARE = 32;
+// The waiting fare the cab is closest to, within sight of its ring. Not at
+// speed (m/s): driving past a few rings, the card changed every second.
+const NEARBY_FARE = 32, PASSING_SPEED = 15;
 function nearbyFare(run, vehicle) {
+  if (Math.abs(vehicle.speed) > PASSING_SPEED) return run.boarding ?? null;
   const near = customer => Math.hypot(customer.s - vehicle.s, customer.u - vehicle.u);
   return run.boarding ?? run.customers.reduce((best, customer) => near(customer) < NEARBY_FARE && (!best || near(customer) < near(best)) ? customer : best, null);
 }
@@ -157,7 +159,7 @@ export function freeHudModel(stunts, vehicle, { taxi = null, demolition = null, 
   // it left a shift picked on the menus with nothing on screen.)
   if (taxi?.waiting) {
     return Object.assign(model, { task: true, status: 'standby', stage: 'Taxi shift', fareStatus: `Clock ${Math.round(taxi.timeLeft)} s`,
-      title: 'Find a passenger', party: 'Stop in a ring · the clock starts with the first fare', info: 'party' });
+      title: 'Find a passenger', party: 'Stop in a ring to start', info: 'party' });
   }
   return model;
 }

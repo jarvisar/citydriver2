@@ -12,6 +12,8 @@ export const DISTRICT_COLORS = {
   'Warehouse district': '#9a93ad', 'Civic quarter': '#d9cfae', Midtown: '#6fa2d8',
 };
 const MARGIN = 60;
+// How wide the pause menu's small map is drawn, in CSS pixels
+const TILE_WIDTH = 420;
 
 // Where the HUD says Downtown (see cityDistrict)
 const DOWNTOWN = .558;
@@ -89,31 +91,40 @@ export class WorldMap {
     if (u < b.minX || u > b.maxX || s < b.minY || s > b.maxY || this.city.mask.at(u, s)) return null;
     return cityDistrict(s, u);
   }
+  // (drawn while the game loads, so the first pause has it ready)
+  tileImage(ratio = Math.min(window.devicePixelRatio || 1, 2)) {
+    const image = document.createElement('canvas'), { height } = this.frame(TILE_WIDTH);
+    image.width = Math.round(TILE_WIDTH * ratio); image.height = Math.round(height * ratio);
+    this.paint(image.getContext('2d'), TILE_WIDTH, ratio);
+    return image;
+  }
+  // The pause menu's tile: the city filling the canvas, without names or
+  // markers, and the player on it. The city is drawn once and kept.
+  drawTile(canvas, vehicle, parked = null) {
+    const ratio = Math.min(window.devicePixelRatio || 1, 2), width = canvas.clientWidth, height = canvas.clientHeight;
+    if (!width || !height) return;
+    // (its size as drawn: a phone turned over stretches it until it is drawn again)
+    canvas.dataset.drawn = `${width} ${height}`;
+    const cover = Math.max(width, height * this.aspect);
+    canvas.width = Math.round(width * ratio); canvas.height = Math.round(height * ratio);
+    const ctx = canvas.getContext('2d'), { height: tall, toCanvas } = this.frame(cover), [x, y] = toCanvas(vehicle.u, vehicle.s);
+    // (as near the player as its edges allow)
+    const left = Math.min(Math.max(0, x - width / 2), cover - width), top = Math.min(Math.max(0, y - height / 2), tall - height);
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0); ctx.translate(-left, -top);
+    ctx.drawImage(this.tile ??= this.tileImage(ratio), 0, 0, cover, tall);
+    if (parked) drawParkedCar(ctx, ...toCanvas(parked.u, parked.s), 7);
+    this.arrow(ctx, x, y, vehicle.heading ?? 0);
+  }
   // (`parked`: the car the player left, { s, u }, if there is one: see OnFoot.
   // `found`: the places found. `jumps`: the city's named jumps, each
   // { u, s, heading, landed })
   draw(canvas, vehicle, parked = null, found = [], jumps = []) {
-    const width = canvas.clientWidth || canvas.width, { scale, height, toCanvas } = this.frame(width);
+    const width = canvas.clientWidth || canvas.width, { height, toCanvas } = this.frame(width);
     const ratio = Math.min(window.devicePixelRatio || 1, 2);
     const pixelWidth = Math.round(width * ratio), pixelHeight = Math.round(height * ratio);
     if (canvas.width !== pixelWidth || canvas.height !== pixelHeight) { canvas.width = pixelWidth; canvas.height = pixelHeight; }
-    const ctx = canvas.getContext('2d'), b = this.bounds, cache = this.cache;
-    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
-    ctx.fillStyle = '#20383e'; ctx.fillRect(0, 0, width, height);
-    ctx.save();
-    ctx.translate(-b.minX * scale, b.maxY * scale); ctx.scale(scale, -scale);
-    for (const [style, path] of this.tints) { ctx.fillStyle = DISTRICT_COLORS[style] ?? '#48626a'; ctx.fill(path); }
-    // the lots a shade darker, so the blocks keep their grain
-    ctx.fillStyle = '#10202614'; ctx.fill(cache.lots);
-    ctx.fillStyle = '#e4d9ba'; ctx.fill(cache.grounds);
-    ctx.fillStyle = '#4e705d'; ctx.fill(cache.parks);
-    ctx.fillStyle = '#477e8b'; ctx.fill(cache.water, 'evenodd');
-    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
-    for (const [key, path] of cache.roads) {
-      if (key === 'path') continue;
-      ctx.strokeStyle = '#2b3f47'; ctx.lineWidth = Math.max(key, 1.4 / scale); ctx.stroke(path);
-    }
-    ctx.restore();
+    const ctx = canvas.getContext('2d');
+    this.paint(ctx, width, ratio);
     // The places found, in their notebook colors, under the names
     const small = width < 560;
     for (const place of found) {
@@ -148,13 +159,33 @@ export class WorldMap {
     }
     if (parked) drawParkedCar(ctx, ...toCanvas(parked.u, parked.s), small ? 7 : 9);
     // The car: a white arrow pointing the way it faces (heading 0 is north)
-    if (vehicle) {
-      const [x, y] = toCanvas(vehicle.u, vehicle.s);
-      ctx.save(); ctx.translate(x, y); ctx.rotate(vehicle.heading ?? 0);
-      ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.fillStyle = '#ffd23840'; ctx.fill();
-      ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(6.5, 7); ctx.lineTo(0, 3.5); ctx.lineTo(-6.5, 7); ctx.closePath();
-      ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#17262f'; ctx.lineWidth = 2; ctx.stroke(); ctx.fill();
-      ctx.restore();
+    if (vehicle) this.arrow(ctx, ...toCanvas(vehicle.u, vehicle.s), vehicle.heading ?? 0);
+  }
+  arrow(ctx, x, y, heading) {
+    ctx.save(); ctx.translate(x, y); ctx.rotate(heading);
+    ctx.beginPath(); ctx.arc(0, 0, 13, 0, Math.PI * 2); ctx.fillStyle = '#ffd23840'; ctx.fill();
+    ctx.beginPath(); ctx.moveTo(0, -9); ctx.lineTo(6.5, 7); ctx.lineTo(0, 3.5); ctx.lineTo(-6.5, 7); ctx.closePath();
+    ctx.fillStyle = '#ffffff'; ctx.strokeStyle = '#17262f'; ctx.lineWidth = 2; ctx.stroke(); ctx.fill();
+    ctx.restore();
+  }
+  // The city itself, `width` CSS pixels across: districts, lots, water and streets
+  paint(ctx, width, ratio) {
+    const { scale, height } = this.frame(width), b = this.bounds, cache = this.cache;
+    ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
+    ctx.fillStyle = '#20383e'; ctx.fillRect(0, 0, width, height);
+    ctx.save();
+    ctx.translate(-b.minX * scale, b.maxY * scale); ctx.scale(scale, -scale);
+    for (const [style, path] of this.tints) { ctx.fillStyle = DISTRICT_COLORS[style] ?? '#48626a'; ctx.fill(path); }
+    // the lots a shade darker, so the blocks keep their grain
+    ctx.fillStyle = '#10202614'; ctx.fill(cache.lots);
+    ctx.fillStyle = '#e4d9ba'; ctx.fill(cache.grounds);
+    ctx.fillStyle = '#4e705d'; ctx.fill(cache.parks);
+    ctx.fillStyle = '#477e8b'; ctx.fill(cache.water, 'evenodd');
+    ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+    for (const [key, path] of cache.roads) {
+      if (key === 'path') continue;
+      ctx.strokeStyle = '#2b3f47'; ctx.lineWidth = Math.max(key, 1.4 / scale); ctx.stroke(path);
     }
+    ctx.restore();
   }
 }

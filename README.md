@@ -37,7 +37,7 @@ Demolition puts you in the orange demolition truck with one minute to cause as m
 
 Free drive has no timer. You start with the Surf Wagon for free drive and the Taxi for shifts, and the garage sells everything else: more cabs, ordinary cars, specials like the monster truck, the city bus, a fire engine and an ambulance, a helicopter and a plane for seeing the city from the air, and a jetpack for getting about on foot. Pick a car you don't own to buy it or test drive it for two minutes. The first test drive of each one is free. Weather settings and the places you've found are in the pause menu. Driving past a landmark or dropping a passenger at one marks it as found, and found places show up on the city map. Most of what stands in their grounds can be knocked over like street furniture, and their steps, platforms and stands can be climbed on foot. Press forward on the main menu to enter free drive.
 
-The modes all happen in the same city. In a cab you own, passengers wait around you in free drive too, so stopping in a ring starts a shift wherever you are. Cabs and the demolition truck also come by in the traffic now and then, and the street map shows where they are. Get out and take one to start its job on the spot: a cab has passengers waiting around it, and the truck's run starts with the first thing it hits. While you work as a cab the other cabs stay off the road, and the same goes for the truck. In a shift or a run, press E twice to end it and get out. When a shift or a demolition run ends, Free drive carries on from the same spot in the same vehicle. In free drive, drifts, jumps, near misses, smashes and flying stunts chain together like demolition hits, and when the chain runs out it's paid into your fleet balance. Crashing or running someone over loses it. New places and jump stars pay too, and so does demolition, so everything counts toward the next car and the next driver rank. See [money and the garage](docs/economy.md) for what each mode pays and what things cost.
+The modes all happen in the same city. In a cab you own, passengers wait around you in free drive too, so stopping in a ring starts a shift wherever you are. Cabs and the demolition truck also come by in the traffic now and then, and the street map shows where they are. Get out and take one to start its job on the spot: a cab has passengers waiting around it, and the truck's run starts with the first thing it hits. While you work as a cab the other cabs stay off the road, and the same goes for the truck. In a shift or a run, press E twice to end it and get out. When a shift or a demolition run ends, Free drive carries on from the same spot in your own car. In free drive, drifts, jumps, near misses, smashes and flying stunts chain together like demolition hits, and when the chain runs out it's paid into your fleet balance. Crashing or running someone over loses it. New places and jump stars pay too, and so does demolition, so everything counts toward the next car and the next driver rank. See [money and the garage](docs/economy.md) for what each mode pays and what things cost.
 
 R puts the car back on the road. New city is in the pause menu, and it has to be pressed twice since the places you've found and your jump stars are only kept for the current city.
 
@@ -78,19 +78,26 @@ The controller layout is the one most driving games use (Need for Speed Heat, Bu
 | Camera distance | Mouse wheel or [ / ] | D-pad left / right |
 | Pause | P / Escape (Escape also frees the mouse) | Start / Menu |
 | Reset car (−5 seconds in a run) | R | D-pad Down |
-| Garage (cars, cabs and liveries) | G | Pause menu |
+| Garage (cars, cabs and liveries) | G | Main menu or pause menu |
 | Autodrive (free drive) | H | D-pad Up |
 | Get out / get in (free drive), end a shift or run (press twice) | E, then E again to jump out | Y / Triangle, then again to jump out |
 | Walk (on foot) | W A S D / arrows | Left stick |
 | Sprint (on foot) | Shift | RT / R2 or RB / R1 |
 | Jump / jetpack (hold) / parachute (tap up high) (on foot) | Space | A / Cross or LB / L1 |
 | Fullscreen | F, or Fullscreen in the pause menu | Fullscreen in the pause menu |
-| Sound | Pause menu | Pause menu |
+| Sound | Settings in the pause menu | Settings in the pause menu |
 | City map | M, or City map on the street map | View / Share |
-| Street map (show / hide) | N, or its arrow button | |
+| Street map (show / hide) | N, its arrow button, or Settings in the pause menu | Settings in the pause menu |
+| Pause menu tabs | Left / Right arrow | LB / L1 and RB / R1 |
 | Menus | Tab, Enter | D-pad or left stick to choose, A / Cross to select, B / Circle to go back |
 
-On touch screens, drag on the left side to drive and use Boost and Drift at the bottom right with the other thumb. Hold Drift while steering to drift in chase view. The Drift button shows the spark color and a bar that fills toward the next one. Press and hold Drift in the air and steer to spin. Release the stick to stop. Drag on the right side to look around, or pinch there to zoom. A drag that starts on Boost or Drift also looks around while the button stays held. In the overhead view, drag anywhere to drive and pinch to zoom. In the helicopter and the plane, hold Climb or Descend. On foot, drag the stick the way to walk and push it further to run. Tap Jump to hop or hold it to fly, hold Sprint, and tap Get out or Get in.
+On touch screens, drag on the left side to drive and use Boost and Drift at the bottom right with the other thumb. Pushing the stick any way but down gives gas, and the car slows a little into a hard turn. Pull it down to brake and reverse. Let go to stop. The stick waits in the corner, but it works from wherever your thumb lands on that side.
+
+Hold Drift while steering to drift. The ring around it takes the spark color and fills toward the next one. Press and hold Drift in the air and steer to spin. One thumb can hold Boost and Drift together from between them, or slide from one to the other. In a run, the ring around Boost shows how much is left.
+
+Drag on the right side to look around, or pinch there to zoom. A drag that starts on Boost or Drift and leaves the buttons also looks around while the button stays held. In the overhead view, drag anywhere to drive and pinch to zoom. In the helicopter and the plane, hold Climb or Descend. On foot, drag the stick the way to walk, hold Sprint to run, and tap Jump to hop or hold it to fly. Get out and Get in are above Boost.
+
+Tap the street map to open the city map. Controls in the pause menu has Swap sides, which puts the stick on the right and the buttons on the left, and three button sizes.
 
 ### Camera
 
@@ -100,15 +107,15 @@ The mouse looks around as soon as a drive starts. Escape pauses and frees the po
 
 Zoom all the way in to enter first person, and zoom out to return to third person. In the overhead view, zooming changes the height.
 
-Pause, then Display, then Camera has these settings. Driving and walking each keep their own view and distance, and mouse, touch, and controller each keep their own look settings.
+Camera, under Settings in the pause menu, has these settings. Driving and walking each keep their own view and distance, and mouse, touch, and controller each keep their own look settings.
 
 - **Auto-center:** turn it off to keep the view where you point it, even while driving.
 - **Sensitivity**, **Invert horizontal look**, and **Invert vertical look**.
 - **Mouse look:** turn it off to keep the pointer free until you click the view.
 
-On tablets, the camera buttons under the pause button zoom and recenter the view. Phones leave them out to keep the screen clear. On phones the reset button appears after the car has been stopped for three seconds, in free drive or a run. F3 toggles the FPS counter.
+On tablets, the camera buttons under the pause button zoom and recenter the view. Phones leave them out to keep the screen clear. On phones the Reset button appears after the car has been stopped for three seconds, in free drive or a run. Reset car is in the pause menu too. F3 toggles the FPS counter.
 
-If holding Drift gets tiring, turn on Tap to drift in the pause menu. Then one tap starts holding the button and the next one lets go. Controllers, VR controllers and Android phones vibrate for drift sparks, boosts, crashes and hard landings. Vibration in the pause menu turns it off.
+Controls in the pause menu lists the controls for the keyboard, controller or touch screen in use. If holding Drift gets tiring, turn on Tap to drift there. Then one tap starts holding the button and the next one lets go. Controllers, VR controllers and Android phones vibrate for drift sparks, boosts, crashes and hard landings. Vibration, in the same place, turns it off.
 
 ### VR
 

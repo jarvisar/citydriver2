@@ -25,7 +25,7 @@ const useAccent = mode => {
   Object.assign(UI, { accent: flat, accentHover: hover, accentTop: top, accentBottom: bottom, accentEdge: edge, accentSoft: soft });
 };
 useAccent('taxi');
-// Fare ratings and goals, as the taxi HUD colors them (taxi.css), and a demolition run's news
+// Fare ratings and goals, as the taxi HUD colors them (hud.css), and a demolition run's news
 export const TONES = { speedy: '#7ce787', normal: '#ffd238', slow: '#ff8a7a', goal: '#c3f4bb', chain: '#ff9433', banked: '#ffd6ad', bonus: '#8ff0b0' };
 // Where the panels hang: meters from the eyes, degrees below eye level and
 // width in meters. Both are drawn at about 27 canvas pixels a degree, a

@@ -71,10 +71,8 @@ body[data-journey=city] .paint-shop { background: #fff6; }
   .paint-current { text-align: left; }
   .paint-swatches { gap: 6px; }
   .car-card-plain { display: flex; padding: 13px 14px; }
-  .car-card .chooser-card-title { font-size: 12px; }
-  .car-card { grid-template-columns: 130px 1fr; }
   .car-meter { grid-template-columns: 72px minmax(0, 1fr); gap: 8px; font-size: 11px; margin-top: 4px; }
-  .car-meters { margin-top: 8px; max-width: 190px; }
+  .car-meters { margin-top: 6px; }
 }
 /* A wide screen shows four cars to a row, so more of the garage is in view. */
 @media (min-width: 1200px) and (min-height: 700px) {
@@ -171,3 +169,42 @@ body[data-journey=city] .paint-shop { background: #fff6; }
 /* Gear says what it does where a car has its meters */
 .gear-about { display: block; margin-top: 8px; max-width: 260px; font-size: 12px; line-height: 1.5; color: var(--city-muted); }
 .offer-copy .gear-about { max-width: none; margin-top: 10px; }
+/* A phone shows two cars to a row upright, each a picture over its name and
+   a small square of meters */
+@media (max-width: 600px) {
+  #car-dialog .chooser-options { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 10px; }
+  #car-dialog .car-card { display: flex; flex-direction: column; }
+  .car-card .chooser-art { width: 100%; height: auto; min-height: 0; }
+  .car-card .chooser-card-copy { padding: 8px 10px 10px; }
+  .car-card .car-meters { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 4px 10px; max-width: none; }
+  .car-card .car-meter { display: block; margin: 0; }
+  .car-card .car-meter-track { display: block; margin-top: 2px; }
+  .car-price { top: 6px; right: 6px; }
+  /* (room over the car for its price) */
+  .car-card .car-art { padding-top: 18px; }
+  .gear-card .gear-about { margin-top: 4px; font-size: 11px; line-height: 1.4; }
+  .car-card:not([aria-current=true]) .chooser-current { display: none; }
+}
+@media (max-width: 350px) {
+  .car-card .car-meters { display: block; }
+  .car-card .car-meter { display: grid; grid-template-columns: 66px minmax(0, 1fr); gap: 5px; margin-top: 3px; }
+}
+/* and on its side, a picture beside its name and meters, two or three to a row */
+@media (max-height: 560px) and (orientation: landscape) {
+  #car-dialog .chooser-options { grid-template-columns: repeat(auto-fill, minmax(225px, 1fr)); gap: 10px; }
+  #car-dialog .car-card { display: grid; grid-template-columns: minmax(0, 9fr) minmax(0, 11fr); }
+  #car-dialog .chooser-art { display: block; width: 100%; height: 100%; min-height: 0; object-fit: contain; }
+  .car-card .chooser-card-copy { padding: 8px 10px; }
+  .car-card .car-meter { display: grid; grid-template-columns: 68px minmax(0, 1fr); gap: 6px; margin-top: 3px; }
+  .car-card .car-meter-track { margin-top: 0; }
+  .car-card .car-meters { display: block; margin-top: 5px; }
+  .car-price { top: auto; right: auto; bottom: 6px; left: 6px; }
+  .offer-body { gap: 16px; padding: 12px 14px; align-items: start; }
+  #car-dialog .offer-art .car-art { height: auto; }
+  .offer-copy .garage-subheading { display: none; }
+  .offer-copy h3, .offer-price { display: inline-block; margin: 0 12px 0 0; font-size: 22px; }
+  .offer-price { font-size: 20px; }
+  .offer-copy .car-meters { margin-top: 4px; }
+  .garage-offer progress { margin: 8px 0 4px; }
+  .offer-actions { margin-top: 8px; }
+}
