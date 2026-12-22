@@ -135,18 +135,19 @@ export function trafficVoice(car, sound) {
 }
 
 // The city round the car: a hum of distant traffic that thins out in the
-// parks and at night, leaves and air stirring as the wind gusts (more in a
-// storm, less under snow), and the rain, drumming duller on the roof from
+// parks, at night and in fog, leaves and air stirring as the wind gusts (more
+// in a storm, less under snow), and the rain, drumming duller on the roof from
 // inside. `place` comes from citySoundscape (world/city.js).
 export function cityAmbience(place = {}, weather = {}, now = 0) {
   const urban = clamp(finite(place.urban ?? .6), 0, 1), green = clamp(finite(place.green), 0, 1), water = clamp(finite(place.water), 0, 1);
   const rain = clamp(finite(weather.rain), 0, 1), snow = clamp(finite(weather.snow), 0, 1), night = clamp(finite(weather.night), 0, 1);
+  const wind = clamp(finite(weather.wind ?? .3), 0, 1), mist = clamp(finite(weather.mist), 0, 1);
   now = finite(now);
   const gust = .5 + .3 * Math.sin(now * .23) + .2 * Math.sin(now * .61 + 2), storm = clamp((rain - .75) * 4, 0, 1);
   return {
-    hum: (.02 + .055 * urban + .012 * water) * (1 - .35 * night) * (1 - .45 * snow) * (.85 + .15 * gust),
+    hum: (.02 + .055 * urban + .012 * water) * (1 - .35 * night) * (1 - .45 * snow) * (1 - .4 * mist) * (.85 + .15 * gust),
     humFrequency: 230 + 120 * urban,
-    air: (.004 + .016 * green * gust * gust + .012 * rain + .03 * storm * gust) * (1 - .7 * snow),
+    air: (.004 + .016 * green * gust * gust * (.55 + 1.5 * wind) + .012 * rain + .03 * storm * gust) * (1 - .7 * snow),
     airFrequency: 2300 * (.8 + gust * .4),
     rain: rain * (.28 + gust * .09) * (weather.cabin ? 1.2 : 1),
     rainFrequency: weather.cabin ? 1800 : 4700,

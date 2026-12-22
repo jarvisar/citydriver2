@@ -24,7 +24,7 @@ page.setDefaultTimeout(120000);
 page.on('pageerror', error => errors.push(error.message));
 page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
 await page.addInitScript(() => {
-  localStorage.setItem('citydriver.graphics', JSON.stringify({ mode: 'balanced' })); localStorage.setItem('citydriver-weather', 'clear');
+  localStorage.setItem('citydriver.graphics', JSON.stringify({ mode: 'balanced' })); localStorage.setItem('citydriver-sky', JSON.stringify({ weather: 'clear', dayLength: 0, hour: 12.6 }));
   localStorage.setItem('citydriver.camera', JSON.stringify({ version: 3, profiles: { driving: { view: 0, zoom: 2, height: .5 }, walking: { view: 2, zoom: .8 } } }));
 });
 const wait = ms => page.waitForTimeout(ms);

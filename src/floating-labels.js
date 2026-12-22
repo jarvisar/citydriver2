@@ -17,8 +17,8 @@ const eye = new THREE.Vector3(), base = new THREE.Vector3(), front = new THREE.V
 const view = { width: 1280, height: 800 };
 const measure = () => { view.width = globalThis.innerWidth || 1280; view.height = globalThis.innerHeight || 800; return view; };
 measure(); globalThis.addEventListener?.('resize', measure);
-// The bottom edge (px) of the runs' task card, which the labels stay under: on
-// an upright phone it is a third of the way down
+// The bottom edge (px) of the task card, which the labels stay under. It
+// changes as the card's note comes and goes, so labels already up ease to it.
 let card = 0;
 function watchCard() {
   const task = globalThis.ResizeObserver && document.getElementById('taxi-task');
@@ -26,7 +26,7 @@ function watchCard() {
   const read = () => { card = task.getBoundingClientRect().bottom; };
   watchCard.done = true; new ResizeObserver(read).observe(task); globalThis.addEventListener('resize', read);
 }
-const headroom = () => Math.max(Math.min(90, viewport().height * .18), card + 6);
+const headroom = () => Math.max(Math.min(90, viewport().height * .18), card + 6), HEADROOM_RATE = 7;
 const viewport = () => globalThis.addEventListener ? view : measure();
 // Use CSS pixels and the shorter edge so rotating a phone cannot enlarge its rewards.
 const pixelHeight = () => Math.max(52, Math.min(PIXEL_HEIGHT, Math.min(viewport().width, viewport().height) * .14));
@@ -45,7 +45,7 @@ export class FloatingLabels {
       this.group.add(sprite);
       return { canvas, ctx: canvas.getContext('2d'), map, material, sprite, age: Infinity, stack: 0, aspect: 1, rows: 1 };
     }) : [];
-    this.next = 0; this.lastTime = null; this.shown = true;
+    this.next = 0; this.lastTime = null; this.shown = true; this.room = null;
     if (this.labels.length) watchCard();
     this.calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
   }
@@ -143,6 +143,8 @@ export class FloatingLabels {
       if (label.age < LABEL_LIFE) highest = Math.max(highest, label.stack);
       else if (label.sprite.visible) label.sprite.visible = false;
     }
+    const room = headroom();
+    this.room = highest < 0 || this.room === null ? room : this.room + (room - this.room) * (1 - Math.exp(-HEADROOM_RATE * dt));
     if (highest < 0) return;
     const { height: viewportHeight, width: viewportWidth } = viewport(), labelHeight = pixelHeight();
     const slots = stackSlots();
@@ -156,7 +158,7 @@ export class FloatingLabels {
       highest = Math.min(rising.length, slots) - 1;
     }
     // (the top label's top edge, allowing for the bounce, stays under the HUD)
-    const ceiling = 1 - 2 * (headroom() + labelHeight * (1 + highest * PITCH)) / viewportHeight;
+    const ceiling = 1 - 2 * (this.room + labelHeight * (1 + highest * PITCH)) / viewportHeight;
     for (const label of this.labels) {
       if (label.age >= LABEL_LIFE) { if (label.sprite.visible) label.sprite.visible = false; continue; }
       label.age += dt;

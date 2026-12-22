@@ -1,77 +1,203 @@
 import * as THREE from 'three';
+import { LIGHT_ON, lightLevels } from '../surface/light-map.js';
 
 // Shop windows and office lobbies light up after dark. Their panes are drawn
 // with every other window's glass, and a pane whose instance color has its
 // red raised by one (see nightLit) is lit: the shader takes the one off for
-// its daylight color and adds a glow as the lit rooms come on (see
-// setWindowGlow). Green raised too makes it a cool white shop light, blue a
-// dimmer one. That needs no material or draw of its own, which works because
+// its daylight color and shows the room behind it as the lit rooms come on
+// (see setWindowGlow). Green raised too makes it a cool white shop light, blue
+// a dimmer one. That needs no material or draw of its own, which works because
 // the glass batches are never merged, so their colors stay floats (see
 // mergeable in citydriver-world.js). So no glass may be pure white in any
-// channel: 1 and over is the mark.
+// channel: 1 and over is the mark. Which shop it is, by which it closes at
+// night, is in the last bits of the red (see shopOpen).
 //
 // A building's lit rooms are in the same draw: green raised alone marks a pane
-// as one (see roomLit), its color its own light, unshaded and untoned, times
-// `rooms` (the lit material's color, which setWindowGlow turns up at dusk).
-const WARM = new THREE.Color('#ffc274'), COOL = new THREE.Color('#d8e5f4');
+// as one (see roomLit). It is glass like the rest until its light comes on,
+// each by a number from where it is, the same one its point far off has (see
+// CityLights). With the blue raised as well it is a lamp, a lantern's or a
+// mast's, always on and all one color.
+const WARM = new THREE.Color('#ffbe70'), COOL = new THREE.Color('#bfd2ea'), DIM = new THREE.Color('#e8984a');
+const SHOP_COLOURS = [WARM, COOL, DIM.clone().multiplyScalar(.62)];
 const vec = c => `vec3( ${c.r.toFixed(4)}, ${c.g.toFixed(4)}, ${c.b.toFixed(4)} )`;
+// A shop's light: its kind (0 warm, 1 cool white, 2 dim) and its number (0 to 31), as one
+// About how many shops are open at an hour (0 to 1): the signs go by it
+export const shopsOpen = hour => { const since = (hour + 12) % 24; return Math.max(1 - THREE.MathUtils.smoothstep(since, 11.2, 13.4), THREE.MathUtils.smoothstep(since, 17.1, 19.2)); };
+export const shopKind = light => light % 3, shopGroup = light => Math.floor(light / 3) % 32, shopColour = light => SHOP_COLOURS[light % 3];
+const STEPS = 1023, GROUPS = 32;
+
+// Every room's number (0 to 1), from where its window is. It hardly changes
+// from one centimeter to the next, so a pane near and its point far off, or
+// one block's two models, agree. (1024 m along z, a rebased world, is a whole number of turns.)
+const ROOM = [1.3719, 2.2371, 437 / 256];
+export const roomNumber = (x, y, z) => { const n = x * ROOM[0] + y * ROOM[1] + z * ROOM[2]; return n - Math.floor(n); };
+const ROOM_EASE = .006;
+export const roomOn = (share, number) => { const t = Math.max(0, Math.min(1, (share * (1 + ROOM_EASE) - number) / ROOM_EASE)); return t * t * (3 - 2 * t); };
+// Rooms light up as the light fails and not all by one hour: the share of
+// them lit, of those that are lit at all that evening (see cityState)
+export const roomShare = ({ windowGlow = 1, rooms = 1 }) => rooms * THREE.MathUtils.smoothstep(windowGlow, .22, .94);
+// (and what a mast's red lamp does: on for a third of every three seconds, all of them together)
+export const mastLamp = (seconds, calm) => calm ? .8 : .12 + .88 * THREE.MathUtils.smoothstep(seconds % 3, 0, .5) * (1 - THREE.MathUtils.smoothstep(seconds % 3, 1.1, 1.8));
+export const ROOM_LIGHT = /* glsl */`
+float roomNumber( vec3 place ) { return fract( dot( place, vec3( ${ROOM[0].toFixed(4)}, ${ROOM[1].toFixed(4)}, ${ROOM[2].toFixed(8)} ) ) ); }
+float roomOn( float share, float number ) { return smoothstep( 0.0, 1.0, ( share * ${(1 + ROOM_EASE).toFixed(4)} - number ) * ${(1 / ROOM_EASE).toFixed(3)} ); }`;
+// What a room's own color is by its number, as the display shows it: most
+// cream, some amber, a few white
+export const ROOM_COLOURS = ['#ffc987', '#ffa653', '#f3ecd8'].map(hex => new THREE.Color(hex));
+export const roomTint = number => { const t = number * 13.7 % 1; return t < .22 ? 1 : t > .86 ? 2 : 0; };
 
 export function createGlassMaterial(rooms = new THREE.Color()) {
   const material = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: .2, metalness: .25, flatShading: true });
-  const glow = material.userData.shopGlow = { value: 0 };
+  material.userData.surface = { mirror: [.14, .6] };
+  const glow = material.userData.shopGlow = { value: 0 }, share = material.userData.roomShare = { value: 0 }, mast = material.userData.mast = { value: 1 };
   material.onBeforeCompile = shader => {
-    shader.uniforms.shopGlow = glow; shader.uniforms.roomGlow = { value: rooms };
-    // (how far up its pane a point is: the ceiling lights make a shop brighter at the top)
+    Object.assign(shader.uniforms, { shopGlow: glow, roomGlow: { value: rooms }, roomShare: share, mastLamp: mast, lightLevels });
+    // (where on its pane a point is, in meters from its middle, and the way
+    // to the eye in the pane's own frame)
     shader.vertexShader = shader.vertexShader
-      .replace('#include <common>', `#include <common>\nvarying float vShopHeight;`)
-      .replace('#include <begin_vertex>', `#include <begin_vertex>\n\tvShopHeight = position.y + .5;`);
+      .replace('#include <common>', `#include <common>\nvarying vec4 vPane;\nvarying vec3 vPaneEye;\nvarying float vRoom;${ROOM_LIGHT}`)
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+	mat4 paneFrame = modelMatrix;
+#ifdef USE_INSTANCING
+	paneFrame = modelMatrix * instanceMatrix;
+#endif
+	vec3 paneWide = vec3( length( paneFrame[ 0 ].xyz ), length( paneFrame[ 1 ].xyz ), max( length( paneFrame[ 2 ].xyz ), 0.0001 ) );
+	vPane = vec4( position.xy * paneWide.xy, paneWide.xy );
+	vPaneEye = ( cameraPosition - ( paneFrame * vec4( position, 1.0 ) ).xyz ) * mat3( paneFrame[ 0 ].xyz / paneWide.x, paneFrame[ 1 ].xyz / paneWide.y, paneFrame[ 2 ].xyz / paneWide.z );
+	vRoom = roomNumber( paneFrame[ 3 ].xyz );`);
     shader.fragmentShader = shader.fragmentShader
-      .replace('#include <common>', `#include <common>\nuniform float shopGlow;\nuniform vec3 roomGlow;\nvarying float vShopHeight;`)
-      .replace('#include <color_fragment>', `vec3 shopLight = vec3( 0.0 );
+      .replace('#include <common>', `#include <common>
+uniform float shopGlow;
+uniform vec3 roomGlow;
+uniform float roomShare;
+uniform float mastLamp;
+varying vec4 vPane;
+varying vec3 vPaneEye;
+varying float vRoom;
+${LIGHT_ON}
+${ROOM_LIGHT}
+${INSIDE}`)
+      .replace('#include <color_fragment>', `vec3 shopLight = vec3( 0.0 ), roomLamp = vec3( 0.0 );
 float room = 0.0;
 #if defined( USE_COLOR ) || defined( USE_COLOR_ALPHA )
 	vec3 shopMark = step( vec3( 1.0 ), vColor.rgb );
 	diffuseColor *= vec4( vColor.rgb - shopMark, vColor.a );
-	room = shopMark.y * ( 1.0 - shopMark.x );
-	shopLight = shopMark.x * ( 1.0 - .45 * shopMark.z ) * mix( ${vec(WARM)}, ${vec(COOL)}, shopMark.y );
+	float isRoom = shopMark.y * ( 1.0 - shopMark.x );
+	if ( isRoom > 0.5 ) {
+		if ( shopMark.z > 0.5 ) { room = 1.0; roomLamp = diffuseColor.rgb * ( diffuseColor.r > 3.0 * diffuseColor.g ? mastLamp : 1.0 ); }
+		else {
+			// (dark, it is glass like its neighbors')
+			diffuseColor.rgb = vec3( 0.082, 0.140, 0.165 );
+			room = roomOn( roomShare, vRoom );
+			if ( room > 0.0 ) roomLamp = roomInside();
+		}
+	} else if ( shopMark.x > 0.5 && shopGlow > 0.0 ) {
+		float number = floor( fract( ( vColor.r - 1.0 ) * ${STEPS.toFixed(1)} ) * ${GROUPS.toFixed(1)} );
+		float open = shopOpen( number );
+		if ( open > 0.0 ) shopLight = shopInside( mix( mix( ${vec(WARM)}, ${vec(COOL)}, shopMark.y ), ${vec(SHOP_COLOURS[2])}, shopMark.z ) ) * open;
+	}
 #endif`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
-	totalEmissiveRadiance += shopGlow * shopLight * ( .2 + .9 * vShopHeight * vShopHeight );`)
-      .replace('#include <tonemapping_fragment>', `vec3 roomLight = roomGlow * diffuseColor.rgb;
-#include <tonemapping_fragment>
-	gl_FragColor.rgb = mix( gl_FragColor.rgb, roomLight, room );`);
+	totalEmissiveRadiance += shopGlow * shopLight;`)
+      .replace('#include <tonemapping_fragment>', `#include <tonemapping_fragment>
+	gl_FragColor.rgb = mix( gl_FragColor.rgb, roomGlow * roomLamp, room );`);
   };
-  material.customProgramCacheKey = () => 'city-glass';
+  material.customProgramCacheKey = () => 'city-glass-v2';
   return material;
 }
+// The room behind a lit pane, worked out from the way it is seen through it:
+// where the line of sight meets the box behind the glass. No geometry and no
+// texture, and it moves as a real one does as the player goes by.
+const INSIDE = /* glsl */`
+// The box is \`deep\` m back, from \`low\` to \`high\` up, and \`wide\` across from the pane's middle (0: endless).
+// Returns where the line of sight ends in it, and which side it ends on: 0 back, 1 ceiling, 2 floor, 3 a side
+vec4 insideAt( float deep, float low, float high, float wide ) {
+	vec3 way = - normalize( vPaneEye ), at = vec3( vPane.xy, 0.0 );
+	float back = deep / max( - way.z, 0.001 ), up = ( ( way.y > 0.0 ? high : low ) - at.y ) / ( abs( way.y ) < 0.0001 ? ( way.y > 0.0 ? 0.0001 : - 0.0001 ) : way.y );
+	float across = wide > 0.0 ? ( ( way.x > 0.0 ? wide : - wide ) - at.x ) / ( abs( way.x ) < 0.0001 ? ( way.x > 0.0 ? 0.0001 : - 0.0001 ) : way.x ) : 1e6;
+	float t = min( back, min( up, across ) );
+	return vec4( at + way * t, t == back ? 0.0 : t == up ? ( way.y > 0.0 ? 1.0 : 2.0 ) : 3.0 );
+}
+float insideHash( float n ) { return fract( sin( n * 12.9898 ) * 43758.5453 ); }
+vec3 roomInside() {
+	float other = fract( vRoom * 13.7 ), third = fract( vRoom * 31.3 );
+	vec3 tint = other < 0.22 ? ${vec(ROOM_COLOURS[1])} : other > 0.86 ? ${vec(ROOM_COLOURS[2])} : ${vec(ROOM_COLOURS[0])};
+	vec4 seen = insideAt( 3.1, - 0.5 * vPane.w - 0.8, 0.5 * vPane.w + 0.3, 0.5 * vPane.z + 0.5 + third );
+	float shade = seen.w < 0.5 ? 0.8 : seen.w < 1.5 ? 1.12 : seen.w < 2.5 ? 0.42 : 0.62;
+	// (a curtain at one side of some, a blind part way down others)
+	float edge = vPane.x * ( third < 0.5 ? 1.0 : - 1.0 );
+	if ( other < 0.45 && edge > vPane.z * 0.5 - 0.28 * vPane.z ) shade = 0.7;
+	else if ( other > 0.62 && vPane.y > vPane.w * ( 0.5 - 0.5 * third ) ) shade = 0.92;
+	return tint * shade * ( 0.72 + 0.34 * third );
+}
+vec3 shopInside( vec3 tint ) {
+	vec4 seen = insideAt( 3.4, - 0.5 * vPane.w - 0.05, 0.5 * vPane.w + 0.12, 0.0 );
+	if ( seen.w > 1.5 ) return tint * ( 0.34 + 0.07 * seen.z );
+	if ( seen.w > 0.5 ) return tint * ( 1.05 + 0.5 * step( 0.72, fract( seen.x * 0.4 + vRoom ) ) );
+	float up = seen.y + 0.5 * vPane.w, along = seen.x + vRoom * 60.0, bay = floor( along / 2.7 ), at = along - bay * 2.7;
+	vec3 wall = tint * ( 0.5 + 0.12 * up );
+	// Shelves in some of the bays along the back wall, with goods of all
+	// colors. Far off they are their own mean, or they would shimmer.
+	float kind = insideHash( bay + floor( vRoom * 64.0 ) ), near = 1.0 - smoothstep( 24.0, 60.0, length( vPaneEye ) );
+	if ( kind > 0.38 && at > 0.3 && up < 2.15 ) {
+		float row = floor( up / 0.54 ), item = floor( ( at - 0.3 ) / 0.34 ), one = insideHash( item + row * 7.0 + bay * 31.0 );
+		bool goods = up - row * 0.54 < 0.12 + 0.32 * one && one > 0.14;
+		vec3 hue = 0.7 + 0.26 * cos( 6.2832 * ( one * 3.0 + vec3( 0.0, 0.36, 0.62 ) ) );
+		wall = mix( tint * 0.42, goods ? tint * hue * ( 0.45 + 0.4 * one ) : tint * 0.24, near );
+	}
+	return wall;
+}`;
 
 // A pane's color by day, as a hex string, whether or not it is marked
 export function daylight(colour) {
   if (typeof colour === 'string') return colour;
+  const plain = plainColours.get(colour);
+  if (plain) return plain;
   const c = new THREE.Color(colour);
   if (c.r >= 1) { c.r -= 1; if (c.g >= 1) c.g -= 1; if (c.b >= 1) c.b -= 1; }
   return `#${c.getHexString()}`;
 }
 
-// A lit room's color, marked to be drawn with the glass (see above), and back
-const rooms = new Map();
+// A lit room's color, marked to be drawn with the glass (see above), and
+// back. An ordinary room's is LIT_PANE; any other color is a lamp's own.
+const LIT_PANE = new THREE.Color('#e3c38d'), rooms = new Map();
 export function roomLit(colour) {
   let lit = rooms.get(colour);
   // (red and blue under one: at one, a mast's red lamp was taken for a shop's)
-  if (!lit) { lit = new THREE.Color(colour); lit.setRGB(Math.min(lit.r, .999), lit.g + 1, Math.min(lit.b, .999), THREE.LinearSRGBColorSpace); if (typeof colour === 'string') rooms.set(colour, lit); }
+  if (!lit) {
+    lit = new THREE.Color(colour);
+    const lamp = differs(lit);
+    lit.setRGB(Math.min(lit.r, .999), Math.min(lit.g, .999) + 1, Math.min(lit.b, .999) + (lamp ? 1 : 0), THREE.LinearSRGBColorSpace);
+    if (typeof colour === 'string') rooms.set(colour, lit);
+  }
   return lit;
 }
-export const roomColour = colour => { if (colour.g >= 1 && colour.r < 1) colour.g -= 1; return colour; };
+export const roomColour = colour => { if (colour.g >= 1 && colour.r < 1) { colour.g -= 1; if (colour.b >= 1) colour.b -= 1; } return colour; };
+// Whether a pane's color is a lamp's own and not a room's (in a block with no
+// other glass its rooms keep a draw of their own, unmarked), and whether that
+// is a mast's red one, which blinks
+const differs = c => Math.abs(c.r - LIT_PANE.r) + Math.abs(c.g - LIT_PANE.g) + Math.abs(c.b - LIT_PANE.b) > .05;
+export const isLamp = colour => colour.g >= 1 ? colour.b >= 1 : differs(colour);
+export const isMast = colour => colour.r > 3 * (colour.g % 1);
 
-// A pane's color, marked to glow at night: `light` 0 warm, 1 cool white, 2 dim warm
-const marked = new Map();
+// A pane's color, marked to glow at night: `light` 0 warm, 1 cool white, 2
+// dim warm, and three times the shop's number more (see shopOpen)
+const marked = new Map(), plainColours = new WeakMap();
 export function nightLit(colour, light = 0) {
   const key = `${colour} ${light}`;
   let lit = marked.get(key);
   if (!lit) {
     lit = new THREE.Color(colour);
-    lit.r += 1; if (light === 1) lit.g += 1; if (light === 2) lit.b += 1;
+    const kind = shopKind(light); plainColours.set(lit, `#${lit.getHexString()}`);
+    lit.r = 1 + (Math.min(STEPS - 1, Math.floor(lit.r * STEPS)) + (shopGroup(light) + .5) / GROUPS) / STEPS;
+    if (kind === 1) lit.g += 1; if (kind === 2) lit.b += 1;
     marked.set(key, lit);
   }
   return lit;
+}
+// and the light a marked pane's color stands for, or -1 for no shop's
+export function lightOf(r, g, b) {
+  if (r < 1) return -1;
+  const steps = (r - 1) * STEPS;
+  return (g >= 1 ? 1 : b >= 1 ? 2 : 0) + 3 * Math.floor((steps - Math.floor(steps)) * GROUPS);
 }

@@ -54,7 +54,7 @@ body[data-controller=true] .pause-overlay button:focus { outline: 2px solid var(
 .touch-controls { left: var(--ui-left); right: var(--ui-right); bottom: var(--ui-bottom); align-items: center; gap: 16px; }
 .touch-controls { opacity: 1; transition: opacity .15s; }
 .touch-controls.autodrive-hidden { opacity: 0; transition: opacity 1.5s; }
-/* Centered on the thumb while one is down (see hud.css for where it rests) */
+/* Centered on where the thumb came down (see hud.css for when it shows) */
 #touch-stick { position: fixed; z-index: 2; width: var(--stick-size); height: var(--stick-size); translate: -50% -50%; pointer-events: none; }
 .stick-thumb { width: 54px; height: 54px; left: calc(50% - 27px); top: calc(50% - 27px); }
 

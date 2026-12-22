@@ -4,9 +4,10 @@ const CRICKETS = [{ period: .42, rate: 1, pan: -.55 }, { period: .57, rate: .94,
 
 // The life of the city round the car, placed by where it is (see
 // citySoundscape) and the weather: songbirds in the parks and gardens by
-// day, gulls and lapping water by the harbor, crickets and an owl on a dry
-// night, horns somewhere off in the busy streets, gusts and thunder in a
-// storm, drips in the rain. Each is an occasional event, never a loop.
+// day and most of all at dawn, gulls and lapping water by the harbor and a
+// foghorn off it in fog, crickets and an owl on a dry night, horns somewhere
+// off in the busy streets, gusts when the wind is up, thunder in a storm,
+// drips in the rain. Each is an occasional event, never a loop.
 export class SoundDirector {
   constructor() { this.seed = 0x51ca9; this.reset(); }
   random() {
@@ -15,9 +16,10 @@ export class SoundDirector {
   }
   between(low, high) { return low + this.random() * (high - low); }
   reset(now = 0) {
-    this.next = { bird: now + 1.5, gull: now + 3, water: now + 1, owl: now + 10, honk: now + 6, gust: now + 3, drip: now + 2 };
+    this.next = { bird: now + 1.5, gull: now + 3, water: now + 1, owl: now + 10, honk: now + 6, gust: now + 3, drip: now + 2, foghorn: now + 5 };
     this.crickets = CRICKETS.map((_, i) => now + .3 + i * .2);
-    this.nextThunder = Infinity; this.lastLightning = -Infinity;
+    // (the claps on their way, each { at, near })
+    this.thunder = []; this.lastLightning = -Infinity;
   }
   // Whether an occasional sound is due: `chance` (0 to 1) shortens the wait;
   // under `least` it is not heard here and the director looks again shortly.
@@ -30,16 +32,18 @@ export class SoundDirector {
   update(audio, state, now, scene = null) {
     const { graph: g, mix } = audio, place = audio.place ?? {};
     const rain = clamp01(scene?.rain), snow = clamp01(scene?.snow), night = clamp01(scene?.night), day = 1 - night;
+    const dawn = clamp01(scene?.dawn), mist = clamp01(scene?.mist), wind = clamp01(scene?.wind);
     const urban = clamp01(place.urban ?? .6), green = clamp01(place.green), water = clamp01(place.water), sea = clamp01(place.sea);
     // The car's own noise covers the distant things
     const hush = 1 - state.motion * .45, fair = rain < .3 && snow < .5;
     if (mix.ambience > 0) {
-      if (this.due('bird', now, green * day * (fair ? 1 : .15), [3, 9], .12)) this.bird(g, now, hush);
+      if (this.due('bird', now, green * Math.max(day, dawn) * (fair ? 1 : .15), dawn > .4 ? [1, 3.2] : [3, 9], .12)) this.bird(g, now, hush);
       if (this.due('gull', now, sea * day * (rain < .6 ? 1 : .3), [7, 18], .2)) this.gull(g, now, hush);
       if (this.due('water', now, water, [.5, 1.5], .12)) this.lap(g, now, water * (1 - state.motion * .7));
       if (this.due('owl', now, green * night * (fair ? 1 : 0), [18, 40], .25)) this.owl(g, now, hush);
       if (this.due('honk', now, (urban - .35) * (1 - night * .7) * (snow < .5 ? 1 : .4), [9, 26])) this.distantHorn(g, now, hush);
-      if (this.due('gust', now, (rain - .75) * 4, [5, 12], .2)) {
+      if (this.due('foghorn', now, mist * Math.max(sea, water * .7), [24, 40], .3)) this.foghorn(g, now, hush);
+      if (this.due('gust', now, Math.max((rain - .75) * 4, (wind - .6) * 2.5), [5, 12], .2)) {
         g.event('weather', { time: now, duration: this.between(3, 5), contour: [[0, 320], [.45, this.between(650, 900)], [1, 350]], level: .03, attack: 1.2, q: .9, pan: this.between(-.6, .6) });
       }
       if (this.due('drip', now, rain * 4, [2, 5], .2)) {
@@ -56,14 +60,17 @@ export class SoundDirector {
         this.crickets[i] += cricket.period * this.between(.9, 1.1);
       }
     }
-    if (scene?.lightning > .05 && now - this.lastLightning > 6) {
-      this.lastLightning = now; this.nextThunder = now + 1.4 + this.random() * 1.6;
+    // (a strike's two pulses are one clap: strikes are 1.6 s apart at least, see strikeAt)
+    if (scene?.lightning > .05 && now - this.lastLightning > 1.3) {
+      const near = clamp01(scene.strike?.near ?? .5);
+      this.lastLightning = now;
+      if (this.thunder.length < 4) this.thunder.push({ at: now + 1 + (1 - near) * 4.5 + this.random() * .8, near });
     }
-    if (now >= this.nextThunder) {
-      this.nextThunder = Infinity;
-      // A near strike cracks before it rolls; a far one only rumbles
+    if (now >= this.thunder[0]?.at) {
+      const { near } = this.thunder.shift();
+      // A near strike cracks soon and then rolls; a far one rumbles, later
       if (mix.ambience > 0) {
-        const near = this.random(), pan = this.random() - .5;
+        const pan = this.random() - .5;
         g.event('weather', { time: now, duration: 3.5 + near * 1.5, contour: [[0, 220 + near * 200], [.2, 120], [1, 55]], level: .07 + near * .05, attack: .08 + (1 - near) * .5, q: .7, pan });
         g.event('weather', { time: now + .7 + this.random() * .8, duration: 4, contour: [[0, 110], [1, 48]], level: .05, attack: .4, q: .7, pan: -pan });
       }
@@ -106,6 +113,12 @@ export class SoundDirector {
     const pan = this.between(-.8, .8), v = this.between(.92, 1.08);
     g.event('ambience', { time: now, duration: .48, contour: [[0, 390 * v], [1, 330 * v]], level: .026 * hush, attack: .04, pan });
     g.event('ambience', { time: now + .7, duration: .75, contour: [[0, 360 * v], [.3, 372 * v], [1, 310 * v]], level: .022 * hush, attack: .04, pan });
+  }
+  // A foghorn somewhere out past the harbor wall: a long low note and a lower one
+  foghorn(g, now, hush) {
+    const pan = this.between(-.5, .5), level = .03 * hush;
+    g.event('horn', { time: now, duration: 2.1, hold: 1.3, frequency: 87.3, level, attack: .25, pan, tone: 320, wave: 'horn' });
+    g.event('horn', { time: now + 2.4, duration: 1.5, hold: .7, frequency: 65.4, level: level * .9, attack: .2, pan, tone: 280, wave: 'horn' });
   }
   // Somebody else's horn, a street or two away: one blast or two quick ones
   distantHorn(g, now, hush) {

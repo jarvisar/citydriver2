@@ -3,18 +3,18 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { PlayerFog, fitFogDistance } from '../src/player-fog.js';
 import { ThirdPersonCamera } from '../src/third-person-camera.js';
-import { WEATHER_PRESETS } from '../src/world/city-weather.js';
+import { WEATHERS } from '../src/world/city-weather.js';
 import { VIEW_DISTANCES } from '../src/graphics.js';
 
 test('a haze shows the color it was made with before its first update', () => {
   const fog = new PlayerFog('#c2e2db'), made = new THREE.Color('#c2e2db').getRGB({}, THREE.SRGBColorSpace);
-  for (const key of ['horizon', 'zenith']) assert.ok(fog.shown[key].distanceTo(new THREE.Vector3(made.r, made.g, made.b)) < 1e-6, key);
+  for (const key of ['horizon', 'away', 'zenith']) assert.ok(fog.shown[key].distanceTo(new THREE.Vector3(made.r, made.g, made.b)) < 1e-6, key);
   assert.deepEqual(fog.shown.glow.toArray(), [0, 0, 0]);
 });
 
 test('haze thickens with distance in every weather and closes at the view distance, never as a wall', () => {
   const fog = new PlayerFog('white');
-  for (const weather of Object.values(WEATHER_PRESETS)) for (const limit of VIEW_DISTANCES.slice(1)) {
+  for (const weather of Object.values(WEATHERS)) for (const limit of VIEW_DISTANCES.slice(1)) {
     fog.setHaze(weather.visibility, limit); fog.update();
     assert.ok(fog.reach <= limit && fog.reach >= Math.min(limit, weather.visibility));
     assert.equal(fog.haze(20), 0, 'the street round the player is clear');
@@ -31,10 +31,10 @@ test('haze thickens with distance in every weather and closes at the view distan
     assert.ok(fog.haze(fog.reach * .25) < .75, 'and the near city is not');
   }
   // A clear day shows the far side of the island, about half hazed
-  fog.setHaze(WEATHER_PRESETS.clear.visibility, VIEW_DISTANCES.at(-1)); fog.update();
+  fog.setHaze(WEATHERS.clear.visibility, VIEW_DISTANCES.at(-1)); fog.update();
   assert.ok(fog.haze(3200) > .4 && fog.haze(3200) < .75);
   // and bad weather closes in
-  for (const id of ['rain', 'storm', 'snow']) { fog.setHaze(WEATHER_PRESETS[id].visibility, VIEW_DISTANCES.at(-1)); assert.ok(fog.reach < 3200, id); }
+  for (const id of ['rain', 'storm', 'snow']) { fog.setHaze(WEATHERS[id].visibility, VIEW_DISTANCES.at(-1)); assert.ok(fog.reach < 3200, id); }
 });
 
 test('haze thins with height, and the overhead views have none', () => {
@@ -53,6 +53,28 @@ test('haze thins with height, and the overhead views have none', () => {
   assert.ok(fog.near < fog.far && fog.far < 1000);
   fog.clear(3e4);
   assert.equal(fog.intersectsSphere({ center: fog.origin.clone().setX(9000), radius: 1 }), true);
+});
+
+test('mist lies on the ground: thick down a street, thin at a tower\'s top, and clear beside the player', () => {
+  const fog = new PlayerFog('white');
+  fog.origin.set(0, 26, 0); fog.setHaze(9500, 6000, 0); fog.update();
+  const clear = fog.haze(420);
+  fog.setHaze(9500, 6000, 1); fog.update();
+  assert.equal(fog.haze(20), 0); assert.ok(fog.haze(420) > .9 && clear < .2);
+  assert.ok(fog.haze(420, 100) < fog.haze(420, 0) - .35, 'towers stand out of it');
+  let last = 0;
+  for (let d = 0; d < 1500; d += 10) { const haze = fog.haze(d); assert.ok(haze >= last - 1e-9 && haze - last < .1); last = haze; }
+  // From the air most of it is under the player
+  fog.origin.y = 130; fog.update(); assert.ok(fog.haze(420, 0) < .3);
+  fog.setHaze(9500, 6000); fog.update(); assert.equal(fog.mist.x, 0);
+});
+
+test('the haze\'s sky is warm toward the sun, another color away from it, and never burns out', () => {
+  const fog = new PlayerFog('#f4a566'), way = (x, y, z) => fog.sky(new THREE.Vector3(x, y, z).normalize());
+  fog.away.set('#a797b6'); fog.zenith.set('#5876a8'); fog.glow.set('#7a3a10'); fog.sun.set(-1, .02, 0).normalize(); fog.update();
+  const toward = way(-1, 0, 0), away = way(1, 0, 0), up = way(0, 1, 0);
+  assert.ok(toward.x > away.x + .2 && toward.z < away.z); assert.ok(away.distanceTo(fog.shown.away) < 1e-6); assert.ok(up.distanceTo(fog.shown.zenith) < .05);
+  for (const color of [toward, away, up]) for (const channel of color) assert.ok(channel >= 0 && channel <= 1);
 });
 
 test('the far plane contains every visible point through zoom, orbit, flight and wall pull-ins', () => {

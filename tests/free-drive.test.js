@@ -165,9 +165,13 @@ test('free drive\'s card shows the chain, then a fare by the cab, and otherwise 
   let model = freeHudModel(stunts, car, { taxi: run });
   assert.equal(model.task, true); assert.equal(model.stage, 'Fare'); assert.equal(model.title, `To ${fare.destination.name}`);
   assert.equal(model.running, false, 'no clock or shift money');
+  assert.equal(model.strip, null); assert.equal(model.note.hold, true, 'the offer stays while the cab is by the ring'); assert.match(model.tag, /^\$\d/);
+  stunts.add(10, 'Near miss');
+  assert.equal(freeHudModel(stunts, car, { taxi: run }).stage, 'Fare', 'one stunt is no chain yet');
   stunts.add(10, 'Near miss');
   model = freeHudModel(stunts, car, { taxi: run });
   assert.equal(model.stage, 'Chain ×1'); assert.equal(model.title, 'Near miss'); assert.equal(model.timer.tone, 'chain');
+  assert.equal(model.strip, 'chain'); assert.equal(model.multiplier, '×1'); assert.equal(model.pot, '$20'); assert.equal(model.note, null, 'its numbers, with no words');
   const headset = headsetHudModel(model, { heading: 'N', place: 'Harbor', cash: '$40' });
   assert.equal(headset.free, true); assert.equal(headset.cash, '$40'); assert.match(headset.stage, /^Chain/);
   // With no fare near, the cab's card still says what starts the shift (it was a one-off tip, then nothing)
@@ -184,7 +188,7 @@ test('the demolition truck on standby says what starts its run, and which contra
   assert.equal(card.task, true); assert.equal(card.running, false, 'no clock yet');
   assert.equal(card.stage, 'Demolition'); assert.equal(card.title, 'Hit anything to start'); assert.equal(card.fareStatus, 'Clock 60 s');
   assert.equal(card.party, `Contracts · ${run.contracts.map(contract => contract.short).join(', ')}`);
-  const chain = new StuntChain(); chain.add(10, 'Near miss');
+  const chain = new StuntChain(); chain.add(10, 'Near miss'); chain.add(10, 'Near miss');
   assert.equal(freeHudModel(chain, player(), { demolition: run }).status, 'chain', 'a stunt chain going comes first');
   assert.equal(headsetHudModel(card, { heading: 'N', place: 'Harbor', cash: '$40' }).title, 'Hit anything to start');
 });
@@ -238,10 +242,26 @@ test('a test drive warns before its end, then waits for the car to stop or land 
   assert.equal(drive.update(31, { inCar: false, still: true }), 'gone', 'left parked, it goes back to the garage');
   const card = freeHudModel(new StuntChain(), player(), { test: { label: 'Plane', clock: '1:40', left: 100, fraction: .8, over: false, price: '$140,000', note: '$139,000 to go · Garage' } });
   assert.equal(card.stage, 'Test drive'); assert.equal(card.title, 'Plane'); assert.equal(card.timer.text, '1:40'); assert.equal(card.party, '$139,000 to go · Garage');
-  const chain = new StuntChain(); chain.add(10, 'Near miss');
+  assert.equal(card.strip, 'test');
+  const chain = new StuntChain(); chain.add(10, 'Near miss'); chain.add(10, 'Near miss');
   assert.equal(freeHudModel(chain, player(), { test: { label: 'Plane', clock: '1:40', left: 100, fraction: .8, over: false } }).status, 'chain', 'a chain going comes first');
   const ending = freeHudModel(chain, player(), { test: { label: 'Plane', clock: '0:00', left: 0, fraction: 0, over: true, landing: true, own: 'Taxi' } });
   assert.equal(ending.title, 'Landing…'); assert.equal(ending.party, 'Back to your Taxi', 'but not over the end of a test drive');
+});
+
+test('a jump with a name comes up in the card on its own, and a hop off a curb does not', () => {
+  const stunts = new StuntChain(), jump = { landing: 'clean', air: .6, turns: 0 };
+  stunts.jumped(jump); assert.equal(freeHudModel(stunts, player()).task, false);
+  stunts.bank(); stunts.jumped(jump, null, { name: 'Loading ramp ★★☆', stars: 2 });
+  let model = freeHudModel(stunts, player());
+  assert.equal(model.strip, 'chain'); assert.equal(model.note.key, stunts.last); assert.equal(model.title, 'Loading ramp ★★☆');
+  stunts.smashed(['bin']); model = freeHudModel(stunts, player());
+  assert.equal(model.strip, 'chain'); assert.equal(model.note, null, 'what is hit next needs no name');
+  // Losing one is news only if it was up: two bins or a named jump, not one bin
+  const lost = act => { stunts.cooldown = 0; act(); stunts.lose('Crash'); return stunts.drainEvents().at(-1).shown; };
+  assert.equal(lost(() => {}), true);
+  assert.equal(lost(() => stunts.smashed(['bin'])), false);
+  assert.equal(lost(() => stunts.jumped(jump, null, { name: 'Loading ramp ★★☆', stars: 2 })), true);
 });
 
 test('one of the city\'s named jumps goes in the chain by its name and stars, worth more a star', () => {

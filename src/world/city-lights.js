@@ -2,7 +2,9 @@ import * as THREE from 'three';
 import { PAVEMENT_LEVEL } from './city-route.js';
 import { LANTERN_HEIGHT } from './city-assets.js';
 import { randomAt } from './route.js';
-import { roomColour } from './city-glass.js';
+import { cityStyleDistrict } from './city.js';
+import { ROOM_COLOURS, isLamp, isMast, lightOf, mastLamp, roomColour, roomNumber, roomShare, roomTint, ROOM_LIGHT, shopColour, shopGroup } from './city-glass.js';
+import { LIGHT_ON, lightLevels } from '../surface/light-map.js';
 import { HAZE_AMOUNT } from '../player-fog.js';
 
 // The city's lights from far off, the way GTA draws its distant lights: every
@@ -15,6 +17,13 @@ import { HAZE_AMOUNT } from '../player-fog.js';
 // A street lamp's head on its model, where finishSteps finds it for the night lighting
 export const LAMP_HEAD = new THREE.Vector3(-1.75, 7.36, 0);
 const TILE_CELLS = 6;
+// The street lamps' light by district, all of one family: amber lanterns and
+// old lamps in the old quarters and the works, whiter ones in the middle of town
+const LAMP_TINTS = Object.fromEntries(Object.entries({ Downtown: '#ffcb8a', Midtown: '#ffc47c', 'Civic quarter': '#ffbf72', 'Market district': '#ffb360', 'Garden quarter': '#ffa952', 'Old town': '#ffa049', 'Warehouse district': '#ff953a' }).map(([style, hex]) => [style, new THREE.Color(hex)]));
+const LANTERN_TINT = new THREE.Color('#ffa850');
+export const lampTint = (s, u, kind) => kind === 'lantern' ? LANTERN_TINT : LAMP_TINTS[cityStyleDistrict(s, u)] ?? LAMP_TINTS['Civic quarter'];
+// When it comes on, of the half minute they all take (0 to 1, see lampOn)
+export const lampMoment = (x, z) => Math.floor(randomAt(Math.round(x), Math.round(z) + 5147) * 127) / 127;
 // A lamp's point fades in over this span (m along the ground from the
 // player), as its halo and pool fade out (95 to 145 m)
 export const LAMP_FADE = [110, 170];
@@ -32,9 +41,12 @@ const LEAST = 2, MOST = 16, LAMP_FLOOR = .9, WINDOW_FLOOR = .85;
 // How bright each kind is at full strength, times its own color (a point at
 // its smallest spreads over four pixels, a quarter each: a window a
 // kilometer or two off needs this much to show against a dark wall)
-const LAMP_GAIN = 1.25, WINDOW_GAIN = 2;
-// windowGlow squared under this leaves the windows off (an overcast day's)
-const WINDOW_LEAST = .04;
+// (and each lamp's light on the ground: see LightMapPainter)
+export const LAMP_LIGHT = 5.2, LANTERN_LIGHT = 3;
+const LAMP_GAIN = 1.3, WINDOW_GAIN = 2;
+// The windows are off while windowGlow squared is under the first of these
+// (an overcast day's), and follow it from the second
+const WINDOW_LEAST = [.03, .09];
 // A point is drawn this much nearer than it stands (NDC, a few steps of a
 // 24-bit depth buffer): it sits on its pane or the lamp's head, which the
 // depth buffer can't tell apart from it a kilometer off. A step of depth is
@@ -48,29 +60,32 @@ export const DEPTH_BIAS = 6e-7, BIAS_MOST = 8;
 const SIZE_STEP = .05;
 // position (3 floats), color and size (4 bytes), facing and kind (4 bytes)
 export const POINT_BYTES = 20;
-// (a record in a cell's list: x, y, z, r, g, b, size, nx, nz, lamp)
-const RECORD = 10;
+// (a record in a cell's list: x, y, z, r, g, b, size, nx, nz, its kind, and a lamp's moment, or 1 for a mast's)
+const RECORD = 11, ROOM = 0, OWN = .5, LAMP = 1;
+// A shop's lit panes are gathered into one patch of light on the pavement for each PATCH m
+const PATCH = 9, SHOP_TOP = PAVEMENT_LEVEL + 5.5;
 // Colors as the display shows them, as the haze's are (see PlayerFog): the
 // points add to what is drawn there already, and a point's pixels must add
 // up to the same light wherever it falls, which they would not through the
 // display's curve. The halos' warm white for the lamps, the lit panes' cream
 // for the windows, with a warmer and a cooler room now and then.
-const shown = hex => new THREE.Color(hex).getRGB({}, THREE.SRGBColorSpace);
-const LAMP_COLOR = shown('#ffc679'), WINDOW_COLORS = ['#e3c38d', '#f0b673', '#e4dcc6'].map(shown);
-// An ordinary lit pane's color as its instance holds it (see edgeWindows)
-const LIT_PANE = new THREE.Color('#e3c38d'), tone = new THREE.Color();
+const shown = colour => colour.getRGB({}, THREE.SRGBColorSpace);
+const WINDOW_COLORS = ROOM_COLOURS.map(shown), tone = new THREE.Color();
 
 const vertexShader = /* glsl */`
-  uniform vec2 strength;
+  uniform vec4 strength; // the lamps', the windows', the share of rooms lit, and the masts'
   uniform float viewHeight;
   uniform vec3 hazeOrigin;
   uniform vec4 hazeRange;
   uniform vec2 hazeHeight;
+  uniform vec3 hazeMist;
   attribute vec4 light;
   attribute vec4 facing;
   varying vec3 vLight;
   varying float vRound;
   ${HAZE_AMOUNT}
+  ${LIGHT_ON}
+  ${ROOM_LIGHT}
   void main() {
     vec4 mvPosition = modelViewMatrix * vec4(position, 1.0);
     float ahead = -mvPosition.z;
@@ -84,14 +99,14 @@ const vertexShader = /* glsl */`
       gl_Position = projectionMatrix * mvPosition;
       gl_Position.z -= ${DEPTH_BIAS.toFixed(10)} * gl_Position.w;
     }
-    bool lamp = facing.z > 0.5;
-    vec3 offset = mvPosition.xyz - (viewMatrix * vec4(hazeOrigin, 1.0)).xyz, up = viewMatrix[1].xyz;
-    float along = length(offset - dot(offset, up) * up);
-    float shown = lamp ? strength.x * smoothstep(${LAMP_FADE[0].toFixed(1)}, ${LAMP_FADE[1].toFixed(1)}, along)
-      : strength.y * smoothstep(${WINDOW_FADE[0].toFixed(1)}, ${WINDOW_FADE[1].toFixed(1)}, along);
+    bool lamp = facing.z > 0.75, own = !lamp && facing.z > 0.25;
+    vec3 offset = mvPosition.xyz * mat3(viewMatrix) + (cameraPosition - hazeOrigin);
+    float along = length(offset.xz);
+    float shown = lamp ? strength.x * lampOn(facing.w) * smoothstep(${LAMP_FADE[0].toFixed(1)}, ${LAMP_FADE[1].toFixed(1)}, along)
+      : strength.y * (own ? mix(1.0, strength.w, facing.w) : roomOn(strength.z, roomNumber(position))) * smoothstep(${WINDOW_FADE[0].toFixed(1)}, ${WINDOW_FADE[1].toFixed(1)}, along);
     // (a window seen side on is a sliver, and from behind its wall nothing)
     if (!lamp) shown *= clamp(dot(mat3(viewMatrix) * vec3(facing.x, 0.0, facing.y), normalize(-mvPosition.xyz)) * 1.6 + 0.1, 0.0, 1.0);
-    shown *= 1.0 - hazeAmount(offset, hazeRange, hazeHeight);
+    shown *= 1.0 - hazeAmount(offset, hazeRange, hazeHeight, hazeMist);
     float depth = projectionMatrix[3][3] > 0.5 ? 1.0 : max(-mvPosition.z, 0.001);
     float pixels = light.a * ${(255 * SIZE_STEP).toFixed(2)} * projectionMatrix[1][1] * viewHeight * 0.5 / depth;
     float drawn = clamp(pixels, ${LEAST.toFixed(1)}, ${MOST.toFixed(1)}), area = pixels / drawn;
@@ -118,9 +133,9 @@ function lightsMaterial() {
   return new THREE.ShaderMaterial({
     name: 'CityLights',
     uniforms: {
-      strength: { value: new THREE.Vector2() }, viewHeight: { value: 720 },
+      lightLevels, strength: { value: new THREE.Vector4() }, viewHeight: { value: 720 },
       // (the fog's own objects once it is drawn with one: see bind)
-      hazeOrigin: { value: new THREE.Vector3() }, hazeRange: { value: new THREE.Vector4(1e9, 0, 1e9, 2e9) }, hazeHeight: { value: new THREE.Vector2(0, 1) },
+      hazeOrigin: { value: new THREE.Vector3() }, hazeRange: { value: new THREE.Vector4(1e9, 0, 1e9, 2e9) }, hazeHeight: { value: new THREE.Vector2(0, 1) }, hazeMist: { value: new THREE.Vector3(0, 1, 0) },
     },
     vertexShader, fragmentShader,
     transparent: true, blending: THREE.AdditiveBlending, depthTest: true, depthWrite: false, toneMapped: false, fog: false,
@@ -138,11 +153,13 @@ export class CityLights {
     this.material = lightsMaterial();
     this.strength = this.material.uniforms.strength.value;
     // (where the haze is measured from when the scene's fog is no PlayerFog)
-    this.origin = new THREE.Vector3(); this.ownRange = new THREE.Vector4(); this.level = new THREE.Vector2(0, 1);
+    this.origin = new THREE.Vector3(); this.ownRange = new THREE.Vector4(); this.level = new THREE.Vector2(0, 1); this.clear = new THREE.Vector3(0, 1, 0);
     this.viewport = new THREE.Vector4();
     // cell key -> { tile, lamps: [], windows: [] } (records, see RECORD), and the tiles to build
     this.cells = new Map(); this.tiles = new Map(); this.dirty = new Set();
     this.revision = world.lampRevision ?? 0; this.knocked = new Map();
+    // (counts up as shops are found, for the town's map: see splashes)
+    this.townRevision = 0; this.calm = globalThis.matchMedia?.('(prefers-reduced-motion: reduce)').matches ?? false;
     this.bind = this.bind.bind(this);
     for (const [key, pieces] of world.furnitureByChunk ?? []) {
       const lamps = [];
@@ -169,8 +186,9 @@ export class CityLights {
     const lantern = yaw === null, cos = lantern ? 0 : Math.cos(yaw), sin = lantern ? 0 : Math.sin(yaw);
     const x = piece.u + LAMP_HEAD.x * cos, z = -piece.s - LAMP_HEAD.x * sin;
     const y = PAVEMENT_LEVEL + (lantern ? LANTERN_HEIGHT : LAMP_HEAD.y);
-    const bright = (lantern ? .6 : .75) + hashAt(x, z, 5113) * .3, size = (lantern ? LANTERN_SIZE : LAMP_SIZE) * (.9 + hashAt(x, z, 5119) * .2);
-    list.push(x, y, z, LAMP_COLOR.r * bright, LAMP_COLOR.g * bright, LAMP_COLOR.b * bright, size, 0, 0, 1);
+    const tint = lampTint(-z, x, lantern ? 'lantern' : 'lamp'), color = tint.shown ??= shown(tint), bright = (lantern ? .6 : .75) + hashAt(x, z, 5113) * .3, size = (lantern ? LANTERN_SIZE : LAMP_SIZE) * (.9 + hashAt(x, z, 5119) * .2);
+    list.push(x, y, z, color.r * bright, color.g * bright, color.b * bright, size, 0, 0, LAMP, lampMoment(x, z));
+    (list.pools ??= []).push({ x, z, yaw: yaw ?? 0, lantern, tint });
   }
   // A skyline chunk has just been built: its lit panes (the distant-lit items
   // of city-building-parts.js, which draw with its glass: see joinRooms in
@@ -178,36 +196,73 @@ export class CityLights {
   // let the chunk go
   add(chunk) {
     if (!chunk.distant) return;
-    const windows = [];
+    const windows = [], patches = new Map();
     for (const mesh of chunk.group.children) {
-      const first = mesh.name.endsWith('distant-lit') ? 0 : mesh.name.endsWith('distant-glass') ? mesh.userData.rooms : undefined;
+      const glass = mesh.name.endsWith('distant-glass'), first = mesh.name.endsWith('distant-lit') ? 0 : glass ? mesh.userData.rooms ?? mesh.count : undefined;
       if (!mesh.isInstancedMesh || first === undefined) continue;
       const m = mesh.instanceMatrix.array, ox = chunk.east + mesh.position.x, oy = mesh.position.y, oz = -chunk.start + mesh.position.z;
+      if (glass && mesh.instanceColor) this.shops(patches, mesh, first, ox, oy, oz);
       for (let i = first; i < mesh.count; i++) {
         const k = i * 16, x = m[k + 12] + ox, y = m[k + 13] + oy, z = m[k + 14] + oz;
         const width = Math.hypot(m[k], m[k + 1], m[k + 2]), height = Math.hypot(m[k + 4], m[k + 5], m[k + 6]);
         const out = Math.hypot(m[k + 8], m[k + 10]) || 1;
-        const tint = hashAt(x, z + y, 7211), bright = .62 + hashAt(x + y, z, 7213) * .38;
+        const number = roomNumber(x, y, z), bright = .66 + .34 * (number * 31.3 % 1);
         // (a lamp of its own color, a mast's red one say, keeps it)
-        const own = mesh.instanceColor && roomColour(tone.fromArray(mesh.instanceColor.array, i * 3)), lamp = own && Math.abs(own.r - LIT_PANE.r) + Math.abs(own.g - LIT_PANE.g) + Math.abs(own.b - LIT_PANE.b) > .05;
-        const color = lamp ? own.getRGB({}, THREE.SRGBColorSpace) : WINDOW_COLORS[tint < .12 ? 1 : tint > .9 ? 2 : 0];
-        windows.push(x, y, z, color.r * bright, color.g * bright, color.b * bright, Math.sqrt(width * height) * PANE_GLOW, m[k + 8] / out, m[k + 10] / out, 0);
+        const own = mesh.instanceColor && isLamp(tone.fromArray(mesh.instanceColor.array, i * 3)), mast = own && isMast(tone);
+        const color = own ? shown(roomColour(tone)) : WINDOW_COLORS[roomTint(number)];
+        windows.push(x, y, z, color.r * bright, color.g * bright, color.b * bright, Math.sqrt(width * height) * PANE_GLOW, m[k + 8] / out, m[k + 10] / out, own ? OWN : ROOM, mast ? 1 : 0);
       }
     }
     const cell = this.cell(chunk.index);
+    if (patches.size || cell.patches) { cell.patches = [...patches.values()]; this.townRevision++; }
     if (!windows.length && !cell.windows.length) return;
     cell.windows = windows; this.dirty.add(cell.tile);
   }
-  // Every frame: the player's car, the weather's lightLevel and windowGlow.
+  // The light its lit shop windows throw on the pavement, those near each
+  // other in the same shop together
+  shops(patches, mesh, count, ox, oy, oz) {
+    const m = mesh.instanceMatrix.array, c = mesh.instanceColor.array;
+    for (let i = 0; i < count; i++) {
+      if (c[i * 3] < 1 || m[i * 16 + 13] + oy > SHOP_TOP) continue;
+      const k = i * 16, light = lightOf(c[i * 3], c[i * 3 + 1], c[i * 3 + 2]), out = Math.hypot(m[k + 8], m[k + 10]) || 1;
+      const x = m[k + 12] + ox + m[k + 8] / out * 2.4, z = m[k + 14] + oz + m[k + 10] / out * 2.4, area = Math.hypot(m[k], m[k + 1], m[k + 2]) * Math.hypot(m[k + 4], m[k + 5], m[k + 6]);
+      const key = `${Math.floor(x / PATCH)},${Math.floor(z / PATCH)},${light}`, patch = patches.get(key);
+      if (!patch) patches.set(key, { x: x * area, z: z * area, area, light }); else { patch.x += x * area; patch.z += z * area; patch.area += area; }
+    }
+  }
+  // Every lamp and shop of the island as splashes on the town's map (see
+  // LightMapPainter), and the ground they cover
+  splashes(rows) {
+    let count = 0, n = 0, minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
+    for (const cell of this.cells.values()) count += (cell.lamps.pools?.length ?? 0) + (cell.patches?.length ?? 0);
+    if (!count) return null;
+    // (with room for the shops still to be found)
+    if (count > rows.most) rows.room(Math.ceil(count * 1.3));
+    for (const cell of this.cells.values()) {
+      for (const { x, z, yaw, lantern, tint } of cell.lamps.pools ?? []) {
+        const strength = lantern ? LANTERN_LIGHT : LAMP_LIGHT;
+        rows.set(n++, x, z, lantern ? 9 : 14, lantern ? 9 : 18, Math.sin(yaw), Math.cos(yaw), 0, lantern ? 8 : 13, tint.r * strength, tint.g * strength, tint.b * strength, lampMoment(x, z));
+        if (x < minX) minX = x; if (x > maxX) maxX = x; if (z < minZ) minZ = z; if (z > maxZ) maxZ = z;
+      }
+      for (const { x, z, area, light } of cell.patches ?? []) {
+        const c = shopColour(light), strength = Math.min(2.2, area * .07);
+        rows.set(n++, x / area, z / area, 9, 9, 0, 1, 0, 3, c.r * strength, c.g * strength, c.b * strength, -1 - shopGroup(light));
+      }
+    }
+    rows.count = n; rows.changed();
+    return { minX: minX - 24, maxX: maxX + 24, minZ: minZ - 24, maxZ: maxZ + 24 };
+  }
+  // Every frame: the player's car, how far the street lamps are on and how
+  // brightly rooms show (see cityState).
   // (The tiles are built at the first call, behind the loading screen, day
   // or night.)
-  update(car, lightLevel, windowGlow) {
+  update(car, state) {
     if (this.dirty.size) this.build();
-    const lamps = THREE.MathUtils.smoothstep(lightLevel, .55, 1), glow = windowGlow * windowGlow;
-    const windows = glow > WINDOW_LEAST ? glow : 0;
+    const { lamps, windowGlow, clock = 0 } = state, glow = windowGlow * windowGlow;
+    const windows = glow * THREE.MathUtils.smoothstep(glow, ...WINDOW_LEAST);
     this.group.visible = lamps > .001 || windows > 0;
     if (!this.group.visible) return;
-    this.strength.set(lamps * LAMP_GAIN, windows * WINDOW_GAIN);
+    this.strength.set(lamps > 0 ? LAMP_GAIN : 0, windows * WINDOW_GAIN, roomShare(state), mastLamp(clock, this.calm));
     if (car) this.origin.copy(car.position);
     if (this.world.lampRevision !== this.revision) this.knock();
   }
@@ -224,8 +279,8 @@ export class CityLights {
         position[n * 3] = list[k]; position[n * 3 + 1] = list[k + 1]; position[n * 3 + 2] = list[k + 2];
         for (let c = 0; c < 3; c++) light[n * 4 + c] = Math.round(Math.min(1, list[k + 3 + c]) * 255);
         light[n * 4 + 3] = Math.min(255, Math.round(list[k + 6] / SIZE_STEP));
-        facing[n * 4] = Math.round(list[k + 7] * 127); facing[n * 4 + 1] = Math.round(list[k + 8] * 127); facing[n * 4 + 2] = list[k + 9] ? 127 : 0;
-        if (list[k + 9]) spots.push(n);
+        facing[n * 4] = Math.round(list[k + 7] * 127); facing[n * 4 + 1] = Math.round(list[k + 8] * 127); facing[n * 4 + 2] = Math.round(list[k + 9] * 127); facing[n * 4 + 3] = Math.round(list[k + 10] * 127);
+        if (list[k + 9] === LAMP) spots.push(n);
       }
       const geometry = new THREE.BufferGeometry();
       geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
@@ -287,10 +342,10 @@ export class CityLights {
     const fog = scene.fog;
     if (fog?.isPlayerFog) {
       if (uniforms.hazeRange.value === fog.range) return;
-      uniforms.hazeOrigin.value = fog.origin; uniforms.hazeRange.value = fog.range; uniforms.hazeHeight.value = fog.height;
+      uniforms.hazeOrigin.value = fog.origin; uniforms.hazeRange.value = fog.range; uniforms.hazeHeight.value = fog.height; uniforms.hazeMist.value = fog.mist;
     } else {
       // (a plain fog closes from near to far round the player; with none, nothing)
-      uniforms.hazeOrigin.value = this.origin; uniforms.hazeHeight.value = this.level;
+      uniforms.hazeOrigin.value = this.origin; uniforms.hazeHeight.value = this.level; uniforms.hazeMist.value = this.clear;
       uniforms.hazeRange.value = fog?.isFog ? this.ownRange.set(fog.near, 0, fog.near, fog.far) : this.ownRange.set(1e9, 0, 1e9, 2e9);
     }
     this.material.uniformsNeedUpdate = true;

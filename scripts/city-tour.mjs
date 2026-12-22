@@ -57,9 +57,9 @@ try {
     if (name === 'harbor' || name === 'downtown') { await page.evaluate(() => { const g = window.__citydriver; g.rendering.setView('overhead'); g.rendering.update(g.vehicle.car, 1, g.world.origin); }); await shot(`${name}-far`); }
   }
   // Night at the junction
-  await page.evaluate(() => { const g = window.__citydriver; g.weather.setMode('night', { immediate: true }); g.rendering.setView('third'); });
+  await page.evaluate(() => { const g = window.__citydriver; g.setSky('clear', 22.5); g.rendering.setView('third'); });
   await page.waitForTimeout(1500); await shot('night');
-  await page.evaluate(() => window.__citydriver.weather.setMode('clear', { immediate: true }));
+  await page.evaluate(() => window.__citydriver.setSky('clear'));
   // Autodrive for a few seconds
   await page.keyboard.press('KeyH');
   await page.waitForTimeout(6000);

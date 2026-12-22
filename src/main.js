@@ -13,7 +13,7 @@ import './hud.css';
 import './demolition.css';
 import './update-notice.css';
 import { garageModel, savingFor, readyToBuy, fleetMoney, UNSAVED } from './chooser-model.js';
-import { menuControls, menuModel, WEATHER_CHOICES, cycleChoice } from './menu-model.js';
+import { menuControls, menuModel, WEATHER_CHOICES, DAY_LENGTH_CHOICES, cycleChoice } from './menu-model.js';
 import { bindMenuControls, renderMenuControls } from './menu-dom.js';
 import { locationHudModel, headsetHudModel, freeHudModel } from './run-hud-model.js';
 import { renderLocationHud, renderRunHud } from './run-hud-dom.js';
@@ -29,6 +29,8 @@ import { PAINTS, DEFAULT_PAINT, DEFAULT_PAINT_NAME, PAINT_PRICE, RAINBOW_PAINT, 
 import { SEED } from './world/route.js';
 import { resolveWorldSeed } from './world/generation.js';
 import { CityWeather } from './world/city-weather.js';
+import { NAMED_HOURS, clockText, partOfDay } from './world/city-time.js';
+import { loadSky, saveSky } from './sky-settings.js';
 import { NightLighting } from './night-lighting.js';
 import { LooseProps } from './loose-props.js';
 import { cityDistrict, citySoundscape, cityHeight, nearestLanePose, journeyStart, lanePose, roadAt, surfaceAt, waterAt } from './world/city-route.js';
@@ -69,6 +71,7 @@ import { StickLook, flyingStick } from './stick-look.js';
 import { createFullscreen } from './fullscreen.js';
 import { DriveAudio } from './audio.js';
 import { setupAudioMixer } from './audio/mixer.js';
+import { createPaintSample } from './traffic-models.js';
 import { FrameClock, FramePacer, PHYSICS_STEP, STREAM_BUDGET, frameRates, streamBudget } from './timing.js';
 import { setupControlHelp, controlHelpDismissed, updateControlHelp } from './control-help.js';
 import { BrowserVR } from './vr.js';
@@ -117,11 +120,10 @@ function pickCar(id, fleet) {
 let paint = null;
 // A headset shows toasts in its own HUD (set up in boot).
 let echoToast = null;
-// Feedback shares the task card's second line whenever the card is up (all
-// through a run, and in free drive while it has something to show), keeping
-// notifications off the road. A toast showing moves with the card as it comes and goes.
+// A toast goes under the task card's strip while the card is up, and otherwise
+// where the card would be. One showing moves with the card as it comes and goes.
 function placeToast() {
-  const element = $('#toast'), parent = started && !paused && !$('#taxi-task').hidden ? $('.taxi-task-main') : $('#app');
+  const element = $('#toast'), parent = started && !paused && !$('#taxi-task').hidden ? $('#taxi-task') : $('#app');
   if (element.parentElement !== parent) parent.append(element);
 }
 const toast = (message, tone = '') => {
@@ -197,8 +199,8 @@ async function boot() {
     rendering.setCameraClearance(point => Math.max(.1, Math.min(
       (point.y - cityHeight(world.origin - point.z, point.x)) * .5,
       cameraClearance(world.chunks.values(), point, world.origin))));
-    const weather = new CityWeather(scene);
-    try { weather.setMode(localStorage.getItem('citydriver-weather') ?? 'auto', { immediate: true }); } catch { /* Storage is optional. */ }
+    let skyStorage; try { skyStorage = localStorage; } catch { /* Optional storage. */ }
+    const weather = new CityWeather(scene, loadSky(skyStorage));
     let changingJourney = true, journeyWasPaused = false;
     // What the menus have asked once (see askTwice)
     let asked = null, askedUntil = -Infinity;
@@ -220,7 +222,7 @@ async function boot() {
     // moment before reversing, for fares and drop-offs (see vehicle.js)
     vehicle.arcade = true;
     vehicle.setAppearance(journey);
-    vehicle.setLights(weather.state.lightLevel);
+    vehicle.setLights(weather.state.headlights);
     const carDialog = $('#car-dialog'), pauseOverlay = $('#pause-overlay');
     // Focus moved by Tab or a controller scrolls a control into view, but one
     // under the pinned pause header counts as in view already. The menu's
@@ -272,18 +274,23 @@ async function boot() {
     pigeons.onFlight = (x, z, count) => props.sounds.push({ kind: 'flutter', strength: 6 + count, x, z });
     // (on the pavement, a park or a square: not the road or the water)
     const pigeonGround = (x, z) => surfaceAt(-z, x) === 'pavement' ? cityHeight(-z, x) + .02 : NaN;
-    const nightLighting = new NightLighting(scene);
-    // The weather's light, sky and wet roads, on the scene and every car
-    function applyWeather(dt = 0) {
-      weather.update(time, vehicle, world.origin); rendering.setWeather(weather.state, dt);
-      world.setWetness(weather.state.wetness); world.setWindowGlow(weather.state.windowGlow); vehicle.setLights(weather.state.lightLevel); traffic.models.setLights(weather.state.lightLevel);
-      // (and what a footstep kicks up: see Walker.puff. Snow lies on nothing, so it is slush.)
-      props.underfoot = weather.state.snow > .35 || weather.state.wetness > .35 ? 'spray' : 'dust';
+    const nightLighting = new NightLighting(scene, renderer);
+    const setSkyDetail = ({ id }) => { nightLighting.setDetail(id); weather.precipitation.setDetail(id); };
+    setSkyDetail(graphics.settings); graphics.onChange(setSkyDetail);
+    // The hour's and the weather's light, sky and streets, on the scene and
+    // every car (`now`: shown at once, whatever is paused)
+    function applyWeather(now = true) {
+      const state = weather.update(time, vehicle, world.origin);
+      rendering.setWeather(state, now);
+      world.setSky(state); vehicle.setLights(state.headlights); traffic.models.setLights(state.headlights);
+      // (and what a footstep kicks up: see Walker.puff)
+      props.underfoot = state.snowCover > .3 || state.wetness > .35 ? 'spray' : 'dust';
     }
     const haltCar = () => { vehicle.speed = 0; vehicle.knock.x = vehicle.knock.z = vehicle.knock.spin = 0; vehicle.pilot?.stop(); vehicle.walker?.stop(); vehicle.update(0, {}); };
+    const lightCity = () => { nightLighting.update(world, vehicle, traffic, weather.state); world.lights.update(vehicle.car, weather.state); };
     const drawScene = rendering.render;
     rendering.render = (...args) => {
-      nightLighting.update(world, vehicle, traffic, weather.state.lightLevel); world.lights.update(vehicle.car, weather.state.lightLevel, weather.state.windowGlow);
+      lightCity();
       return drawScene(...args);
     };
     // A new place pays, a new kind of place more. No toasts during a run:
@@ -295,7 +302,7 @@ async function boot() {
       toast(`${text} · +$${pay}`); audio.cue('discovery');
     }, () => vehicle);
     let taxiStorage; try { taxiStorage = localStorage; } catch { /* Optional storage. */ }
-    const taxi = new TaxiRun(taxiStorage), taxiView = new TaxiView(scene, taxiStorage); cityGuide.taxi = taxi;
+    const taxi = new TaxiRun(taxiStorage), taxiView = new TaxiView(scene, taxiStorage); cityGuide.taxi = taxi; cityGuide.routeGuide = taxiView.guide;
     // Only a car the player owns comes out of the garage (anything else is a test drive)
     if (!taxi.fleet.owned.has(carId)) carId = freeCarId = STARTING_CAR;
     paint = taxi.fleet.paint;
@@ -547,6 +554,14 @@ async function boot() {
       try { localStorage.setItem(popupsKey, on ? 'on' : 'off'); } catch { /* Keep the setting for this visit. */ }
       renderMenuControls(controls());
     }
+    // The chevrons on the road to a fare's drop-off
+    const routeGuideKey = 'citydriver-route-guide';
+    try { taxiView.guide.enabled = localStorage.getItem(routeGuideKey) !== 'off'; } catch { /* Storage is optional. */ }
+    function setRouteGuide(on) {
+      taxiView.guide.enabled = on;
+      try { localStorage.setItem(routeGuideKey, on ? 'on' : 'off'); } catch { /* Keep the setting for this visit. */ }
+      renderMenuControls(controls());
+    }
     function rumble(strong, weak, seconds) {
       if (!vibration || !started || paused) return;
       if (vr?.active) input.xr.rumble(Math.max(strong, weak), seconds);
@@ -740,13 +755,13 @@ async function boot() {
       if (paused) { clearTimeout(toastTimer); $('#toast').classList.remove('show'); }
       // (the title screen is silent: sound begins with the drive)
       audio.setPaused(paused || !started);
-      pauseOverlay.hidden = !paused; $('#pause').setAttribute('aria-pressed', String(paused)); $('#pause').setAttribute('aria-label', paused ? 'Resume' : 'Pause');
+      pauseOverlay.hidden = !paused; delete pauseOverlay.dataset.peek; $('#pause').setAttribute('aria-pressed', String(paused)); $('#pause').setAttribute('aria-label', paused ? 'Resume' : 'Pause');
       $('#pause .control-label').textContent = paused ? 'resume' : 'pause';
       // (the menu opens on its first page, at the top, and is as it was left once the garage or the map closes over it.
       // From the title it is only the settings: see pause.css)
       if (paused) {
         $('#pause-heading').textContent = started ? 'Paused' : 'Settings'; pauseOverlay.dataset.title = String(!started);
-        renderMenuControls(controls()); showControls();
+        renderMenuControls(controls()); showControls(); updateSkyUi();
         if (!was) pauseTabs.select(started ? 'drive' : 'settings');
         renderGoals(); renderPauseTiles(); $('#resume').focus({ preventScroll: was });
       } else if (was && !started) $('#menu-settings').focus();
@@ -1718,17 +1733,40 @@ async function boot() {
       graphics.chooseFrameRate(!stop ? null : stop.every === 1 ? 0 : Math.round(stop.fps));
     });
     viewDistance.addEventListener('input', () => graphics.chooseViewDistance(VIEW_DISTANCES[Number(viewDistance.value)]));
-    const weatherSelect = $('#city-weather');
+    const weatherSelect = $('#city-weather'), dayLengthSelect = $('#day-length'), hourSlider = $('#city-hour'), hourText = $('#city-hour-value'), skyOutlook = $('#sky-outlook');
     weatherSelect.innerHTML = WEATHER_CHOICES.map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
-    weatherSelect.value = weather.mode;
+    dayLengthSelect.innerHTML = DAY_LENGTH_CHOICES.map(([value, label]) => `<option value="${value}">${label}</option>`).join('');
     weatherSelect.addEventListener('change', () => chooseWeather(weatherSelect.value));
-    function chooseWeather(mode) {
-      weather.setMode(mode, { immediate: paused });
-      weatherSelect.value = weather.mode;
-      applyWeather();
-      try { localStorage.setItem('citydriver-weather', weather.mode); } catch { /* Storage is optional. */ }
-      updateHud(); needsRender = true;
+    dayLengthSelect.addEventListener('change', () => chooseSky(() => weather.setDayLength(Number(dayLengthSelect.value))));
+    hourSlider.addEventListener('input', () => chooseSky(() => weather.setHour(Number(hourSlider.value), { immediate: paused })));
+    // A paused drive shows what was chosen at once, and the menu makes way for
+    // a moment (or as long as the slider is held) to show it
+    let peekTimer = 0, sliding = false;
+    function peek() {
+      if (!paused || vr?.active) return;
+      pauseOverlay.dataset.peek = 'true'; clearTimeout(peekTimer);
+      if (!sliding) peekTimer = setTimeout(() => { delete pauseOverlay.dataset.peek; }, 1600);
     }
+    hourSlider.addEventListener('pointerdown', () => { sliding = true; });
+    for (const type of ['pointerup', 'pointercancel']) window.addEventListener(type, () => { if (sliding) { sliding = false; peek(); } });
+    function chooseSky(choose) {
+      choose(); applyWeather(); saveSky(skyStorage, weather); peek();
+      updateSkyUi(); updateHud(); needsRender = true;
+    }
+    // (the review scripts': a weather and an hour, as if they had been so a while)
+    const setSky = (mode, hour = 12.6) => { weather.setMode(mode, { immediate: true }); weather.setHour(hour, { immediate: true }); weather.update(time); weather.settle(); applyWeather(); lightCity(); };
+    const chooseWeather = mode => chooseSky(() => weather.setMode(mode, { immediate: paused }));
+    const hourLabel = () => `${clockText(weather.hour)} · ${partOfDay(weather.hour)}`;
+    function updateSkyUi() {
+      weatherSelect.value = weather.mode; dayLengthSelect.value = String(weather.dayLength);
+      const outlook = weather.outlook; skyOutlook.hidden = !outlook;
+      if (skyOutlook.textContent !== outlook) skyOutlook.textContent = outlook;
+      const text = hourLabel();
+      if (hourText.textContent === text) return;
+      hourText.textContent = text; hourSlider.setAttribute('aria-valuetext', text);
+      if (document.activeElement !== hourSlider || !paused) hourSlider.value = String(weather.hour);
+    }
+    updateSkyUi();
     const cashText = () => `$${taxi.fleet.balance.toLocaleString('en-US')}`;
     const locationModel = () => locationHudModel(vehicle, cityDistrict(vehicle.s, vehicle.u), weather.state.label, cashText());
     // The district card (heading, district and weather) only comes up for a
@@ -1787,7 +1825,7 @@ async function boot() {
       const run = gameMode === 'demolition' ? demolitionView.buildHud(demolition, vehicle)
         : started && gameMode === 'free' ? freeHudModel(stunts, vehicle, { taxi, demolition, test: testCard(), hint: id => freeTips.get(id) })
         : taxiView.buildHud(taxi, vehicle);
-      renderRunHud(run); placeToast(); tellGoal();
+      renderRunHud(run, paused); placeToast(); tellGoal();
       updateUseUi();
       if (vr?.active) vrStatus.hud(started && !paused && !changingJourney ? headsetHudModel(run, location, vrHint()) : null);
     }
@@ -1812,10 +1850,12 @@ async function boot() {
       // (got out of the run's car to end it, they are on foot beside it)
       keep: () => { if (outAfter) keepDriving(); else beginFree(); }, end: endRun, newCity: () => askTwice('newCity', () => action('newCity')), leave: askTwice, endTest: () => { testDrive.end(); setPaused(false); },
       autodrive: () => action('autodrive'), traffic: toggleTraffic, driftTap: () => setDriftMode(vehicle.driftMode === 'tap' ? 'hold' : 'tap'),
-      vibration: () => setVibration(!vibration), popups: () => setPopups(!popups), swapSides: () => { touchLayout.swap(); renderMenuControls(controls()); showControls(); }, streetMap: () => cityGuide.toggle(), settings: () => setPaused(true), map: openWorldMap,
+      vibration: () => setVibration(!vibration), popups: () => setPopups(!popups), routeGuide: () => setRouteGuide(!taxiView.guide.enabled), swapSides: () => { touchLayout.swap(); renderMenuControls(controls()); showControls(); }, streetMap: () => cityGuide.toggle(), settings: () => setPaused(true), map: openWorldMap,
       // (from the pause menu, back to the drive with it)
       reset: () => { if (paused) setPaused(false); action('reset'); },
       weather: () => chooseWeather(cycleChoice(WEATHER_CHOICES.map(([id]) => id), weather.mode)),
+      // (on to the next named hour)
+      hour: () => chooseSky(() => weather.setHour(NAMED_HOURS.find(hour => hour > weather.hour + .05) ?? NAMED_HOURS[0], { immediate: paused })),
       view: () => action('view'), recenter: () => action('recenter'), comfort: toggleComfort,
       lookSensitivity: () => cameraPreferences.setInput('controller', { sensitivity: cycleChoice([.25, .5, .75, 1, 1.25, 1.5, 2], cameraPreferences.inputs.controller.sensitivity) }),
       graphics: () => graphics.setMode(cycleChoice(['auto', 'high', 'balanced', 'smooth', 'basic'], graphics.mode)),
@@ -1826,8 +1866,8 @@ async function boot() {
     function menuState() {
       return { loading: changingJourney, started, paused, mode: gameMode, chooser: chooserName, over: runOver(),
         running: taxi.running || demolition.running, location: locationModel(), carName: garageValue(),
-        autodrive: autodrive.enabled, traffic: traffic.enabled, driftTap: vehicle.driftMode === 'tap', vibration, popups, streetMap: cityGuide.expanded, swapSides: touchLayout.swapped,
-        weather: weather.mode, view: rendering.viewLabel, lookSensitivity: cameraPreferences.inputs.controller.sensitivity, comfort: comfort.enabled, graphics: graphics.auto ? 'Auto' : graphics.settings.label,
+        autodrive: autodrive.enabled, traffic: traffic.enabled, driftTap: vehicle.driftMode === 'tap', vibration, popups, routeGuide: taxiView.guide.enabled, streetMap: cityGuide.expanded, swapSides: touchLayout.swapped,
+        weather: weather.mode, hour: hourLabel(), view: rendering.viewLabel, lookSensitivity: cameraPreferences.inputs.controller.sensitivity, comfort: comfort.enabled, graphics: graphics.auto ? 'Auto' : graphics.settings.label,
         rates: headsetRates(), rateChoice: graphics.rateChoice, frameRate: vr.session?.frameRate, sound: audio.enabled, mix: audio.preset,
         career: careerText(), newCityArmed: armed('newCity'), leaveArmed: ['switchMode', 'otherRun'].find(armed), testing: testDrive.active && !testDrive.over, standby: taxi.waiting ? 'taxi' : demolition.waiting ? 'demolition' : null };
     }
@@ -1879,7 +1919,7 @@ async function boot() {
         if (rendering.camera.isPerspectiveCamera) {
           stickIdle = state.touchStick.x || state.touchStick.y || stickThumb !== input.touchStick.pointer ? 0 : stickIdle + dt;
           stickThumb = input.touchStick.pointer;
-          state = { ...state, ...vehicle.pilot ? flyingStickInput(state.touchStick) : thirdPersonDrivingInput(state.touchStick, stickIdle) };
+          state = { ...state, ...vehicle.pilot ? flyingStickInput(input.touchStick.wheel) : thirdPersonDrivingInput(input.touchStick.wheel, stickIdle) };
         }
         else state.touchDrive = touchDrivingInput(state.touchStick, rendering.camera, vehicle.route, vehicle.s, vehicle.u, world.origin);
       }
@@ -1962,18 +2002,22 @@ async function boot() {
       // (a fare's drop-off finds its place, quietly during the shift)
       if (event.destination) cityGuide.arrive(event.destination.id);
     }
-    // Free drive's stunts: the multiplier called out, and the chain's pot paid
+    // Free drive's stunts: a chime for each, and the chain's pot paid
     // when it banks (or lost). Only the bank pops a label: one for every stunt
-    // was too busy, and the task card already names each one and its pay.
+    // was too busy, and the task card counts them up.
     function stuntEvents(events) {
       for (const event of events) {
         if (event.kind === 'stunt' || event.kind === 'smash') {
           if (event.kind === 'smash') audio.cue('smash', event); else audio.cue('tip', { combo: event.chain });
-        } else if (event.kind === 'multiplier') { toast(event.text, 'chain'); audio.cue('multiplier', event); }
+        } else if (event.kind === 'multiplier') audio.cue('multiplier', event);
         else if (event.kind === 'banked') {
           earn(event.amount); audio.cue('banked');
           taxiView.labels.pop({ amount: `+$${event.amount.toLocaleString('en-US')}`, caption: 'BANKED', colour: '#ffe07a' });
-        } else if (event.kind === 'lost') { toast(event.text, 'slow'); audio.cue('penalty'); }
+        } else if (event.kind === 'lost') {
+          // (the end of one that never came up is no news)
+          if (event.shown) toast(event.text, 'slow');
+          audio.cue('penalty');
+        }
       }
     }
     // A flying machine's stunts and landings join free drive's chain as a
@@ -2044,10 +2088,12 @@ async function boot() {
           demolitionView.pop(event); audio.cue('wreck');
           if (event.seconds) { demolitionView.pop({ ...event, kind: 'bonus' }); audio.cue('bonus'); }
         } else if (event.kind === 'progress') say(event.text, '', 1);
-        else if (event.kind === 'multiplier') { say(event.text, 'chain', 3); audio.cue('multiplier', event); }
+        else if (event.kind === 'multiplier') audio.cue('multiplier', event);
         else if (event.kind === 'contract') { if (!demolitionView.pop(event)) say(event.text, 'goal', 4); audio.cue('goal'); }
         else if (event.kind === 'banked') {
-          say(event.text, 'banked', 3); audio.cue('banked');
+          // (one blow's worth has just been over the truck)
+          if (event.chain > 1 && !demolitionView.pop(event)) say(event.text, 'banked', 3);
+          audio.cue('banked');
           // (the contractor's cut of the damage goes into the fleet balance)
           earn(event.pay);
           // (a new rating is its own news, a moment later, as a taxi goal is)
@@ -2135,7 +2181,7 @@ async function boot() {
         pigeons.scare({ x: at.x, y: at.y, z: at.z, speed: Math.abs(vehicle.speed), car: !vehicle.walker, airborne: Boolean(vehicle.walker && !vehicle.walker.grounded) }, time, world.chunks.values());
         pigeons.render(world.origin, time);
         if (!started && !vr.active) taxi.warmOffers(vehicle);
-        applyWeather(dt);
+        applyWeather(false);
       }
       // (a flying machine's climbs and dives count as surges too, and so does a
       // fall on foot, past the 7 m/s a jump lands at: counting a hop's take-off,
@@ -2144,8 +2190,8 @@ async function boot() {
       const walker = vehicle.walker, vy = vehicle.pilot ? vehicle.pilot.vy : walker ? Math.max(0, Math.abs(walker.vy) - 8) : vehicle.carAir && Math.abs(vehicle.vy) > 2 ? Math.abs(vehicle.vy) - 2 : null;
       comfort.update(rendering.camera, vy === null ? vehicle.speed : Math.hypot(vehicle.speed, vy), running ? dt : 0, vr.active && running && started);
       soundScene.interior = rendering.viewLabel === 'First-person view' && !vehicle.walker;
-      soundScene.lightning = weather.flash; soundScene.rain = weather.state.rain; soundScene.wetness = weather.state.wetness;
-      soundScene.snow = weather.state.snow; soundScene.night = weather.state.stars; soundScene.siren = paused ? null : emergency.siren;
+      soundScene.lightning = weather.flash; soundScene.strike = weather.state.strike; soundScene.rain = weather.state.rain; soundScene.wetness = weather.state.wetness;
+      soundScene.snow = weather.state.snow; soundScene.night = weather.state.night; soundScene.wind = weather.state.wind; soundScene.mist = weather.state.mist; soundScene.dawn = weather.state.dawn; soundScene.siren = paused ? null : emergency.siren;
       // Where the car is, for the soundscape (twice a second, and only with sound on)
       if (audio.enabled) {
         soundScene.deck = waterAt(vehicle.s, vehicle.u) && surfaceAt(vehicle.s, vehicle.u) === 'road';
@@ -2186,7 +2232,7 @@ async function boot() {
     $('#paint-note').textContent = `Paint applies to all cars. A new color is ${money(PAINT_PRICE)}, and each car's own color is free.`;
     buildCarCards(); paintCards(); buildPaintSwatches(); updateCarUi();
     vehicle.render(0, world.origin); traffic.render(1, world.origin); rendering.update(vehicle.car, 1, world.origin); updateHud(); updateJourneyUi(); updateViewUi(); updateGraphicsUi();
-    nightLighting.update(world, vehicle, traffic, weather.state.lightLevel); world.lights.update(vehicle.car, weather.state.lightLevel, weather.state.windowGlow);
+    lightCity();
     prepareWorldMap();
     // The menus and the HUD's states, drawn once out of sight so the first
     // pause, garage, boost or drift doesn't wait on the browser's own shaders.
@@ -2218,7 +2264,9 @@ async function boot() {
     await signSheet;
     // (someone on foot, and their parachute)
     const onFootWarmup = createWalkerModel(); onFootWarmup.canopy.visible = true;
-    await rendering.precompile([...world.warmupObjects(), ...props.warmupObjects(), ...taxiView.warmupObjects(), ...demolitionView.warmupObjects(), ...driftEffects.warmupObjects(), ...enterMarker.warmupObjects(), ...pigeons.warmupObjects(), onFootWarmup.figure, onFootWarmup.canopy]);
+    // (the Formula's and the aircraft's paint, which nothing else here wears)
+    const paintWarmup = createPaintSample();
+    await rendering.precompile([...world.warmupObjects(), ...props.warmupObjects(), ...taxiView.warmupObjects(), ...demolitionView.warmupObjects(), ...driftEffects.warmupObjects(), ...enterMarker.warmupObjects(), ...pigeons.warmupObjects(), onFootWarmup.figure, onFootWarmup.canopy, paintWarmup]);
     try { taxiView.navigation.prepare(); } catch { /* The first fare tries again. */ }
     // Soft shading too, where it is on: loaded and drawn once behind the
     // loading screen, since its first frame compiles for ~200 ms.
@@ -2236,7 +2284,7 @@ async function boot() {
     if (import.meta.env.DEV && emulate !== null) (await import('./xr-emulator.js')).installXREmulator(emulate);
     void vr.detect();
     // Development-only inspection surface for automated driving and streaming checks.
-    if (import.meta.env.DEV) window.__citydriver = { seed: SEED, city: CITY, nav: navGraph(), lanePose, roadAt, nearestLanePose, vehicle, onFoot, pigeons, traffic, props, nightLighting, weather, autodrive, audio, graphics, vr, vrStatus, currentMenuModel, stunts, emergency, keepDriving, endRun, cityGuide, taxi, taxiView, beginTaxi, beginFree, demolition, demolitionView, beginDemolition, testDrive, jetTrial, startTestDrive, buyCar, get gameMode() { return gameMode; }, world, rendering, input, action,
+    if (import.meta.env.DEV) window.__citydriver = { seed: SEED, city: CITY, nav: navGraph(), lanePose, roadAt, nearestLanePose, vehicle, onFoot, pigeons, traffic, props, nightLighting, weather, setSky, autodrive, audio, graphics, vr, vrStatus, currentMenuModel, stunts, emergency, keepDriving, endRun, cityGuide, taxi, taxiView, beginTaxi, beginFree, demolition, demolitionView, beginDemolition, testDrive, jetTrial, startTestDrive, buyCar, get gameMode() { return gameMode; }, world, rendering, input, action,
       // (review kits stage any car through this, so it hands the car over first, as the garage once did)
       chooseCar: id => { if (CARS[id]) taxi.fleet.owned.add(id); chooseCar(id); }, applyPaint, get carId() { return carId; }, get paint() { return paint; }, get journey() { return journey; }, get changingJourney() { return changingJourney; }, get paused() { return paused; }, get started() { return started; } };
   } catch (error) { console.error('Could not start City Driver:', error); $('#loading').classList.add('loaded'); $('#error p').textContent = startupErrorMessage(error); $('#error').hidden = false; $('#error button').focus(); }

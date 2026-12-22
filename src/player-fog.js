@@ -6,9 +6,17 @@ const CLOSED = 1.35;
 const DENSE = 3;
 // The haze thins by 1/e this far up (m)
 export const HAZE_HEIGHT = 320;
+// Mist lies on the ground (at MIST_GROUND, m) and thins by 1/e this far up:
+// towers stand out of it. At its thickest it hides a street in MIST_DENSE m
+// (95%), and never what is nearer the player than MIST_START.
+const MIST_HEIGHT = 15, MIST_DENSE = 420, MIST_START = 28, MIST_GROUND = 24;
 // Soft shading fades out over this far from the player (m): a shaded corner half a kilometer off is under a pixel
 const SHADING = [140, 420];
+// How fast the horizon's color gives way to the zenith's: halfway a fifth of the way up
+const SKY_RISE = 5;
 const display = new THREE.Color();
+// The mean of exp(-t) along a way that climbs t falloffs
+const thinned = t => Math.abs(t) > .001 ? (1 - Math.exp(-t)) / t : 1 - .5 * t;
 
 // The visible city follows the player, not the lens. Zoom, orbit and a wall
 // pulling the camera in must all leave a building's haze alone.
@@ -27,10 +35,14 @@ export class PlayerFog extends THREE.Fog {
     this.range = new THREE.Vector4(100, 0, 100, 205);
     // falloff per meter of height, and how thin the haze is at the player's own height
     this.height = new THREE.Vector2(1 / HAZE_HEIGHT, 1);
-    // The sky overhead and the glow round the sun, and which way the sun is.
+    // The mist: its density per meter at the player's height, its falloff per
+    // meter up, and how near it begins (see setHaze: 0 to 1 of it)
+    this.mist = new THREE.Vector3(0, 1 / MIST_HEIGHT, MIST_START); this.mistiness = 0;
+    // The sky low down on the sun's side (the fog's own color) and away from
+    // it, overhead, and the glow round the sun, and which way the sun is.
     // The shaders mix them in after tone mapping, as the display's own colors.
-    this.zenith = new THREE.Color(color); this.glow = new THREE.Color(0, 0, 0); this.sun = new THREE.Vector3(0, 1, 0);
-    this.shown = { horizon: new THREE.Vector3(), zenith: new THREE.Vector3(), glow: new THREE.Vector3() };
+    this.away = new THREE.Color(color); this.zenith = new THREE.Color(color); this.glow = new THREE.Color(0, 0, 0); this.sun = new THREE.Vector3(0, 1, 0);
+    this.shown = { horizon: new THREE.Vector3(), away: new THREE.Vector3(), zenith: new THREE.Vector3(), glow: new THREE.Vector3() };
     // (the colors it was made with, until the first update: not black)
     this.update();
   }
@@ -38,30 +50,38 @@ export class PlayerFog extends THREE.Fog {
   // `visibility`: how far off the weather's haze reaches 95% (m). `limit`:
   // the furthest anything is drawn (the graphics level's view distance). A
   // limit nearer than the weather's haze thickens it, so the limit is hazed
-  // over and not a wall.
-  setHaze(visibility, limit = Infinity) {
+  // over and not a wall. `mist`: how much ground mist (0 to 1).
+  setHaze(visibility, limit = Infinity, mist = 0) {
     const seen = Math.min(visibility, limit * 1.6);
     const start = THREE.MathUtils.clamp(seen * .05, 30, 120);
     this.reach = Math.min(limit, seen * CLOSED);
     this.range.set(start, DENSE / Math.max(1, seen - start), this.reach * .72, this.reach);
+    this.mistiness = mist;
     this.near = SHADING[0]; this.far = SHADING[1];
   }
   // How hazed over something is `distance` m from the player and `rise` m
   // above them, 0 to 1: the shaders' sum (see HAZE_PARS in rendering-compat.js)
   haze(distance, rise = 0) {
-    const [start, density, closing, closed] = this.range.toArray(), t = rise * this.height.x;
-    const thin = this.height.y * (Math.abs(t) > .001 ? (1 - Math.exp(-t)) / t : 1 - .5 * t);
-    return Math.max(1 - Math.exp(-Math.max(distance - start, 0) * density * thin), THREE.MathUtils.smoothstep(distance, closing, closed));
+    const [start, density, closing, closed] = this.range.toArray(), [mist, falloff, near] = this.mist.toArray();
+    const depth = Math.max(distance - start, 0) * density * this.height.y * thinned(rise * this.height.x) + Math.max(distance - near, 0) * mist * thinned(rise * falloff);
+    return Math.max(1 - Math.exp(-depth), THREE.MathUtils.smoothstep(distance, closing, closed));
+  }
+  // The sky's color a way (a unit vector), as the display shows it: hazeSky's sum
+  sky(direction, out = new THREE.Vector3()) {
+    const { horizon, away, zenith, glow } = this.shown, side = direction.dot(this.sun), toward = (.5 + .5 * side) ** 2, up = Math.max(direction.y, 0), t = Math.max(side, 0) ** 8 * (1 - .75 * Math.min(up / .6, 1));
+    out.copy(away).lerp(horizon, toward).lerp(zenith, 1 - 2 ** (-SKY_RISE * up));
+    return out.set(out.x + glow.x * t * (1 - out.x), out.y + glow.y * t * (1 - out.y), out.z + glow.z * t * (1 - out.z));
   }
   // No haze at all (the overhead views), with nothing out of reach, and soft shading all the way across them
   clear(reach) {
-    this.reach = reach; this.range.set(reach, 0, reach, 2 * reach);
+    this.reach = reach; this.range.set(reach, 0, reach, 2 * reach); this.mistiness = 0;
     this.near = reach; this.far = 2 * reach;
   }
   // Once the colors and the player's place are set, before drawing
   update(colorSpace = THREE.SRGBColorSpace) {
     this.height.y = Math.exp(-Math.max(0, this.origin.y) * this.height.x);
-    for (const [key, color] of [['horizon', this.color], ['zenith', this.zenith], ['glow', this.glow]]) {
+    this.mist.x = this.mistiness * DENSE / MIST_DENSE * Math.exp(-Math.max(0, this.origin.y - MIST_GROUND) * this.mist.y);
+    for (const [key, color] of [['horizon', this.color], ['away', this.away], ['zenith', this.zenith], ['glow', this.glow]]) {
       color.getRGB(display, colorSpace); this.shown[key].set(display.r, display.g, display.b);
     }
   }
@@ -71,27 +91,31 @@ export class PlayerFog extends THREE.Fog {
   }
 }
 
-// The sky's color a way (a unit vector in view space), as the display shows
-// it: `horizon` up to the horizon, blending to the zenith's above it, with
-// the sun's glow round the sun. Haze takes the color of the sky behind it.
+// The sky's color a way (a unit vector in the world), as the display shows
+// it: along the horizon `toward` the sun and `away` from it, blending to the
+// zenith's above, with the sun's glow round the sun (screened on: added, it
+// burned a sunset out to yellow). Haze takes the color of the sky behind it,
+// and so do windows and wet streets, of the sky they mirror.
 export const HAZE_SKY = /* glsl */`
-  vec3 hazeSky(vec3 direction, vec3 horizon, vec3 zenith, vec3 glow, vec3 sun) {
-    float high = smoothstep(0.0, 0.6, dot(direction, viewMatrix[1].xyz));
-    float toSun = max(dot(direction, (viewMatrix * vec4(sun, 0.0)).xyz), 0.0);
-    toSun *= toSun; toSun *= toSun;
-    return mix(horizon, zenith, high) + glow * (toSun * toSun * (1.0 - 0.75 * high));
+  vec3 hazeSky(vec3 direction, vec3 toward, vec3 away, vec3 zenith, vec3 glow, vec3 sun) {
+    float side = dot(direction, sun), up = max(direction.y, 0.0), near = 0.5 + 0.5 * side;
+    vec3 color = mix(mix(away, toward, near * near), zenith, 1.0 - exp2(-${SKY_RISE.toFixed(1)} * up));
+    float round = max(side, 0.0);
+    round *= round; round *= round; round *= round;
+    return color + glow * (round * (1.0 - 0.75 * min(up / 0.6, 1.0))) * (1.0 - color);
   }
 `;
 
-// How hazed over something is, 0 to 1 (see PlayerFog.haze): `offset` is its
-// place from the player's in view space, `range` and `height` the fog's own.
-// For any shader, vertex or fragment, that must fade with the haze.
+// How hazed over something is, 0 to 1 (see PlayerFog.haze): `offset` is the
+// way to it from the player in the world, the rest the fog's own. For any
+// shader, vertex or fragment, that must fade with the haze.
 export const HAZE_AMOUNT = /* glsl */`
-  float hazeAmount(vec3 offset, vec4 range, vec2 height) {
+  float hazeThinned(float t) { return abs(t) > 0.001 ? (1.0 - exp(-t)) / t : 1.0 - 0.5 * t; }
+  float hazeAmount(vec3 offset, vec4 range, vec2 height, vec3 mist) {
     float distance = length(offset);
-    float rise = dot(offset, viewMatrix[1].xyz) * height.x;
-    float thin = height.y * (abs(rise) > 0.001 ? (1.0 - exp(-rise)) / rise : 1.0 - 0.5 * rise);
-    return max(1.0 - exp(-max(distance - range.x, 0.0) * range.y * thin), smoothstep(range.z, range.w, distance));
+    float depth = max(distance - range.x, 0.0) * range.y * height.y * hazeThinned(offset.y * height.x);
+    if (mist.x > 0.0) depth += max(distance - mist.z, 0.0) * mist.x * hazeThinned(offset.y * mist.y);
+    return max(1.0 - exp(-depth), smoothstep(range.z, range.w, distance));
   }
 `;
 

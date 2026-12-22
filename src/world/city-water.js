@@ -2,14 +2,18 @@ import * as THREE from 'three';
 
 // The sea and the river, with the current following the water's own
 // direction (the surface's flowDirection). Small waves displace the surface;
-// analytic normals follow them, and the hemisphere sky is reflected as a soft
-// sheen.
+// analytic normals follow them, and two drifting layers of the ground's
+// pattern (see ground-pattern.js) cut them into facets, by which the sun and
+// the moon glitter. The sky it mirrors is the real one, as in every wet
+// surface (see sky-mirror.js). Wind roughens and darkens it and breaks white
+// from the steepest facets, and rain pocks it near the player.
 export function createWaterMaterial() {
-  const material = new THREE.MeshStandardMaterial({ color: '#397780', roughness: .3, metalness: .04, flatShading: true });
+  const material = new THREE.MeshStandardMaterial({ color: '#3c7075', roughness: .2, metalness: .04, flatShading: true });
+  material.userData.surface = { mirror: [.03, .8] };
   const time = { value: 0 }, origin = { value: 0 };
   material.userData.time = time;
   material.userData.origin = origin;
-  material.customProgramCacheKey = () => 'citydriver-water-v2';
+  material.customProgramCacheKey = () => 'citydriver-water-v3';
   material.onBeforeCompile = shader => {
     shader.uniforms.riverTime = time;
     shader.uniforms.riverOrigin = origin;
@@ -72,21 +76,31 @@ export function createWaterMaterial() {
         * cos(dot(vRiverPosition, vec2(0.18, 0.24)) - riverTime * 0.72)
         + vec2(-0.32, 0.16) * 0.045
         * cos(dot(vRiverPosition, vec2(-0.32, 0.16)) - riverTime * 0.53)) * riverCalm;
+      #ifdef USE_FOG
+        // (each layer read as sharply as its middling width on screen allows)
+        vec2 riverX = dFdx(vRiverPosition), riverY = dFdy(vRiverPosition);
+        float riverPixel = sqrt(sqrt(max(dot(riverX, riverX) * dot(riverY, riverY), 1e-12))), riverWind = groundSky.y;
+        float riverNear = 1.0 - smoothstep(0.6, 1.4, riverPixel);
+        vec4 chop = vec4(0.5);
+        if (riverNear > 0.0) chop = mix(chop, textureLod(groundPattern, vRiverPosition / 41.0 + riverTime * vec2(0.012, 0.017), log2(max(riverPixel * 6.24, 1.0))), riverNear);
+        vec4 swell = textureLod(groundPattern, vRiverPosition.yx / 173.0 - riverTime * vec2(0.0052, 0.0031), log2(max(riverPixel * 1.48, 1.0)));
+        slope += (chop.gb - 0.5) * (0.16 + 0.3 * riverWind) + (swell.gb - 0.5) * (0.1 + 0.3 * riverWind);
+        // (the facets a pixel takes in together still scatter the light)
+        roughnessFactor = mix(roughnessFactor, 0.34, smoothstep(0.4, 6.0, riverPixel)) + 0.1 * riverWind + 0.12 * groundAmount.z;
+        // (its own color leans the way the sky overhead does: teal under a blue one, gray under a gray)
+        diffuseColor.rgb *= mix(vec3(0.95, 0.85, 0.85), min(hazeZenith / max(dot(hazeZenith, vec3(0.3, 0.5, 0.2)), 0.02), 1.5), 0.7) * (1.0 - 0.3 * riverWind * riverWind);
+        float riverFoam = smoothstep(0.62, 1.0, riverWind) * smoothstep(0.86, 0.9, chop.r * 0.55 + swell.r * 0.45) * (1.0 - smoothstep(0.5, 3.0, riverPixel));
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.62, 0.68, 0.7), riverFoam * 0.8);
+      #endif
       normal = normalize(mat3(viewMatrix) * vec3(-slope.x, 1.0, -slope.y));
       nonPerturbedNormal = normal;
-      vec3 riverView = isOrthographic ? vec3(0.0, 0.0, 1.0) : normalize(vViewPosition);
-      float riverFresnel = 0.035 + 0.4 * pow(1.0 - max(dot(normal, riverView), 0.0), 5.0);
     `).replace('#include <lights_fragment_end>', `
       #include <lights_fragment_end>
-      vec3 riverReflection = reflect(-riverView, normal);
-      vec3 riverSky = vec3(0.0);
-      #if NUM_HEMI_LIGHTS > 0
-        for (int i = 0; i < NUM_HEMI_LIGHTS; i++) {
-          float skyFacing = clamp(dot(riverReflection, hemisphereLights[i].direction) * 0.5 + 0.5, 0.0, 1.0);
-          riverSky += mix(hemisphereLights[i].groundColor, hemisphereLights[i].skyColor, skyFacing);
-        }
+      #ifdef USE_FOG
+        surfaceWater = 1.0 - riverFoam;
+        if (groundAmount.z > 0.0 && riverPixel < 0.12)
+          surfaceRing = groundAmount.z * (1.0 - smoothstep(0.03, 0.12, riverPixel)) * dropRings(vRiverPosition * 1.3, groundSky.x * 1.3);
       #endif
-      reflectedLight.indirectSpecular += riverSky * riverFresnel;
     `);
   };
   return material;

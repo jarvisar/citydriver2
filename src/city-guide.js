@@ -178,7 +178,8 @@ export class CityGuide {
       const jobs = this.jobs?.() ?? EMPTY;
       this.mapState = { target, nextStop, parked, targets, known, jumps, jobs, landed: this.jumps?.landed, stopIndex: run?.stopIndex,
         places: run?.status === 'pickup' || run?.status === 'standby' ? run.customers : target ? [{ ...target, color: '#ffd238' }] : [],
-        route: taxiRoute(vehicle, target && run.approach(vehicle)), nextRoute: nextStop ? taxiRoute(target, nextStop) : [],
+        // (the way the guide on the road goes, so the two never disagree)
+        route: (target && this.routeGuide?.line()) || taxiRoute(vehicle, target && run.approach(vehicle)), nextRoute: nextStop ? taxiRoute(target, nextStop) : [],
         key: [run, run?.status, run?.status === 'pickup' || run?.status === 'standby' ? run.customers : null, target, nextStop, run?.stopIndex, parked, parked?.s, parked?.u, targets, known.length, jumps, this.jumps?.landed] };
     }
     const { target, nextStop, parked, targets, known, jumps, jobs, places, route, nextRoute, stopIndex, key } = this.mapState;

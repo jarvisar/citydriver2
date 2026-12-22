@@ -93,6 +93,8 @@ const crowns = cityTrees.map(({ leaves }) => {
 // fades to the wall's exact mix of wall and glass and never shimmers.
 function farMaterial(road) {
   const material = new THREE.MeshStandardMaterial({ color: '#ffffff', roughness: .9, flatShading: true });
+  // (its asphalt and its panes are marked for what the weather and the sky do to them: see surface/shading.js)
+  material.userData.surface = { snow: [.1, .6, .88], wet: .3, mirror: [.14, .6] };
   const uniforms = { farRoad: { value: road.color }, farRoadRoughness: { get value() { return road.roughness; } } };
   material.onBeforeCompile = shader => {
     Object.assign(shader.uniforms, uniforms);
@@ -131,13 +133,16 @@ float farCover( float x, float d, float width ) {
 	// (derivatives outside any branch; a face with no panes has a width of none)
 	vec2 farStep = fwidth( vFarPane.xy );
 	float farPanes = clamp( farCover( vFarPane.x, farStep.x, vFarPane.z ) * farCover( vFarPane.y, farStep.y, max( vFarPane.w, 0.0 ) ), 0.0, 1.0 );
-	diffuseColor.rgb = mix( diffuseColor.rgb, vFarGlass, farPanes );`)
+	diffuseColor.rgb = mix( diffuseColor.rgb, vFarGlass, farPanes );
+#ifdef USE_FOG
+	surfaceRoad = farRoadMark; surfacePanes = farPanes;
+#endif`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
 	roughnessFactor = mix( mix( roughnessFactor, farRoadRoughness, farRoadMark ), 0.2, farPanes );`)
       .replace('#include <metalnessmap_fragment>', `#include <metalnessmap_fragment>
 	metalnessFactor = mix( metalnessFactor, 0.25, farPanes );`);
   };
-  material.customProgramCacheKey = () => 'city-far-v1';
+  material.customProgramCacheKey = () => 'city-far-v2';
   return material;
 }
 

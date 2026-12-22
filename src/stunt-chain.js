@@ -65,6 +65,9 @@ export class StuntChain {
   get multiplier() { return chainMultiplier(this.chain); }
   get chainLeft() { return this.chain ? Math.max(0, Math.min(1, this.chainTime / chainSeconds(this.multiplier))) : 0; }
   get nextStep() { return this.multiplier >= MULTIPLIER_MAX ? 0 : CHAIN_STEP * this.multiplier - this.chain; }
+  // Whether the card shows it (see freeHudModel): one bin knocked over is no
+  // chain yet, and a stunt with a name is worth saying on its own
+  get shown() { return this.chain > 1 || Boolean(this.last?.named); }
   // A stunt worth `value` dollars before the multiplier. `at` is where in the
   // world it happened.
   add(value, label, at = null, kind = 'stunt') {
@@ -77,6 +80,12 @@ export class StuntChain {
     this.last = { label, value: earned };
     this.events.push({ kind, label, value: earned, chain: this.chain, multiplier, x: at?.x ?? 0, y: at?.y ?? 0, z: at?.z ?? 0 });
     if (multiplier > before) this.events.push({ kind: 'multiplier', multiplier, text: `${CALLOUTS[multiplier]}! ×${multiplier}` });
+    return earned;
+  }
+  // The same, for a stunt worth saying by name in the card (see freeHudModel)
+  addNamed(value, label, at) {
+    const earned = this.add(value, label, at);
+    if (earned) this.last.named = true;
     return earned;
   }
   // The chain is over: its pot is the player's (main.js pays it out)
@@ -92,9 +101,9 @@ export class StuntChain {
     // (and stunts don't count again until the car is clear of whatever it hit)
     this.cooldown = .8;
     if (!this.chain) return 0;
-    const lost = this.pot;
+    const lost = this.pot, { shown } = this;
     this.chain = 0; this.pot = 0; this.chainTime = 0; this.last = null; this.repeats.clear();
-    this.events.push({ kind: 'lost', lost, text: `${reason} · $${lost.toLocaleString('en-US')} chain lost` });
+    this.events.push({ kind: 'lost', lost, shown, text: `${reason} · $${lost.toLocaleString('en-US')} chain lost` });
     return lost;
   }
   // A step. `active` is false while autodrive drives: nothing counts then,
@@ -135,12 +144,13 @@ export class StuntChain {
     const turns = Math.abs(event.turns ?? 0);
     const value = STUNTS.jump + Math.round(STUNTS.air * event.air) + turns * STUNTS.spin + (event.trick ? STUNTS.trick : 0) + (named?.stars ?? 0) * STUNTS.star;
     const label = turns ? `${turns * 360} spin` : event.trick ? 'Trick' : event.air >= 1.3 ? 'Big air' : 'Air';
-    return this.add(value, named?.name ?? label, at);
+    // (a hop off a curb or a low ramp has no name of its own)
+    return !named && label === 'Air' ? this.add(value, label, at) : this.addNamed(value, named?.name ?? label, at);
   }
   // A flying machine's stunt or landing (see Helicopter and Plane)
   flew(event, at) {
     if (event.kind === 'bounce') return this.lose('Hard landing');
-    return this.add(STUNTS.flight[event.text] ?? 0, event.text, at);
+    return this.addNamed(STUNTS.flight[event.text] ?? 0, event.text, at);
   }
   // Furniture knocked loose (see LooseProps.onSmash)
   smashed(kinds, at) {

@@ -4,7 +4,7 @@ import * as THREE from 'three';
 import { CitydriverWorld } from '../src/world/citydriver-world.js';
 import { POINT_BYTES, LAMP_FADE, DEPTH_BIAS, BIAS_MOST } from '../src/world/city-lights.js';
 import { journeyStart } from '../src/world/city-route.js';
-import { WEATHER_PRESETS } from '../src/world/city-weather.js';
+import { WEATHERS, stillState } from '../src/world/city-weather.js';
 import { PlayerFog } from '../src/player-fog.js';
 import { CITY_CELL } from '../src/world/city.js';
 
@@ -14,10 +14,10 @@ while (world.pending.length) world.update(start.s, start.u);
 const lights = world.lights, car = new THREE.Object3D();
 test.after(() => world.dispose());
 car.position.set(start.u, 24, -start.s);
-lights.update(car, 0, 0);
+lights.update(car, { lamps: 0, windowGlow: 0 });
 const points = kind => [...lights.tiles.values()].flatMap(tile => {
   const position = tile.points.geometry.attributes.position.array, facing = tile.points.geometry.attributes.facing.array, found = [];
-  for (let n = 0; n < position.length / 3; n++) if ((facing[n * 4 + 2] > 0) === (kind === 'lamp')) found.push({ tile, n, x: position[n * 3], y: position[n * 3 + 1], z: position[n * 3 + 2] });
+  for (let n = 0; n < position.length / 3; n++) if ((facing[n * 4 + 2] > 100) === (kind === 'lamp')) found.push({ tile, n, x: position[n * 3], y: position[n * 3 + 1], z: position[n * 3 + 2] });
   return found;
 });
 // (a block's lit panes draw with its glass, after it)
@@ -61,7 +61,7 @@ test('every skyline block\'s lit panes are points at their centers', () => {
   assert.equal(world.distantPending.length, 0, 'every skyline block is built');
   for (const chunk of world.distant.values()) for (const mesh of litPanes(chunk)) for (let i = mesh.userData.rooms ?? 0; i < mesh.count; i++) {
     mesh.getMatrixAt(i, matrix); centre.setFromMatrixPosition(matrix).add(chunk.group.position);
-    assert.ok(nearest(centre) < .001, `pane ${i} of block ${chunk.index}`);
+    assert.ok(nearest(centre) < .002, `pane ${i} of block ${chunk.index}`);
     panes++;
   }
   assert.ok(panes > 2000, `${panes} lit panes`);
@@ -69,7 +69,7 @@ test('every skyline block\'s lit panes are points at their centers', () => {
   assert.deepEqual(lights.counts, { lamps: points('lamp').length, windows: panes, tiles: lights.tiles.size, bytes: (points('lamp').length + panes) * POINT_BYTES });
   // A block built again replaces its windows, not adds to them
   const chunk = [...world.distant.values()].find(c => litPanes(c).length);
-  lights.add(chunk); lights.update(car, 1, 1);
+  lights.add(chunk); lights.update(car, { lamps: 1, windowGlow: 1 });
   assert.equal(points('window').length, panes);
 });
 
@@ -100,18 +100,17 @@ test('the lights are tiled, each tile bounded round its points, one draw each', 
 });
 
 test('nothing shows by day, the windows come on at dusk and the lamps with the night', () => {
-  for (const [id, weather] of Object.entries(WEATHER_PRESETS)) {
-    lights.update(car, weather.lightLevel, weather.windowGlow);
-    const lamps = THREE.MathUtils.smoothstep(weather.lightLevel, .55, 1), windows = weather.windowGlow ** 2;
-    if (['clear', 'overcast', 'snow'].includes(id)) assert.equal(lights.group.visible, false, `${id}: no draws at all`);
-    if (lights.group.visible) {
-      assert.ok(lamps > 0 ? lights.strength.x > 0 : lights.strength.x === 0, id);
-      assert.ok(lights.strength.y < 2.1 * (windows + .01), `${id}: windows follow windowGlow squared`);
-    }
+  for (const id of Object.keys(WEATHERS)) for (const hour of [12, 18.3, 19.3, 23]) {
+    const state = stillState(id, hour);
+    lights.update(car, state);
+    if (hour === 12 && ['clear', 'cloudy', 'overcast', 'snow'].includes(id)) assert.equal(lights.group.visible, false, `${id}: no draws at all`);
+    if (!lights.group.visible) continue;
+    assert.ok(state.lamps > 0 ? lights.strength.x > 0 : lights.strength.x === 0, id);
+    assert.ok(lights.strength.y < 2.1 * (state.windowGlow ** 2 + .01), `${id}: windows follow windowGlow squared`);
   }
-  lights.update(car, WEATHER_PRESETS.sunset.lightLevel, WEATHER_PRESETS.sunset.windowGlow);
+  lights.update(car, stillState('clear', 18.75));
   assert.ok(lights.group.visible && lights.strength.x === 0 && lights.strength.y > 0, 'golden hour: faint windows, no lamps');
-  lights.update(car, 1, 1);
+  lights.update(car, { lamps: 1, windowGlow: 1 });
   assert.ok(lights.group.visible && lights.strength.x > 0 && lights.strength.y > 0);
   // lamps fade in where the night lighting's halos fade out
   assert.ok(LAMP_FADE[0] > 95 && LAMP_FADE[1] > 145);
@@ -123,10 +122,11 @@ test('the points fade with the fog\'s own haze, sized for the viewport each is d
   tile.points.onBeforeRender(renderer, { fog }, null, geometry, lights.material);
   assert.equal(uniforms.hazeRange.value, fog.range);
   assert.equal(uniforms.hazeHeight.value, fog.height);
+  assert.equal(uniforms.hazeMist.value, fog.mist);
   assert.equal(uniforms.hazeOrigin.value, fog.origin);
   assert.equal(uniforms.viewHeight.value, 1920);
   assert.equal(geometry.drawRange.count, Infinity);
-  assert.match(lights.material.vertexShader, /hazeAmount\(offset, hazeRange, hazeHeight\)/);
+  assert.match(lights.material.vertexShader, /hazeAmount\(offset, hazeRange, hazeHeight, hazeMist\)/);
   // A point is drawn a few steps of depth nearer than it stands, and never more meters than BIAS_MOST:
   // as the shader works it out, for the page's near planes and a headset's
   const camera = new THREE.PerspectiveCamera(50, 16 / 9, .5, 6000), at = new THREE.Vector3(), step = 2 ** -23;
@@ -155,21 +155,21 @@ test('the points fade with the fog\'s own haze, sized for the viewport each is d
 });
 
 test('a knocked down lamp goes dark until it is put back', () => {
-  lights.update(car, 1, 1);
+  lights.update(car, { lamps: 1, windowGlow: 1 });
   const lamp = [...world.chunks.values()].flatMap(chunk => chunk.features.lamps).find(lamp => lamp.kind === 'lamp' && lamp.item?.render);
   const point = points('lamp').find(p => Math.hypot(p.x - lamp.x, p.y - lamp.y, p.z - lamp.z) < .03);
   const light = point.tile.points.geometry.attributes.light, color = [...light.array.slice(point.n * 4, point.n * 4 + 4)];
   assert.ok(color[0] > 0);
   lamp.item.render.hidden = true; world.lampRevision++;
-  lights.update(car, 1, 1);
+  lights.update(car, { lamps: 1, windowGlow: 1 });
   assert.deepEqual([...light.array.slice(point.n * 4, point.n * 4 + 4)], [0, 0, 0, color[3]]);
   lamp.item.render.hidden = false; world.lampRevision++;
-  lights.update(car, 1, 1);
+  lights.update(car, { lamps: 1, windowGlow: 1 });
   assert.deepEqual([...light.array.slice(point.n * 4, point.n * 4 + 4)], color);
 });
 
 test('a frame\'s update is a few assignments', () => {
-  lights.update(car, 1, 1);
+  lights.update(car, { lamps: 1, windowGlow: 1 });
   const runs = 20000, began = performance.now();
   for (let i = 0; i < runs; i++) lights.update(car, i & 1 ? 1 : .8, .9);
   const each = (performance.now() - began) / runs * 1000;

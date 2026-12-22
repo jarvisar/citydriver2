@@ -57,7 +57,7 @@
 .taxi-result-footer > span { flex: 1 1 auto; }
 .taxi-result-card button { display: block; width: 100%; padding: 14px; margin-top: 18px; border: 0; border-radius: 8px; background: var(--city-accent); color: #172229; font-weight: 800; }
 .taxi-result-card button + button { margin-top: 8px; color: #e9eee3; background: #ffffff14; }
-#app .taxi-task #toast[data-tone=goal] { color: #c3f4bb; font-weight: 700; }
+#app #toast[data-tone=goal] { color: #c3f4bb; }
 /* Play again runs the full width; Free drive and Garage share a row. A
    short screen tightens the card, and on its side the takings sit beside
    the goals and the buttons, so the whole card fits without scrolling. */

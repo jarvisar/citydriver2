@@ -353,6 +353,10 @@ export class Graphics {
     }
     return { shadowMap, shadowDistance, shadowDetail };
   }
+  // Whether this page draws puddles, patches of snow, cloud shadows and
+  // mirrored housefronts (see surface/plain.js): from Balanced up as it
+  // starts, on a phone or tablet only at High, and never in a headset's own browser, which draws it all twice.
+  get surfaceDetail() { return this.level <= (this.mobile ? 0 : 1) && !headsetBrowser(); }
   // Antialiasing belongs to the WebGL context, which cannot be reconfigured
   // without rebuilding it, so it follows the level this page started on.
   get antialias() { return QUALITY_LEVELS[this.level].antialias; }

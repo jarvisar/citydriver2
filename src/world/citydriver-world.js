@@ -20,14 +20,17 @@ import { cityItemMatrix, cityRigidFrame, itemFrame } from './city-layout-render.
 import { addSurfacePolygon, faceSlabEdges } from './city-surfaces.js';
 import { buildGrassFringeSteps, grassGeometry, MAX_LAWN_TUFTS } from './city-grass.js';
 import { createWaterMaterial } from './city-water.js';
-import { createGlassMaterial, roomLit } from './city-glass.js';
+import { createGlassMaterial, mastLamp, roomLit, roomShare, shopsOpen } from './city-glass.js';
+import { ROAD_SURFACE } from '../surface/shading.js';
+import { streetMap } from '../surface/street-map.js';
+import { CROSSWALK, junctionGeometry } from './junction-geometry.js';
 import { Surface, setColor, boundGeometry } from './surface.js';
 import { cityWalker, walkerFloat, WALKER_COLORS, createWalkerMaterial, createWalkerAlert, addWalkerAlert, walkerAppearance, setWalkerAppearance, setWalkerTurn, pairWalkers, offsetWalkerPose, pairLag } from './city-life.js';
 import { walkedAt, paceAt, standing, rejoinWalk, stopWalkers, regroupWalkers, lookYaw, lean, glance, walkPose } from './pedestrian-reactions.js';
 import { stableShadowDepth, StaticShadows, shadowChanged } from './shadow-depth.js';
 import { navGraph } from './nav-graph.js';
 import { cityGreen } from '../city-junctions.js';
-import { signalLens, round } from './city-detail-assets.js';
+import { signalLens, round, createClockMaterial, setClocks } from './city-detail-assets.js';
 import { buildMonument } from './city-monuments.js';
 import { buildYardPiece } from './city-yard-models.js';
 import { YARD_LEVEL } from './city-yards.js';
@@ -56,7 +59,6 @@ const tint = new THREE.Color();
 // window of every building is hashed afresh by every lookup)
 const structureKeys = new Map();
 const structureKey = key => { let made = structureKeys.get(key); if (made === undefined) structureKeys.set(key, made = `structure-${key}`); return made; };
-const dryRoad = new THREE.Color('#666c70'), wetRoad = new THREE.Color('#424e58');
 // A lit room seen by day is only a warmer pane among the dark ones; the
 // window's own cream shows as the light fails (see city-weather.js)
 const dayWindow = new THREE.Color().setRGB(.023, .032, .057), nightWindow = new THREE.Color(1, 1, 1);
@@ -133,7 +135,7 @@ export function boundInstances(mesh) {
 }
 
 // How much of its own color a sign gives off at full night
-const SIGN_GLOW = .85;
+const SIGN_GLOW = .66;
 // and a lit shop window (see city-glass.js)
 const SHOP_GLOW = .8;
 // Window panes never cast, they lie flat on their walls. In a skyline chunk only
@@ -516,22 +518,25 @@ function hideItem(item, hidden) {
 }
 
 function resources() {
-  const standard = options => new THREE.MeshStandardMaterial({ roughness: .9, flatShading: true, ...options });
+  const nav = navGraph(), junctions = junctionGeometry(nav);
+  streetMap.draw(CITY, nav.edges, (edge, node) => { const clear = junctions.get(node)?.approaches.get(edge)?.clear; return clear === undefined ? undefined : clear + CROSSWALK; }, cityStyleDistrict, ROAD_LEVEL);
+  // (`surface`: what lying snow, rain and the sky do to it, see surface/shading.js)
+  const standard = ({ surface, ...options }) => { const material = new THREE.MeshStandardMaterial({ roughness: .9, flatShading: true, ...options }); material.userData.surface = surface; return material; };
   const lit = new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false });
   const result = {
-    solid: standard({ color: '#ffffff' }),
+    solid: standard({ color: '#ffffff', surface: { snow: [.15, .6, .88], wet: .25 } }),
     // (the asphalt is drawn white, what is set in it in shades of that: see roadFittings)
-    road: standard({ color: '#666c70', roughness: .6, vertexColors: true }),
+    road: standard({ color: '#666c70', roughness: .6, vertexColors: true, surface: ROAD_SURFACE }),
     glass: createGlassMaterial(lit.color), lit,
     lens: new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }),
-    clock: new THREE.MeshBasicMaterial({ color: '#ffffff', vertexColors: true, toneMapped: false }),
+    clock: createClockMaterial(),
     water: createWaterMaterial(),
-    props: standard({ color: '#ffffff', vertexColors: true, roughness: .62 }),
+    props: standard({ color: '#ffffff', vertexColors: true, roughness: .62, surface: { snow: [.2, .65, .8], wet: .2, still: false } }),
     residents: createWalkerMaterial(),
     bark: standard({ color: '#625548', vertexColors: true, roughness: .97 }),
-    leaves: standard({ color: '#ffffff', vertexColors: true, roughness: .8 }),
+    leaves: standard({ color: '#ffffff', vertexColors: true, roughness: .8, surface: { snow: [.1, .55, .82], still: false } }),
     // Ground, curbs, lawns, quays and markings share one vertex-colored material.
-    ground: standard({ color: '#ffffff', vertexColors: true, roughness: .92, side: THREE.DoubleSide }),
+    ground: standard({ color: '#ffffff', vertexColors: true, roughness: .92, side: THREE.DoubleSide, surface: { snow: [0, .4, .92], wet: .55 } }),
   };
   for (const name of ['solid', 'props', 'bark', 'leaves']) {
     const merged = result[name].clone();
@@ -1687,13 +1692,17 @@ export class CitydriverWorld {
     this.far.cull(view, fog);
     if (view) this.harbour.cull(view);
   }
-  setWindowGlow(amount) {
-    const glow = Math.max(0, Math.min(1, amount));
+  // How brightly the lit rooms show against the light outside, and how many
+  // of them are lit (see cityState), a lamp on a mast blinking by the clock
+  setWindowGlow(amount, state = {}) {
+    const glow = Math.max(0, Math.min(1, amount)), glass = this.materials.glass.userData;
+    glass.roomShare.value = roomShare({ windowGlow: glow, rooms: state.rooms }); glass.mast.value = mastLamp(state.clock ?? 0, this.lights?.calm);
+    // (the signs light up as the windows do, and half go out with the shops)
+    this.materials.signs.userData.glow.value = glow * glow * SIGN_GLOW * (.45 + .55 * shopsOpen(state.hour ?? 21));
     if (glow === this.windowGlow) return;
     this.windowGlow = glow;
     this.materials.lit.color.copy(dayWindow).lerp(nightWindow, glow * glow);
-    // (and the signs and shop windows light up as the windows do)
-    this.materials.signs.userData.glow.value = glow * glow * SIGN_GLOW;
+    // (and the shop windows)
     this.materials.glass.userData.shopGlow.value = glow * glow * SHOP_GLOW;
     this.fountainJets?.setGlow(glow * glow);
   }
@@ -1711,13 +1720,8 @@ export class CitydriverWorld {
     for (const chunk of this.chunks.values()) applyShadowDetail(chunk.group, full);
     this.busStops.mesh.castShadow = full; this.shadows.changed();
   }
-  setWetness(amount) {
-    const wet = Math.max(0, Math.min(1, amount));
-    if (wet === this.wetness) return;
-    this.wetness = wet;
-    this.materials.road.roughness = .6 - wet * .33;
-    this.materials.road.color.copy(dryRoad).lerp(wetRoad, wet);
-  }
+  // What the hour and the weather do to the city itself (see cityState)
+  setSky(state) { this.setWindowGlow(state.windowGlow, state); setClocks(state.hour); }
   animate(time, signalTime = time, camera = null, contacts = null) {
     this.materials.water.userData.time.value = time;
     this.harbour.update(time, camera, this.scene.fog?.reach);

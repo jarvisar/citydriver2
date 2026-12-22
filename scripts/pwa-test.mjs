@@ -122,8 +122,8 @@ async function checkProduction(base) {
     // (from the title the pause menu is only the settings)
     await page.locator('#free-drive').click();
     await page.keyboard.press('KeyP');
-    await page.locator('#city-weather').selectOption('night');
-    assert.equal(await page.locator('#city-weather').inputValue(), 'night');
+    await page.locator('#city-weather').selectOption('snow');
+    assert.equal(await page.locator('#city-weather').inputValue(), 'snow');
     await page.locator('#change-car').click();
     assert.ok(await page.locator('#car-dialog .car-card').count() > 0, 'garage is bundled offline');
     await page.locator('#close-cars').click();

@@ -38,12 +38,15 @@ try {
     await game(() => { const g = window.__citydriver; g.traffic.setEnabled(false); });
     const x = Math.round(width * .22), y = Math.round(height * .72);
 
-    // Resting, the stick shows in its corner, and goes to the thumb and back
+    // On a first visit the stick waits in its corner under its caption, and comes to the thumb
+    const seen = () => game(() => Number(getComputedStyle(document.querySelector('#touch-stick')).opacity));
     const rest = await middle('#touch-stick');
-    assert.ok(rest[0] < width * .3 && rest[1] > height * .6, 'the stick waits where the left thumb rests');
+    assert.ok(rest[0] < width * .3 && rest[1] > height * .6 && await seen() > .3, 'the stick waits where the left thumb rests');
     await press(1, x + 20, y - 40); const at = await middle('#touch-stick');
-    assert.ok(Math.hypot(at[0] - x - 20, at[1] - y + 40) < 2, 'and goes to the thumb');
-    await lift(1); assert.deepEqual(await middle('#touch-stick'), rest);
+    assert.ok(Math.hypot(at[0] - x - 20, at[1] - y + 40) < 2, 'and comes up under the thumb');
+    await lift(1);
+    // Once that has gone it is only there while a thumb is
+    await game(() => { document.body.dataset.drivingHelpExpired = 'true'; }); await page.waitForTimeout(300); assert.equal(await seen(), 0, 'out of sight with no thumb down');
 
     // Straight sideways, and a little below it, the car still has gas and never brakes
     for (const degrees of [90, 105]) {
@@ -72,9 +75,17 @@ try {
     else console.log(`${name}: too slow a machine to time a change of grip (${Math.round(grip.gap)} ms)`);
     await press(1, x, y); await move(1, x, y - 50); await page.waitForTimeout(200); await lift(1); await page.waitForTimeout(1100); assert.ok(Math.abs((await drive()).speed) < .3, 'let go, it stops');
 
-    // The stick follows a thumb that goes on past it, so turning back answers at once
-    await press(1, x, y); await move(1, x + 60, y); await move(1, x + 120, y); await move(1, x + 60, y);
-    assert.ok((await drive()).x <= .05, `60 px back from hard right is no longer right: ${(await drive()).x}`); await lift(1);
+    // However far the thumb goes, across to the other side too, the stick stays where it came down
+    await press(1, x, y); await page.waitForTimeout(80); const base = await middle('#touch-stick'); assert.ok(await seen() > .7);
+    for (const [dx, dy] of [[60, 0], [width * .5, -30], [0, -height * .4], [-40, 30]]) { await move(1, x + dx, y + dy); assert.deepEqual(await middle('#touch-stick'), base, `dragged ${Math.round(dx)}, ${Math.round(dy)}`); }
+    // and from up there a thumb steers as hard as it does from the rim, while the other looks round
+    const wheel = () => game(() => window.__citydriver.input.touchStick.wheel.x);
+    await move(1, x + 30, y - 52); const near = await wheel(); await move(1, x + 30, y - 150); assert.ok(Math.abs(await wheel() - near) < .02, `${near} at the rim, ${await wheel()} past it`);
+    // Set down again at once it is all there: the last lift's fade does not run on over it
+    await lift(1); await press(1, x, y); assert.ok(await seen() > .7, 'no blink on a change of grip'); await move(1, x + 30, y - 150);
+    await press(2, width * .8, height * .4); await move(2, width * .8 - 40, height * .4);
+    assert.notEqual(await game(() => window.__citydriver.input.touchStick.lookPointer), null, 'the other thumb looks round'); assert.deepEqual(await middle('#touch-stick'), base); assert.ok(Math.abs(await wheel() - near) < .02);
+    await lift(2); await lift(1);
 
     // The other thumb down before the first lifts takes the stick over
     await press(1, x, y); await move(1, x, y - 40); await press(2, x + 10, y - 60); await lift(1); await move(2, x + 10, y - 110);
@@ -141,7 +152,7 @@ try {
     await page.waitForFunction(() => window.__citydriver.gameMode === 'free' && !window.__citydriver.paused && window.__citydriver.vehicle.carId === 'coast');
     assert.equal(await page.locator('#taxi-results').isVisible(), false);
     await page.close();
-    console.log(`${name}: stick, grip changes, taps with a thumb down, swapped sides, landing, leaving a run and the results' garage passed`);
+    console.log(`${name}: a stick that stays put, grip changes, taps with a thumb down, swapped sides, landing, leaving a run and the results' garage passed`);
   }
   assert.deepEqual(errors, []);
 } finally { await browser?.close(); await server.close(); }

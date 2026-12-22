@@ -29,7 +29,7 @@ The page's menus and HUD can't be seen in a headset, so `src/vr-status.js` draws
 
 - The HUD sits below the car, with its top edge 21° below eye level. It moves with the car like a dashboard and can't be pointed at.
 - It shows the same text as the page's HUD. In a taxi run that is the shift clock, earnings, stage, destination, distance and fare clock. In free drive it is the heading, district and weather. Messages replace the last line for two seconds.
-- During a fare a green arrow floats above the car and points to the drop-off. In first-person view it floats ahead of the car.
+- During a fare a green arrow floats above the car and points to the drop-off. In first-person view it floats ahead of the car. The blue route guide on the road shows too, unless Route guide is off in the pause menu.
 - The controls are listed under the HUD until the player has driven for 10 seconds. On foot the list shows the walking controls.
 
 ## Comfort

@@ -202,3 +202,8 @@ body:not([data-mode=free]) .pause-modes { order: 2; }
   .pause-header .start-button .wheel-icon, #app .pause-modes .mode-button svg { display: none; }
   .pause-tabs button { font-size: 13px; letter-spacing: 0; }
 }
+/* While the hour or the weather is being chosen, the menu makes way for the
+   city it changes, all but the panel it is chosen in */
+.pause-overlay :is(.pause-header, .pause-tile, .pause-modes, .pause-panel, .pause-links, #city-seed) { transition: opacity .2s; }
+#app .pause-overlay[data-peek=true] { background: none; }
+.pause-overlay[data-peek=true] :is(.pause-header, .pause-tile, .pause-modes, .pause-panel:not(.sky-panel), .pause-links, #city-seed) { opacity: 0; }

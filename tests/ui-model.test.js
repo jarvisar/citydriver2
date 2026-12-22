@@ -8,13 +8,13 @@ import { garageModel, savingFor } from '../src/chooser-model.js';
 import { carPrice, testDrivePrice } from '../src/cars.js';
 import { menuControls, menuModel, WEATHER_CHOICES, cycleChoice } from '../src/menu-model.js';
 import { taxiHudModel, demolitionHudModel, locationHudModel, headsetHudModel } from '../src/run-hud-model.js';
-import { renderRunHud } from '../src/run-hud-dom.js';
+import { renderRunHud, CardWords } from '../src/run-hud-dom.js';
 import { taxiResultModel, demolitionResultModel } from '../src/result-model.js';
 import { DEFAULT_PAINT } from '../src/car-paint.js';
 
 const player = () => ({ s: 25, u: 3, heading: 0, speed: 0, distance: 1609.344, boosting: false, drifting: false });
 const state = (extra = {}) => ({ started: true, paused: true, loading: false, chooser: null, mode: 'taxi', over: false, running: true,
-  location: { place: 'Downtown', distance: '1.0' }, carName: 'City Taxi', weather: 'sunset', view: 'Chase view',
+  location: { place: 'Downtown', distance: '1.0' }, carName: 'City Taxi', weather: 'snow', hour: '5:30 PM · Golden hour', view: 'Chase view',
   graphics: 'Auto', sound: true, mix: 'balanced', comfort: true, rates: [], rateChoice: null, ...extra });
 const actions = calls => new Proxy({}, { get: (_, key) => () => calls.push(key) });
 
@@ -44,18 +44,18 @@ test('menu choices and commands cover the title, pause modes, choosers and resul
   assert.equal(menuControls(state({ mode: 'demolition', leaveArmed: 'switchMode' }), leaving).switchMode.label, 'Leave run?');
   assert.equal(menuControls(state({ started: false }), commands).resume.label, 'Back', 'the title\'s settings go back to the title');
   assert.equal(menuControls(state({ mode: 'free', testing: true }), commands).endTest.shown, true); assert.equal(menuControls(state({ mode: 'free' }), commands).endTest.shown, false);
-  for (const [mode, driving] of [['taxi', ['End shift', 'Free drive', 'Demolition', 'Garage', 'Tap to drift', 'Popups', 'Reset car']],
-    ['demolition', ['Restart run', 'End run', 'Free drive', 'Taxi shift', 'Tap to drift', 'Popups', 'Reset car']], ['free', ['Taxi shift', 'Demolition', 'Garage', 'Autodrive', 'Traffic', 'Tap to drift', 'Popups', 'Reset car']]]) {
+  for (const [mode, driving] of [['taxi', ['End shift', 'Free drive', 'Demolition', 'Garage', 'Tap to drift', 'Route guide', 'Popups', 'Reset car']],
+    ['demolition', ['Restart run', 'End run', 'Free drive', 'Taxi shift', 'Tap to drift', 'Popups', 'Reset car']], ['free', ['Taxi shift', 'Demolition', 'Garage', 'Autodrive', 'Traffic', 'Tap to drift', 'Route guide', 'Popups', 'Reset car']]]) {
     model = build(state({ mode, running: mode !== 'free' }));
     assert.deepEqual(model.items.filter(item => item.group === 'Driving').map(item => item.label), driving);
     assert.equal(model.items[0].label, 'Resume'); assert.equal(model.items[0].primary, true);
-    assert.equal(model.items.find(item => item.id === 'weather').value, 'Golden hour');
+    assert.equal(model.items.find(item => item.id === 'weather').value, 'Snow'); assert.equal(model.items.find(item => item.id === 'hour').value, '5:30 PM · Golden hour');
     assert.equal(model.items.find(item => item.id === 'sound').toggle, true);
     assert.equal(model.items.some(item => item.id === 'rate'), false);
   }
   model = build(state({ rates: [72, 90], frameRate: 90 }));
   assert.equal(model.items.find(item => item.id === 'rate').value, 'Auto · 90 Hz');
-  assert.equal(cycleChoice(WEATHER_CHOICES.map(([id]) => id), 'night'), 'auto');
+  assert.equal(cycleChoice(WEATHER_CHOICES.map(([id]) => id), 'snow'), 'auto');
   model = build(state({ over: true, chooser: 'map' }), { mapKey: 1 });
   assert.equal(model.id, 'map', 'a chooser can cover results'); model.items[0].activate(); assert.equal(calls.at(-1), 'back');
   for (const mode of ['taxi', 'demolition']) {
@@ -194,6 +194,42 @@ test('taxi HUD covers nearby fares, boarding, rating changes, group stops and ov
   assert.equal(model.navigation.distance, 'Here'); assert.equal(model.detail, 'Dropping off…');
 });
 
+test('the card\'s words come up when they change, go, and come back once the car stands still', () => {
+  const words = new CardWords(); let now = 0;
+  // (at the HUD's ten times a second) how long of `seconds` they are up
+  const up = (note, seconds, still = false) => { let count = 0; for (let i = 0; i < seconds * 10; i++) count += words.update(note, still, now += .1); return count / 10; };
+  const first = { key: 'a' }, next = { key: 'b' };
+  assert.ok(Math.abs(up(first, 20) - 5) < .3, 'five seconds, then the view is clear');
+  assert.equal(up(null, 3), 0); assert.equal(up(first, 3), 0, 'not said again');
+  assert.ok(up(next, 1) > .9, 'something new is'); assert.equal(up({ key: 'offer', hold: true }, 9), 9, 'an offer stays');
+  assert.ok(Math.abs(up(next, 20) - 4) < .3, 'and takes nothing from what it covered');
+  assert.equal(up(next, 2, true), 0, 'a moment at a stop'); assert.ok(up(next, 4, true) > 3, 'standing, they are back');
+  assert.ok(up(next, 5) < 1.2, 'until it moves off');
+  now += 600; assert.ok(up({ key: 'c' }, 1) > .9);
+  for (let i = 0; i < 90; i++) assert.equal(words.update({ key: 'c' }, true, now += .1, true), true, 'behind the pause menu nothing changes');
+  assert.ok(up({ key: 'c' }, 2) > 1.8, 'nor is its time used up'); up({ key: 'c' }, 9);
+  words.clear(); assert.ok(up(first, 1) > .9, 'a new job says it all again');
+});
+
+test('the card counts a fare in its strip and says where to in its note', () => {
+  const run = new TaxiRun(), car = player(); run.start(car); car.s = car.u = 1e6;
+  let model = taxiHudModel(run, car);
+  assert.equal(model.strip, null); assert.equal(model.note.hold, false); assert.equal(model.meter, '');
+  const customer = run.customers.find(customer => customer.passengers > 1 && customer.id !== run.blockedPickup?.id);
+  Object.assign(car, { s: customer.s, u: customer.u }); run.update(STOP_SECONDS, car); assert.equal(run.status, 'driving');
+  model = taxiHudModel(run, car); const { note } = model;
+  assert.equal(model.strip, 'fare'); assert.match(model.meter, /^Meter \$/, 'the meter is under the money'); assert.match(model.tag, /^1 \/ \d$/);
+  run.update(.1, car); assert.equal(taxiHudModel(run, car).note.key, note.key, 'one stop is said once');
+  Object.assign(car, { s: run.target.s, u: run.target.u }); model = taxiHudModel(run, car);
+  assert.equal(model.note.hold, true, 'what to do in the ring stays up');
+  run.update(STOP_SECONDS, car); car.s = car.u = 1e6;
+  assert.notEqual(taxiHudModel(run, car).note.key, note.key, 'and the next stop is news');
+  const demolition = new DemolitionRun(); demolition.start(); assert.equal(demolitionHudModel(demolition, car).strip, null);
+  demolition.smash(['lamp']); model = demolitionHudModel(demolition, car);
+  assert.equal(model.strip, 'chain'); assert.equal(model.pot, `$${demolition.pending.toLocaleString('en-US')}`); assert.equal(model.note, null, 'the blows\' prices are over the truck');
+  demolition.score = -10000; demolition.bank(); assert.match(demolitionHudModel(demolition, car).cash, /K$/, 'a fine\'s minus fits the money box');
+});
+
 test('demolition HUD switches between contracts, chains and overtime without stale taxi fields', () => {
   const run = new DemolitionRun(), car = player(); run.start();
   let model = demolitionHudModel(run, car);
@@ -231,6 +267,8 @@ test('rendering the same HUD twice does not advance cash or hints, and desktop e
     elements.get('taxi-cash').textContent = 'Changed on desktop';
     elements.get('taxi-timer-fill').style.width = '100%';
     assert.deepEqual(headsetHudModel(model), headset); assert.equal(hints, 1);
+    // (between fares, with no card up, the last ride's combo does not linger)
+    renderRunHud({ ...model, combo: 'Combo ×3' }); renderRunHud({ ...model, combo: '', note: null }); assert.equal(elements.get('taxi-task').hidden, true); assert.equal(elements.get('taxi-combo').textContent, '');
     const free = taxiHudModel({ running: false }, { ...car, boosting: true, walker: {} }, { free: true });
     renderRunHud(free); assert.equal(elements.get('taxi-hud').hidden, true); assert.equal(elements.get('taxi-buttons').hidden, false);
     assert.equal(elements.get('taxi-boost-state').textContent, 'Sprinting');

@@ -4,10 +4,8 @@ import * as THREE from 'three';
 // and the rest looks round (the other way about with the sides swapped). An
 // overhead view is all drive stick.
 const DRIVE_SIDE = .45;
-// How far (a share of the stick's size) the thumb goes for a full push, and
-// how far past that it gets before the stick follows it, so that turning back
-// answers at once instead of after the way back to the rim
-const TRAVEL = .38, TRAIL = 1.2;
+// How far (a share of the stick's size) the thumb goes for a full push
+const TRAVEL = .38;
 // Radians a drag across the shorter side of the screen turns the view, and the share of that it tilts it
 const TURN = 1.2 * Math.PI, TILT = .7;
 // Overhead, two fingers landing this close together (ms) pinch
@@ -17,16 +15,33 @@ const PINCH_MIN = 20;
 // The least (px) a thumb down near the screen's edge has to go for a full push that way
 const EDGE_TRAVEL = 18;
 
-// The stick waits in its corner until a thumb lands on the scene, then anchors
-// right there: the knob follows the thumb up to the rim, the stick follows a
-// thumb that goes on past it, and lifting sends it back.
+// What a push past the rim steers by (in pushes, y up). A thumb creeps up the
+// screen as it drives, and by its angle alone a swerve from up there took twice
+// the reach. With its height cut off at the rim's, the same few millimeters
+// aside steer as hard from there. (Not its width too: that stopped a thumb up
+// there short of full lock however far it went aside.) Pulled down it is the
+// same, but never so far as to leave the angle that brakes.
+const BRAKING = 1.2;
+const leveled = (x, y) => [x, y > 0 ? Math.min(1, y) : Math.max(y, Math.min(-1, -Math.abs(x) * BRAKING))];
+// A push as a stick gives it: nothing in the middle, then 0 to 1 at the rim
+const DEAD = .12;
+function pushed(x, y) {
+  const length = Math.hypot(x, y), strength = length <= DEAD ? 0 : (Math.min(1, length) - DEAD) / (1 - DEAD);
+  return { x: length ? x / length * strength : 0, y: length ? y / length * strength : 0 };
+}
+
+// The stick is out of sight until a thumb lands on the scene, comes up right
+// there and stays put: only the knob moves, up to the rim, and lifting puts it
+// away. (It followed a thumb that went on past the rim, which felt like
+// dragging it about.)
 // A finger on the other side drags the camera, and two of them pinch to zoom.
 // Each role lasts until that finger lifts; releasing movement never promotes
 // the look finger into driving.
 export class TouchStick {
   constructor(element, onDrive, zone) {
     this.element = element; this.onDrive = onDrive; this.zone = zone;
-    this.pointer = null; this.engaged = false; this.vector = { x: 0, y: 0 };
+    // `vector` points the way the thumb is, for walking and the overhead views, and `wheel` is what drives and flies (see leveled)
+    this.pointer = null; this.engaged = false; this.vector = { x: 0, y: 0 }; this.wheel = { x: 0, y: 0 };
     // Other fingers down on the driving side, where each is: the last one takes the stick once the first lifts, as when changing grip
     this.waiting = new Map(); this.width = window.innerWidth;
     // The fingers on the view, where each was last, and whether they turn it (overhead they only pinch)
@@ -82,13 +97,12 @@ export class TouchStick {
   }
   // A finger takes the stick, which goes to it
   take(id, x, y, time) {
-    this.pointer = id; this.origin = { x, y }; this.at = { x, y };
+    this.fade?.cancel(); this.pointer = id; this.origin = { x, y }; this.at = { x, y };
     this.landed = time; this.dragged = false; this.box = this.zone.getBoundingClientRect();
-    this.anchor(); this.knob(0, 0);
+    this.element.style.left = `${x}px`; this.element.style.top = `${y}px`; this.knob(0, 0);
     this.element.classList.add('active');
     this.radius = this.element.offsetWidth * TRAVEL;
   }
-  anchor() { this.element.style.left = `${this.origin.x}px`; this.element.style.top = `${this.origin.y}px`; }
   knob(x, y) { this.element.style.setProperty('--stick-x', `${x}px`); this.element.style.setProperty('--stick-y', `${y}px`); }
   move(event) {
     const finger = this.fingers.get(event.pointerId);
@@ -109,17 +123,11 @@ export class TouchStick {
     const dx = event.clientX - this.origin.x, dy = event.clientY - this.origin.y, { box } = this;
     const reach = room => Math.min(this.radius, Math.max(EDGE_TRAVEL, room - 4));
     const x = dx / reach(dx < 0 ? this.origin.x - box.left : box.left + box.width - this.origin.x), y = -dy / reach(dy < 0 ? this.origin.y - box.top : box.top + box.height - this.origin.y);
-    const length = Math.hypot(x, y), amount = Math.min(1, length);
-    const strength = amount <= .12 ? 0 : (amount - .12) / .88;
-    this.vector = { x: length ? x / length * strength : 0, y: length ? y / length * strength : 0 };
-    this.knob(length ? x / length * amount * this.radius : 0, length ? -y / length * amount * this.radius : 0);
-    if (length > TRAIL) {
-      const pull = (length - TRAIL) / length;
-      this.origin.x += dx * pull; this.origin.y += dy * pull;
-      this.anchor();
-    }
+    const shown = this.radius / Math.max(1, Math.hypot(x, y));
+    this.vector = pushed(x, y); this.wheel = pushed(...leveled(x, y));
+    this.knob(x * shown, -y * shown);
     // A tap is not a drive: only a drag past the dead zone takes control.
-    if (strength) { this.dragged = this.engaged = true; this.onDrive(); }
+    if (this.vector.x || this.vector.y) { this.dragged = this.engaged = true; this.onDrive(); }
   }
   startLook() {
     this.lookScale = TURN / Math.max(320, Math.min(window.innerWidth, window.innerHeight));
@@ -144,10 +152,10 @@ export class TouchStick {
   }
   liftButton(id) { if (this.buttonPointer === id) this.buttonPointer = null; }
   release() {
-    const pointer = this.pointer; this.pointer = null; this.waiting.clear(); this.vector = { x: 0, y: 0 };
-    this.element.classList.remove('active');
-    // (back to where hud.css rests it)
-    this.element.style.left = this.element.style.top = ''; this.knob(0, 0);
+    const pointer = this.pointer; this.pointer = null; this.waiting.clear(); this.vector = { x: 0, y: 0 }; this.wheel = { x: 0, y: 0 };
+    this.element.classList.remove('active'); this.knob(0, 0);
+    // (a first visit's stick goes back to waiting in its corner instead: see hud.css)
+    if (pointer !== null && this.element.animate && getComputedStyle(this.element).opacity === '0') this.fade = this.element.animate([{ opacity: .7 }, { opacity: 0 }], 140);
     if (pointer !== null && this.zone.hasPointerCapture(pointer)) this.zone.releasePointerCapture(pointer);
   }
   releaseLook() {

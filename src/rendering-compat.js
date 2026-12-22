@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { Pass } from 'three/addons/postprocessing/Pass.js';
 import { HAZE_AMOUNT, HAZE_SKY } from './player-fog.js';
+import { surfacePars, surfaceKey, isSurface, patchSurfaceShader, sharedSurfaceUniforms, surfaceUniforms } from './surface/shading.js';
 
 // Keep dependency internals here. Upgrades need the contract tests and the
 // WebGL fixture in scripts/rendering-compat-test.mjs before changing these.
@@ -245,7 +246,9 @@ uniform bool playerFog;
 uniform vec3 playerFogOrigin;
 uniform vec4 hazeRange;
 uniform vec2 hazeHeight;
+uniform vec3 hazeMist;
 uniform vec3 hazeHorizon;
+uniform vec3 hazeAway;
 uniform vec3 hazeZenith;
 uniform vec3 hazeGlow;
 uniform vec3 hazeSun;
@@ -253,11 +256,11 @@ varying vec3 vPlayerFogOffset;
 ${HAZE_SKY}
 ${HAZE_AMOUNT}
 float playerHaze(out vec3 color) {
-  color = hazeSky(normalize(vPlayerFogOffset + (viewMatrix * vec4(playerFogOrigin, 1.0)).xyz), hazeHorizon, hazeZenith, hazeGlow, hazeSun);
-  return hazeAmount(vPlayerFogOffset, hazeRange, hazeHeight);
+  color = hazeSky(normalize(vPlayerFogOffset + playerFogOrigin - cameraPosition), hazeHorizon, hazeAway, hazeZenith, hazeGlow, hazeSun);
+  return hazeAmount(vPlayerFogOffset, hazeRange, hazeHeight, hazeMist);
 }`;
 
-export function patchPlayerFogShader(shader, chunks = THREE.ShaderChunk, revision = THREE.REVISION) {
+export function patchPlayerFogShader(shader, chunks = THREE.ShaderChunk, revision = THREE.REVISION, material = null) {
   checkThree(revision);
   for (const [stage, name] of [['vertexShader', 'fog_pars_vertex'], ['vertexShader', 'fog_vertex'],
     ['fragmentShader', 'fog_pars_fragment'], ['fragmentShader', 'fog_fragment']]) {
@@ -266,11 +269,14 @@ export function patchPlayerFogShader(shader, chunks = THREE.ShaderChunk, revisio
   requireCompatible(chunks.fog_vertex.includes('vFogDepth = - mvPosition.z;')
     && chunks.fog_fragment.includes('smoothstep( fogNear, fogFar, vFogDepth )')
     && chunks.fog_fragment.includes(FOG_MIX), 'Three fog calculation changed');
+  // (what the weather does to a lit surface goes in beside it: see surface/shading.js)
+  const surface = isSurface(shader);
+  if (surface) patchSurfaceShader(shader, chunks, material);
   shader.vertexShader = shader.vertexShader
     .replace('#include <fog_pars_vertex>', `${chunks.fog_pars_vertex}\n#ifdef USE_FOG\nuniform vec3 playerFogOrigin;\nvarying vec3 vPlayerFogOffset;\n#endif`)
-    .replace('#include <fog_vertex>', `${chunks.fog_vertex}\n#ifdef USE_FOG\nvPlayerFogOffset = mvPosition.xyz - (viewMatrix * vec4(playerFogOrigin, 1.0)).xyz;\n#endif`);
+    .replace('#include <fog_vertex>', `${chunks.fog_vertex}\n#ifdef USE_FOG\nvPlayerFogOffset = mvPosition.xyz * mat3(viewMatrix) + (cameraPosition - playerFogOrigin);\n#endif`);
   shader.fragmentShader = shader.fragmentShader
-    .replace('#include <fog_pars_fragment>', `${chunks.fog_pars_fragment}\n#ifdef USE_FOG\n${HAZE_PARS}\n#endif`)
+    .replace('#include <fog_pars_fragment>', `${chunks.fog_pars_fragment}\n#ifdef USE_FOG\n${HAZE_PARS}${surface ? surfacePars() : ''}\n#endif`)
     .replace('#include <fog_fragment>', chunks.fog_fragment
       .replace('smoothstep( fogNear, fogFar, vFogDepth )', 'playerFog ? playerHaze(hazeColor) : smoothstep( fogNear, fogFar, vFogDepth )')
       .replace('#ifdef FOG_EXP2', 'vec3 hazeColor = fogColor;\n\t#ifdef FOG_EXP2')
@@ -281,14 +287,14 @@ export function patchPlayerFogShader(shader, chunks = THREE.ShaderChunk, revisio
 // whose values are the fog's own objects (see PlayerFog). The sun's shadow
 // fade rides with them (see shadowFade), every lit material having fog.
 const hazeUniforms = () => ({ playerFog: { value: false }, playerFogOrigin: { value: new THREE.Vector3() },
-  hazeRange: { value: new THREE.Vector4(0, 0, 1, 2) }, hazeHeight: { value: new THREE.Vector2(0, 1) },
-  hazeHorizon: { value: new THREE.Vector3() }, hazeZenith: { value: new THREE.Vector3() }, hazeGlow: { value: new THREE.Vector3() }, hazeSun: { value: new THREE.Vector3(0, 1, 0) },
-  shadowFade: { value: new THREE.Vector4() }, shadowFadeFar: { value: 1 } });
+  hazeRange: { value: new THREE.Vector4(0, 0, 1, 2) }, hazeHeight: { value: new THREE.Vector2(0, 1) }, hazeMist: { value: new THREE.Vector3(0, 1, 0) },
+  hazeHorizon: { value: new THREE.Vector3() }, hazeAway: { value: new THREE.Vector3() }, hazeZenith: { value: new THREE.Vector3() }, hazeGlow: { value: new THREE.Vector3() }, hazeSun: { value: new THREE.Vector3(0, 1, 0) },
+  shadowFade: { value: new THREE.Vector4() }, shadowFadeFar: { value: 1 }, ...sharedSurfaceUniforms });
 function setHazeUniforms(uniforms, fog) {
   uniforms.playerFog.value = Boolean(fog?.isPlayerFog);
   if (!uniforms.playerFog.value) return;
-  uniforms.playerFogOrigin.value = fog.origin; uniforms.hazeRange.value = fog.range; uniforms.hazeHeight.value = fog.height;
-  uniforms.hazeHorizon.value = fog.shown.horizon; uniforms.hazeZenith.value = fog.shown.zenith; uniforms.hazeGlow.value = fog.shown.glow; uniforms.hazeSun.value = fog.sun;
+  uniforms.playerFogOrigin.value = fog.origin; uniforms.hazeRange.value = fog.range; uniforms.hazeHeight.value = fog.height; uniforms.hazeMist.value = fog.mist;
+  uniforms.hazeHorizon.value = fog.shown.horizon; uniforms.hazeAway.value = fog.shown.away; uniforms.hazeZenith.value = fog.shown.zenith; uniforms.hazeGlow.value = fog.shown.glow; uniforms.hazeSun.value = fog.sun;
 }
 
 const fogMaterials = new WeakMap(), fogRenderers = new WeakMap(), HAZE_UNIFORMS = hazeUniforms();
@@ -299,11 +305,11 @@ function bindPlayerFog(material, uniforms) {
   const compile = material.onBeforeCompile, key = material.customProgramCacheKey;
   material.onBeforeCompile = function (shader, renderer) {
     compile.call(this, shader, renderer);
-    patchPlayerFogShader(shader);
-    Object.assign(shader.uniforms, uniforms);
+    patchPlayerFogShader(shader, undefined, undefined, material);
+    Object.assign(shader.uniforms, uniforms, surfaceUniforms(material));
   };
   material.customProgramCacheKey = function () {
-    return `${key === THREE.Material.prototype.customProgramCacheKey ? compile.toString() : key.call(this)}:player-haze-v1`;
+    return `${key === THREE.Material.prototype.customProgramCacheKey ? compile.toString() : key.call(this)}:player-haze-v2${surfaceKey(material)}`;
   };
   material.needsUpdate = true;
   fogMaterials.set(material, uniforms);
@@ -357,7 +363,7 @@ function updateAOFog(material, fog, camera) {
   material.uniforms.playerFog.value = Boolean(fog?.isPlayerFog);
   if (fog?.isPlayerFog) {
     material.uniforms.playerFogOriginView.value.copy(fog.origin).applyMatrix4(camera.matrixWorldInverse);
-    material.uniforms.playerHaze.value.set(fog.range.x, fog.range.y);
+    material.uniforms.playerHaze.value.set(fog.range.x, fog.range.y + fog.mist.x * .6);
   }
 }
 

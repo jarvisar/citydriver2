@@ -104,11 +104,11 @@ body[data-controller=true] #app :is(button, input, select):focus {
    list its weight, and the pause screen's plain location could not undo it.
    No backdrop blur: the city moves every frame, so a blur is redrawn every
    frame, and the panels are nearly opaque anyway. */
-#app :is(.city-hud, .drive-actions, .city-guide, .taxi-task, .taxi-dash, .controls, .location), #app #stick-help {
+#app :is(.city-hud, .drive-actions, .city-guide, .task-strip, .task-note, .taxi-dash, .controls, .location), #app #stick-help {
   color: var(--city-text); background: var(--city-hud-fill); border: 1px solid var(--city-edge);
   box-shadow: inset 0 1px 0 var(--city-shine), var(--city-shadow); backdrop-filter: none;
 }
-#app :is(.city-hud, .drive-actions, .city-guide, .taxi-task, .controls) { border-radius: var(--city-radius); }
+#app :is(.city-hud, .drive-actions, .city-guide, .task-strip, .task-note, .controls) { border-radius: var(--city-radius); }
 #app .drive-actions { padding: 3px; }
 #app :is(.city-hud, .drive-actions) { min-height: 58px; }
 /* A small screen's top row is as slim as its 44px buttons allow */
@@ -126,9 +126,8 @@ body[data-controller=true] #app :is(button, input, select):focus {
   background: radial-gradient(circle at 50% 20%, #56636d, #1a2025 70%); box-shadow: inset 0 1px 0 var(--city-shine), 0 1px 0 #ffffff14;
 }
 #app #city-location { font-family: var(--city-display); font-weight: 500; letter-spacing: 1px; text-transform: uppercase; }
-#app :is(#taxi-task-detail, #taxi-fares, #taxi-fare-status, #taxi-offer) { color: var(--city-muted); }
+#app :is(#taxi-task-detail, #taxi-fares, #taxi-offer) { color: var(--city-muted); }
 #app #city-cash { color: var(--city-accent-soft); font-weight: 700; font-variant-numeric: tabular-nums; }
-#app #taxi-stage { color: var(--city-accent); }
 #app .taxi-task[data-arriving=true] #taxi-task-detail { color: #c3f4bb; }
 #app .city-guide[data-expanded=false] .city-guide-header { background: transparent; }
 #app :is(#city-map-toggle, #city-map-open) { color: var(--city-text); border-radius: var(--city-control-radius); text-shadow: var(--city-engrave); }
@@ -360,13 +359,12 @@ body[data-controller=true] #app #city-map-open::before {
 #app .notebook-check { color: var(--city-gold); }
 
 /* Notices are dark and rounded, after Growl's */
-#app > #toast, #app #vr-error {
+#app #toast, #app #vr-error {
   background: #0b0f12e6; color: var(--city-text); border: 1px solid #ffffff2e; border-radius: 8px;
   box-shadow: 0 0 0 1px #000000, 0 4px 14px #000000b3; text-shadow: var(--city-engrave); font-weight: 700;
 }
-#app .taxi-task #toast { border: 0; box-shadow: none; text-shadow: none; }
 /* A stunt in free drive (see Plane) */
-#app > #toast[data-tone=stunt] { color: var(--city-accent-soft); font-weight: 700; }
+#app #toast[data-tone=stunt] { color: var(--city-accent-soft); }
 #app :is(.error, .loading) { background: var(--city-grain), radial-gradient(130% 95% at 50% 30%, #2b363e, #0c1013); color: var(--city-text); }
 #app .error button { background: var(--city-accent-fill); color: var(--city-on-accent); border: 1px solid var(--city-accent-edge); border-radius: var(--city-control-radius); box-shadow: inset 0 1px 0 #ffffffa6, 0 2px 5px #00000080; text-shadow: var(--city-emboss); font-weight: 700; }
 /* Every text field and scroller in the menus is dark too */

@@ -15,7 +15,7 @@ Keyboard, controller, VR and the chase-view touch stick all use the same steerin
 
 The chase-view stick takes its gas from how far it's pushed, not how far up. It gives full gas from 60% of the way out, up to 45° off straight up. From there the gas eases off to a fifth at straight sideways, so the harder the turn, the slower and tighter the car takes it. Full lock comes at 64°. The brake only starts at 126°, so a thumb that dips a little in a corner doesn't brake. Before this, full lock meant no gas at all, and a thumb 10° below sideways put the car in reverse.
 
-Letting go stops the car even while Boost is held. It rolls on for 0.2 seconds first, so setting your thumb down again costs about 2 m/s at 25 m/s instead of half the speed, and then takes about a second to stop. Pulling the stick down stops it in a shorter distance. The base of the stick follows a thumb that goes past its rim, so steering back the other way answers right away.
+Letting go stops the car even while Boost is held. It rolls on for 0.2 seconds first, so setting your thumb down again costs about 2 m/s at 25 m/s instead of half the speed, and then takes about a second to stop. Pulling the stick down stops it in a shorter distance. The base of the stick stays where the thumb came down. A thumb tends to creep up the screen past the rim, where the same sideways movement would steer about a third less if only its angle counted. So the push's height is first cut off at the rim's, which keeps the steering as strong from there. Walking and the overhead views use the thumb's real direction.
 
 ## Camera
 

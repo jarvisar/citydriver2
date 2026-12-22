@@ -15,15 +15,17 @@ const NORMAL_BIAS = 1.15, DEPTH_BIAS = .035;
 // The shadow camera round `bounds` (in the light's frame, see shadowBounds),
 // with the fade band beyond it (and a texel over, which snapping may take):
 // its extent and depth, and its texel's size in meters, into `out`. For a
-// map of `size` texels a side, the sun's own otherwise.
-export function shadowFrame(sun, bounds, worldOrigin = 0, out = {}, size = sun.shadow.mapSize) {
+// map of `size` texels a side, the sun's own otherwise. `anchor` is where in
+// the world the texels are laid from.
+const MIDDLE = new THREE.Vector3();
+export function shadowFrame(sun, bounds, worldOrigin = 0, out = {}, size = sun.shadow.mapSize, anchor = MIDDLE) {
   const lightCamera = sun.shadow.camera, { x: across, y: up } = size;
   const width = Math.ceil((bounds.max.x - bounds.min.x) / SHADOW_FADE * (1 + 2 / across) * 16) / 16;
   const height = Math.ceil((bounds.max.y - bounds.min.y) / SHADOW_FADE * (1 + 2 / up) * 16) / 16;
   const texelX = width / across, texelY = height / up;
   // Anchor to the absolute world, including floating-origin rebases. Camera
   // motion may shift the map by whole texels but cannot slide between them.
-  point.set(0, 0, worldOrigin).applyMatrix4(lightCamera.matrixWorldInverse);
+  point.set(anchor.x, anchor.y, anchor.z + worldOrigin).applyMatrix4(lightCamera.matrixWorldInverse);
   const centerX = point.x + Math.round(((bounds.min.x + bounds.max.x) / 2 - point.x) / texelX) * texelX;
   const centerY = point.y + Math.round(((bounds.min.y + bounds.max.y) / 2 - point.y) / texelY) * texelY;
   out.left = centerX - width / 2;

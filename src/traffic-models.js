@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { stableShadowDepth } from './world/shadow-depth.js';
 import { CAR_SCALE, modeled, scaleOf, sized } from './vehicle-scale.js';
+import { PAINT_SURFACE } from './surface/shading.js';
 
 // The shapes as modeled, each built at CAR_SCALE of that (see vehicle-scale.js):
 // a width, length and cabin here are the model's, and a shape's own `width`
@@ -403,8 +404,13 @@ export function markedBody({ paint, details, headlights, taillights, beaconA, be
 // ({ head, tail } uniforms, shared across the traffic fleet). Beacons glow in
 // their own color by `glow.beacons` ([first set, second set]), dark without it.
 const DARK_BEACONS = { value: new THREE.Vector2() };
-export function bodyMaterial(color, glow, roughness = .74) {
+// (snow lies on the traffic's roofs and bonnets)
+const TRAFFIC_SURFACE = { ...PAINT_SURFACE, snow: [.25, .8, .55] };
+// Paint with nothing else to it, as the Formula and the aircraft have
+export const createPaintSample = () => new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial({ flatShading: true, userData: { surface: PAINT_SURFACE } }));
+export function bodyMaterial(color, glow, roughness = .74, surface = PAINT_SURFACE) {
   const material = new THREE.MeshStandardMaterial({ color, vertexColors: true, roughness, flatShading: true });
+  material.userData.surface = surface;
   material.customProgramCacheKey = () => 'citydriver-car-body';
   material.onBeforeCompile = shader => {
     shader.uniforms.headGlow = glow.head; shader.uniforms.tailGlow = glow.tail; shader.uniforms.beacons = glow.beacons ?? DARK_BEACONS;
@@ -452,7 +458,7 @@ export function createTrafficModels() {
     add(spec, parts) { named[spec.name] = { spec, parts, template: null }; },
     // (`index` a name for one of the named shapes)
     create(index, color) {
-      const shape = named[index], spec = shape ? shape.spec : TRAFFIC_MODELS[index], car = new THREE.Group(), paint = bodyMaterial(color, glow, .76);
+      const shape = named[index], spec = shape ? shape.spec : TRAFFIC_MODELS[index], car = new THREE.Group(), paint = bodyMaterial(color, glow, .76, TRAFFIC_SURFACE);
       paints.push(paint); car.name = `traffic-${spec.name}`;
       const mesh = new THREE.Mesh(shape ? shape.template ??= markedBody(shape.parts(), TRAFFIC_LAMPS) : templates[index], paint);
       mesh.receiveShadow = mesh.castShadow = true; stableShadowDepth(mesh);

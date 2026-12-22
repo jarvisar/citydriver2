@@ -6,8 +6,9 @@
    center, the actions top right, the drive keys bottom left and the street
    map bottom right.
    Touch, and any small window: the map top left with the clock beside it and
-   the task card next to or under them, so the lower left is all steering
-   thumb. On touch the drive buttons curve round the right thumb. */
+   the task card next to or under them, as wide as they are, so the road is
+   clear and the lower left is all steering thumb. On touch the drive buttons
+   curve round the right thumb. */
 [hidden]#taxi-hud, [hidden]#taxi-nav, [hidden]#taxi-task, [hidden]#taxi-buttons, [hidden]#taxi-dash,
 .taxi-stop-track[hidden], .taxi-timer-track[hidden], #taxi-timer[hidden] { display: none; }
 .taxi-hud, .taxi-task, .taxi-dash { font-variant-numeric: tabular-nums; pointer-events: none; }
@@ -34,46 +35,48 @@ body:not([data-mode=free]) .topbar { justify-content: flex-end; }
   display: grid; align-content: center; gap: 2px; padding: 6px 12px; border: 1px solid var(--city-edge); border-left: 0; border-radius: 0 7px 7px 0;
   background: linear-gradient(#090c0ef7, #182025f7); box-shadow: inset 0 1px 0 #00000086, inset 0 2px 0 #00000086, inset 0 3px 0 #00000086, inset 0 4px 0 #00000086, inset 0 -1px 0 #ffffff12, var(--city-shadow);
 }
-#taxi-cash { font-family: var(--city-display); font-size: 26px; font-weight: 600; line-height: 1.1; color: var(--city-accent-soft); text-shadow: 0 0 9px var(--city-accent-glow); }
+#taxi-cash { font-family: var(--city-display); font-size: 26px; font-weight: 600; line-height: 1.1; white-space: nowrap; color: var(--city-accent-soft); text-shadow: 0 0 9px var(--city-accent-glow); }
 #taxi-fares { font-size: 12px; color: var(--city-muted); }
 
 
 /* ---- The task card ---- */
-.taxi-task { position: absolute; top: var(--ui-top); left: 50%; transform: translateX(-50%); width: 410px; max-width: calc(100% - var(--ui-left) - var(--ui-right)); display: grid; grid-template-columns: 44px minmax(0, 1fr); align-items: center; gap: 10px; padding: 9px 12px; }
-.taxi-task:has(.taxi-nav[hidden]) { grid-template-columns: minmax(0, 1fr); }
-.taxi-nav { display: grid; justify-items: center; align-content: center; gap: 2px; }
-#taxi-arrow { display: block; width: 30px; height: 30px; }
-#taxi-nav-distance { font-family: var(--city-display); font-size: 13px; font-weight: 600; white-space: nowrap; }
-/* Two lines and no more: the stage, clock and money, then where to or what
-   to hit with one extra after it (see info in run-hud-model.js). A hint or
-   prompt takes the extra's place while it shows, and a toast takes theirs. */
-.taxi-task-copy { min-width: 0; display: grid; gap: 3px; }
-.taxi-task-heading { display: flex; align-items: center; gap: 10px; min-width: 0; font-size: 12px; line-height: 1.3; white-space: nowrap; }
-#taxi-stage { min-width: 0; margin-right: auto; overflow: hidden; text-overflow: ellipsis; color: var(--city-accent); font-family: var(--city-display); font-size: 13px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; }
-#taxi-fare-status { color: var(--city-muted); }
-.taxi-task-main { display: flex; align-items: baseline; gap: 8px; min-width: 0; white-space: nowrap; }
-.taxi-task-main > * { min-width: 0; overflow: hidden; text-overflow: ellipsis; }
-#taxi-task-title { flex: 0 1 auto; font-family: var(--city-display); font-size: 19px; line-height: 1.25; font-weight: 500; letter-spacing: .2px; text-shadow: var(--city-engrave); }
-/* (the extra has what room the title leaves) */
-.taxi-task-main > :not(#taxi-task-title) { flex: 1 1 0; }
-.taxi-task-main > :is(.taxi-task-info, #taxi-task-detail, #toast) { font-size: 13px; line-height: 1.3; color: #d9e4e8; }
-#taxi-task-detail:empty, #taxi-party:empty, #taxi-next-stop:empty,
-.taxi-task[data-info=next] #taxi-party, .taxi-task[data-info=party] #taxi-next-stop,
-.taxi-task-main:has(#taxi-task-detail:not(:empty)) .taxi-task-info,
-.taxi-task:not([data-arriving=true]) .taxi-task-main:has(#toast.show) :is(#taxi-task-detail, .taxi-task-info) { display: none; }
+/* Two small panels that come and go, not a bar across the view: a strip of
+   the numbers being counted (the way and the time left on a fare, a chain and
+   its pot, a test drive's clock), and under it a note, the words, for a few
+   seconds when they change or while there is something to do about them (see
+   `strip` and `note` in run-hud-model.js). A toast takes the place of a note
+   that is only passing. */
+.taxi-task { position: absolute; top: var(--ui-top); left: 50%; transform: translateX(-50%); display: flex; flex-direction: column; align-items: center; gap: 6px; width: max-content; max-width: min(400px, calc(100% - var(--ui-left) - var(--ui-right) - var(--card-room, 0px))); }
+.task-strip { position: relative; display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 44px; padding: 7px 12px 5px; white-space: nowrap; }
+.taxi-nav { display: flex; align-items: center; gap: 5px; }
+#taxi-arrow { display: block; width: 32px; height: 32px; }
+#taxi-nav-distance, #task-pot { font-family: var(--city-display); font-size: 20px; font-weight: 600; line-height: 1.2; text-shadow: var(--city-engrave); }
+#task-multiplier { font-family: var(--city-display); font-size: 25px; font-weight: 700; line-height: 1; color: var(--city-accent); text-shadow: var(--city-engrave); }
+#task-multiplier.bumped { animation: task-bump .28s ease-out; }
+@keyframes task-bump { from { transform: scale(1.7); } }
+@media (prefers-reduced-motion: reduce) { #task-multiplier.bumped { animation: none; } }
+#task-label { font-family: var(--city-display); font-size: 14px; font-weight: 600; letter-spacing: 1px; text-transform: uppercase; color: var(--city-accent); }
+:is(#task-label, #task-multiplier, #task-pot, #task-tag, #taxi-task-title, #taxi-task-detail, #taxi-party, #taxi-next-stop):empty { display: none; }
+.task-note { position: relative; display: grid; gap: 1px; min-width: 0; max-width: 100%; padding: 7px 12px 8px; font-size: 13px; line-height: 1.35; }
+.task-note-heading { display: flex; align-items: baseline; justify-content: space-between; gap: 14px; }
+#taxi-task-title { min-width: 0; font-family: var(--city-display); font-size: 18px; font-weight: 500; line-height: 1.25; letter-spacing: .2px; text-shadow: var(--city-engrave); }
+#task-tag { flex: none; font-family: var(--city-display); font-size: 17px; font-weight: 600; color: var(--city-accent-soft); }
+.taxi-task-info { color: #d9e4e8; }
+/* One line under the title: what to do, else who or what is next */
+.taxi-task[data-info=next] #taxi-party, .taxi-task[data-info=party] #taxi-next-stop, .task-note:has(#taxi-task-detail:not(:empty)) .taxi-task-info { display: none; }
 #taxi-party { color: #c3f4bb; }
 /* Special rider line */
 #taxi-next-stop[data-mood]:not([data-mood='']):not(:empty) { color: #fff8e7; font-weight: 700; }
-#app .taxi-task #toast { display: none; position: static; transform: none; max-width: none; width: auto; padding: 0; margin: 0; border-radius: 0; background: none; color: var(--city-accent-soft); font-size: 13px; line-height: 1.3; letter-spacing: 0; text-align: left; white-space: nowrap; }
-#app .taxi-task #toast.show { display: block; }
-#app .taxi-task[data-arriving=true] #toast { display: none; }
-/* (but an arrival prompt keeps its words and the title gives way) */
-.taxi-task[data-arriving=true] #taxi-task-detail { flex: none; }
-/* In the drop-off the card lights up green (#app, to win over the panels' shared finish) */
-#app .taxi-task[data-arriving=true] { border-color: #1f5a27; box-shadow: inset 0 1px 0 var(--city-shine), 0 0 0 2px #7ce787, 0 0 16px #7ce78799; }
-.taxi-task[data-arriving=true] #taxi-task-detail { color: #c3f4bb; }
-/* The card's bars are striped, sunk into its edges */
-.taxi-stop-track { position: absolute; left: 12px; right: 12px; bottom: 1px; height: 5px; border-radius: 3px; overflow: hidden; background: #00000080; box-shadow: var(--city-groove); }
+/* In the ring the note lights up green (#app, to win over the panels' shared finish) */
+#app .taxi-task[data-arriving=true] .task-note { border-color: #1f5a27; box-shadow: inset 0 1px 0 var(--city-shine), 0 0 0 2px #7ce787, 0 0 16px #7ce78799; }
+.taxi-task[data-arriving=true] #taxi-task-detail { color: #c3f4bb; font-weight: 700; }
+#app .taxi-task > #toast { position: static; transform: none; margin: 0; max-width: 100%; }
+.task-note { animation: task-in .16s ease-out; }
+@keyframes task-in { from { opacity: 0; transform: translateY(-5px); } }
+@media (prefers-reduced-motion: reduce) { .task-note { animation: none; } }
+#app .taxi-task > #toast:not(.show), #app .taxi-task[data-arriving=true] > #toast, .taxi-task:not([data-held=true]):has(> #toast.show) > .task-note { display: none; }
+/* The bars are striped, sunk into the panels' edges */
+.taxi-stop-track { position: absolute; left: 10px; right: 10px; bottom: 1px; height: 5px; border-radius: 3px; overflow: hidden; background: #00000080; box-shadow: var(--city-groove); }
 #taxi-stop-progress { display: block; height: 100%; width: 0; background: linear-gradient(-45deg, #ffffff4d 25%, #ffffff00 25% 50%, #ffffff4d 50% 75%, #ffffff00 75%) 0 0 / 10px 10px, linear-gradient(#d9fbd5, #7ce787); }
 
 
@@ -87,21 +90,20 @@ body:not([data-mode=free]) .topbar { justify-content: flex-end; }
 #taxi-timer {
   flex: none; padding: 1px 8px; border: 1px solid #00000080; border-radius: 999px; color: #172229; white-space: nowrap;
   background: linear-gradient(#ffffff80, #ffffff26 50%, #ffffff00 51%), var(--rating-color);
-  box-shadow: inset 0 1px 0 #ffffff99, 0 1px 2px #00000099; text-shadow: var(--city-emboss); font-weight: 800;
+  box-shadow: inset 0 1px 0 #ffffff99, 0 1px 2px #00000099; text-shadow: var(--city-emboss); font: 600 15px/1.45 var(--city-display); letter-spacing: .3px;
 }
 .taxi-task[data-urgent=true] #taxi-timer { animation: taxi-timer-pulse .45s ease-in-out infinite alternate; }
 @keyframes taxi-timer-pulse { to { transform: scale(1.08); } }
 @media (prefers-reduced-motion: reduce) { .taxi-task[data-urgent=true] #taxi-timer { animation: none; outline: 2px solid #fff8e7; } }
-/* The clock drains along the top edge; ticks mark where the rating drops. */
-.taxi-timer-track { position: absolute; left: 14px; right: 14px; top: 1px; height: 5px; border-radius: 0 0 3px 3px; overflow: hidden; background: #00000080; box-shadow: var(--city-groove); }
-.taxi-timer-track::before, .taxi-timer-track::after { content: ''; position: absolute; top: 0; bottom: 0; width: 2px; background: #0b0f12; z-index: 1; }
+/* The time left drains along the strip's top edge; on a fare, ticks mark where the rating drops. */
+.taxi-timer-track { position: absolute; left: 10px; right: 10px; top: 1px; height: 5px; border-radius: 0 0 3px 3px; overflow: hidden; background: #00000080; box-shadow: var(--city-groove); }
+[data-strip=fare] > .task-strip > .taxi-timer-track::before, [data-strip=fare] > .task-strip > .taxi-timer-track::after { content: ''; position: absolute; top: 0; bottom: 0; width: 2px; background: #0b0f12; z-index: 1; }
 .taxi-timer-track::before { left: 25%; }
 .taxi-timer-track::after { left: 50%; }
 #taxi-timer-fill { display: block; height: 100%; background: linear-gradient(-45deg, #ffffff4d 25%, #ffffff00 25% 50%, #ffffff4d 50% 75%, #ffffff00 75%) 0 0 / 10px 10px, linear-gradient(#ffffff66, #ffffff00), var(--rating-color); }
 #taxi-party[data-band]:not([data-band='']) { color: var(--rating-color); font-weight: 700; }
 #taxi-party[data-band]:not([data-band=''])::before { content: '●'; margin-right: 5px; }
-#app .taxi-task #toast:is([data-tone=speedy], [data-tone=normal], [data-tone=slow]) { color: var(--rating-color); font-weight: 700; }
-
+#app #toast:is([data-tone=speedy], [data-tone=normal], [data-tone=slow]) { color: var(--rating-color); }
 
 /* ---- The speed ---- */
 .taxi-dash { position: absolute; bottom: var(--ui-bottom); left: 50%; transform: translateX(-50%); display: grid; justify-items: center; gap: 4px; padding: 7px 10px; border-radius: var(--city-radius); color: #e6edef; font-size: 12px; }
@@ -194,22 +196,24 @@ body[data-controller=true] .city-guide[data-expanded=true] { width: 256px; }
 #city-cash { font-size: 13px; }
 
 /* ---- Windows too narrow for the card between the corners ---- */
-@media (max-width: 1100px) {
-  .taxi-task { top: calc(var(--ui-top) + 66px); }
-  body:not([data-mode=free]) #toast { top: calc(var(--ui-top) + 194px); }
-}
+@media (max-width: 1000px) { .taxi-task { top: calc(var(--ui-top) + 66px); } }
 
 /* ---- Touch, and small windows: the map in the top left ---- */
 @media (any-pointer: coarse), (max-width: 760px), (max-height: 560px) {
-  /* The map's side, and the clock's column beside it */
-  #app { --map: 148px; --map-gap: 8px; --clock: 88px; }
+  /* The map's side, and the clock's column beside it: its width with the gap
+     after it, and its height. Free drive has no clock. */
+  #app { --map: 148px; --map-gap: 8px; --clock: 88px; --beside: calc(var(--clock) + var(--map-gap)); --clock-height: clamp(92px, var(--map), 108px); }
+  body[data-mode=free] #app { --beside: 0px; --clock-height: 0px; }
   /* (folded away, the clock has its corner) */
-  #app:has(.city-guide[data-expanded=false]) { --map: 0px; --map-gap: 0px; }
+  #app:has(.city-guide[data-expanded=false]) { --map: 0px; --map-gap: 0px; --beside: calc(var(--clock) + 8px); }
+  /* (and in free drive the card has it, beside the buttons across from it) */
+  body[data-mode=free] #app:has(.city-guide[data-expanded=false]) { --beside: 0px; --card-room: var(--actions, 0px); }
+  #app:has(.city-guide[data-expanded=false]):has(.taxi-task:not([hidden]), > #toast.show) .city-hud { visibility: hidden; transition: none; }
   #app .city-guide { top: var(--ui-top); left: var(--ui-left); right: auto; bottom: auto; width: var(--map); height: var(--map); padding: 4px; }
   #app .city-guide[data-expanded=false] { display: none; }
   .city-guide-header, #app .city-guide #taxi-offer { display: none; }
   #app #city-map { width: 100%; height: 100%; aspect-ratio: auto; }
-  .taxi-hud { left: calc(var(--ui-left) + var(--map) + var(--map-gap)); flex-direction: column; width: var(--clock); height: max(var(--map), 92px); max-height: 108px; }
+  .taxi-hud { left: calc(var(--ui-left) + var(--map) + var(--map-gap)); flex-direction: column; width: var(--clock); height: var(--clock-height); }
   .taxi-clock-box, .taxi-score { flex: 1 1 0; min-width: 0; min-height: 0; padding: 2px 6px; }
   .taxi-clock-box { border-radius: 7px 7px 0 0; }
   .taxi-score { justify-items: center; gap: 0; border: 1px solid var(--city-edge); border-top: 0; border-radius: 0 0 7px 7px; }
@@ -218,54 +222,64 @@ body[data-controller=true] .city-guide[data-expanded=true] { width: 256px; }
   #taxi-cash { font-size: 20px; }
   #taxi-fares { font-size: 11px; white-space: nowrap; }
   .city-hud { margin-left: calc(var(--map) + var(--map-gap)); }
-  .taxi-task { top: calc(var(--ui-top) + max(var(--map), 92px) + 10px); }
-  #app > #toast, body:not([data-mode=free]) #app > #toast { top: calc(var(--ui-top) + max(var(--map), 92px) + 10px); }
+  /* The card hangs under them from the same left edge, its strip as wide as
+     the two together, and what a toast says has the same place */
+  #app .taxi-task, #app:not(:has(#pause-overlay:not([hidden]))) > #toast { top: calc(var(--ui-top) + max(var(--map), var(--clock-height)) + var(--card-gap)); left: var(--ui-left); transform: none; }
+  #app:not(:has(#pause-overlay:not([hidden]))) > #toast { max-width: calc(100% - var(--ui-left) - var(--ui-right) - var(--card-room, 0px)); }
+  #app { --card-gap: 8px; }
+  .taxi-task { align-items: flex-start; }
+  .task-strip { min-width: calc(var(--map) + var(--beside)); }
 }
-@media (any-pointer: coarse) and (min-width: 1101px) and (min-height: 561px) { .taxi-task { top: var(--ui-top); } }
+/* A big touch screen has room for it top center */
+@media (any-pointer: coarse) and (min-width: 1101px) and (min-height: 561px) {
+  #app .taxi-task { top: var(--ui-top); left: 50%; transform: translateX(-50%); align-items: center; }
+  #app .task-strip { min-width: 0; }
+  #app:not(:has(#pause-overlay:not([hidden]))) > #toast { top: calc(var(--ui-top) + 66px); left: 50%; transform: translateX(-50%); }
+}
 /* Phones, and windows their size */
 @media (max-width: 760px), (max-height: 560px) {
   /* (--actions: the room the buttons at the top right take, with a gap. Without touch they are a bar of three) */
   #app { --map: 96px; --map-gap: 6px; --clock: 80px; --actions: 150px; }
-  .taxi-task { gap: 8px; padding: 7px 10px; grid-template-columns: 38px minmax(0, 1fr); }
+  #app { --card-gap: 6px; }
+  .taxi-task { gap: 5px; }
+  .task-strip { gap: 8px; min-height: 38px; padding: 6px 9px 3px; }
+  .taxi-nav { gap: 3px; }
+  #taxi-arrow { width: 26px; height: 26px; }
+  #taxi-nav-distance, #task-pot { font-size: 17px; }
+  #task-multiplier { font-size: 21px; }
+  #taxi-timer { padding-inline: 8px; font-size: 14px; }
+  .task-note { padding: 5px 10px 6px; font-size: 12px; }
   #taxi-task-title { font-size: 16px; }
-  #taxi-arrow { width: 27px; height: 27px; }
-  #taxi-nav-distance { font-size: 12px; }
-  .taxi-task-heading { gap: 6px; font-size: 12px; }
-  .taxi-task-main > :is(.taxi-task-info, #taxi-task-detail), #app .taxi-task #toast { font-size: 12px; }
+  #task-tag { font-size: 15px; }
+  #app #toast { padding: 7px 11px; font-size: 12px; line-height: 1.35; }
   /* The district without its compass: the map beside it has one */
   .city-heading { display: none; }
   .city-hud { gap: 0; padding: 7px 9px; }
   #app #city-location { white-space: normal; line-height: 1.2; letter-spacing: .5px; }
   /* (nor beside a card that is up, which has more to say) */
-  #app:has(.taxi-task:not([hidden])) .city-hud { visibility: hidden; }
+  #app:has(.taxi-task:not([hidden])) .city-hud { visibility: hidden; transition: none; }
   #app .city-guide { padding: 3px; }
 }
-/* Upright, the card runs the width of the screen under the map */
-@media (max-width: 760px) {
-  .taxi-task { left: var(--ui-left); right: var(--ui-right); width: auto; max-width: none; transform: none; }
-  #app > #toast { padding: 9px 14px; font-size: 13px; }
-}
-/* On its side, it sits between the clock and the view and pause buttons */
+/* On its side a phone is short of height, so the card goes on along the top instead */
 @media (max-height: 560px) and (orientation: landscape) {
-  .taxi-task { top: var(--ui-top); left: calc(var(--ui-left) + var(--map) + var(--map-gap) + var(--clock) + 8px); right: calc(var(--ui-right) + var(--actions)); width: auto; max-width: 440px; transform: none; margin-inline: auto; }
-  #app > #toast, body:not([data-mode=free]) #app > #toast { top: var(--ui-top); max-width: calc(100% - 2 * max(var(--ui-left) + var(--map) + var(--map-gap) + 12px, var(--ui-right) + var(--actions) + 6px)); }
+  #app .taxi-task, #app:not(:has(#pause-overlay:not([hidden]))) > #toast {
+    --card-left: calc(var(--ui-left) + var(--map) + var(--map-gap) + var(--beside));
+    top: var(--ui-top); left: var(--card-left); max-width: calc(100% - var(--card-left) - var(--ui-right) - var(--actions));
+  }
+  .task-strip { min-width: 0; }
+  /* (where the district card is, which waits for a toast to go) */
+  #app:has(> #toast.show) .city-hud { visibility: hidden; transition: none; }
 }
 /* The smallest phones */
 @media (max-width: 350px), (max-height: 330px) {
-  #app { --map: 84px; --clock: 74px; }
+  /* (the gap clears Reset, which comes down further than the map here) */
+  #app { --map: 84px; --clock: 74px; --card-gap: 12px; }
   .city-hud { padding-inline: 6px; }
   #app #city-location { font-size: 12px; letter-spacing: 0; }
-  .taxi-task-heading { gap: 4px; font-size: 11px; }
-  #taxi-stage { flex-shrink: 0; letter-spacing: .3px; }
-  #taxi-timer { padding-inline: 6px; }
+  .task-strip { gap: 6px; padding-inline: 7px; }
+  #taxi-timer { padding-inline: 6px; font-size: 13px; }
   #taxi-clock { font-size: 22px; }
   #taxi-cash { font-size: 18px; }
-}
-@media (max-width: 660px) and (max-height: 560px) and (orientation: landscape) {
-  .taxi-task { gap: 6px; padding: 7px 8px; grid-template-columns: 34px minmax(0, 1fr); }
-  .taxi-task-heading { gap: 3px; }
-  #taxi-stage { flex-shrink: 0; font-size: 12px; letter-spacing: 0; }
-  #taxi-timer { padding-inline: 4px; }
 }
 
 /* ---- Touch: the thumbs ---- */
@@ -332,19 +346,22 @@ body[data-controller=true] .city-guide[data-expanded=true] { width: 256px; }
   body[data-flying=true] #taxi-buttons [data-drive-button=boost]:active { background: var(--city-button-down); }
 }
 
-/* The stick waits faintly where the left thumb rests, to show what drives,
-   and goes to the thumb wherever it lands on that side */
+/* The stick comes up under the thumb, wherever it lands on that side, and
+   fades out where it was. Only a first visit shows one waiting, faint in the
+   corner under its caption, until the car first moves off (!important: over
+   where the last touch left it) */
 @media (any-pointer: coarse) {
   :root { --stick-size: 132px; }
-  #app #touch-stick:not(.active) { left: calc(var(--ui-left) + var(--stick-size) / 2 + 6px); top: auto; bottom: calc(var(--ui-bottom) + 6px); translate: -50% 0; opacity: .5; }
-  #app #touch-stick.active { opacity: .92; }
+  #app #touch-stick:not(.active) { opacity: 0; }
+  #app #touch-stick.active { opacity: .78; }
+  body:not([data-driving-help-expired=true]) #app .touch-controls:has(#stick-help:not([hidden])) #touch-stick:not(.active) { left: calc(var(--ui-left) + var(--stick-size) / 2 + 6px) !important; top: auto !important; bottom: calc(var(--ui-bottom) + 6px); translate: -50% 0; opacity: .5; }
   /* (what it does, over it, until the car first moves off. A thumb lands on the scene through it) */
   .touch-controls, #stick-help { pointer-events: none; }
   #app #stick-help { position: fixed; left: var(--ui-left); right: auto; top: auto; bottom: calc(var(--ui-bottom) + var(--stick-size) + 18px); transform: none; }
 }
 @media (any-pointer: coarse) and (max-height: 560px) { :root { --stick-size: 124px; } }
-/* (clear of Drift on the narrowest) */
-@media (any-pointer: coarse) and (max-width: 350px) { #app #touch-stick:not(.active) { scale: .76; transform-origin: 0 100%; } #app[data-swapped=true] #touch-stick:not(.active) { transform-origin: 100% 100%; } }
+/* (waiting, clear of Drift on the narrowest) */
+@media (any-pointer: coarse) and (max-width: 350px) { body:not([data-driving-help-expired=true]) #app .touch-controls:has(#stick-help:not([hidden])) #touch-stick:not(.active) { scale: .76; transform-origin: 0 100%; } body:not([data-driving-help-expired=true]) #app[data-swapped=true] .touch-controls:has(#stick-help:not([hidden])) #touch-stick:not(.active) { transform-origin: 100% 100%; } }
 /* Swapped (see touch-layout.js), the right thumb steers and the buttons mirror */
 @media (any-pointer: coarse) {
   #app[data-swapped=true] #taxi-buttons { left: var(--ui-left); right: auto; }
@@ -356,7 +373,7 @@ body[data-controller=true] .city-guide[data-expanded=true] { width: 256px; }
   #app[data-swapped=true] #taxi-buttons #use-car { left: calc((var(--button) - var(--use)) / 2); right: auto; }
   #app[data-swapped=true] #taxi-buttons #use-car[data-wide=true] { left: 0; right: auto; }
   #app[data-swapped=true] .taxi-dash { left: var(--ui-left); right: auto; }
-  #app[data-swapped=true] #touch-stick:not(.active) { left: auto; right: calc(var(--ui-right) + var(--stick-size) / 2 + 6px); translate: 50% 0; }
+  body:not([data-driving-help-expired=true]) #app[data-swapped=true] .touch-controls:has(#stick-help:not([hidden])) #touch-stick:not(.active) { left: auto !important; right: calc(var(--ui-right) + var(--stick-size) / 2 + 6px); translate: 50% 0; }
   #app[data-swapped=true] #stick-help { left: auto; right: var(--ui-right); }
 }
 

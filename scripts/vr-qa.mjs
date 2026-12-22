@@ -28,7 +28,7 @@ try {
   page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
   await page.addInitScript(() => {
     localStorage.setItem('citydriver.graphics', JSON.stringify({ mode: 'basic', ambientOcclusion: false, frameCap: 30 }));
-    localStorage.setItem('citydriver-weather', 'clear');
+    localStorage.setItem('citydriver-sky', JSON.stringify({ weather: 'clear', dayLength: 0, hour: 12.6 }));
     localStorage.setItem('citydriver.camera', JSON.stringify({ version: 3, profiles: { driving: { view: 2, zoom: 2 }, walking: { view: 2, zoom: .8 } } }));
   });
   const wait = ms => page.waitForTimeout(ms);
@@ -344,20 +344,20 @@ try {
   await scenario('Weather and camera views', async () => {
     await stage();
     await page.evaluate(() => { const g = window.__citydriver; g.traffic.setEnabled(true, g.vehicle); });
-    for (const mode of ['clear', 'overcast', 'rain', 'storm', 'snow', 'sunset', 'night']) {
-      await page.evaluate(mode => window.__citydriver.weather.setMode(mode, { immediate: true }), mode);
+    for (const mode of ['clear', 'cloudy', 'overcast', 'fog', 'showers', 'rain', 'storm', 'snow', 'clear@18.6', 'rain@22.5']) {
+      await page.evaluate(mode => window.__citydriver.setSky(...mode.split('@').map((part, i) => i ? Number(part) : part)), mode);
       await wait(600);
       const sample = await page.evaluate(() => {
         const g = window.__citydriver, r = g.rendering, xr = r.renderer.xr.getCamera(), gl = r.renderer.getContext();
-        return { id: g.weather.state.id, rain: g.weather.rainfall.points.visible, snow: g.weather.snowfall.points.visible,
+        return { id: g.weather.state.id, rain: g.weather.precipitation.rain.visible, snow: g.weather.precipitation.snow.visible,
           error: gl.getError(), eyes: xr.cameras.length, finite: xr.cameras.every(c => [...c.matrixWorld.elements, ...c.projectionMatrix.elements].every(Number.isFinite)),
           calls: r.renderer.info.render.calls, triangles: r.renderer.info.render.triangles, fps: g.graphics.fps, target: g.graphics.target,
           level: g.graphics.levelId, scale: g.graphics.xrScale };
       });
-      check(`${mode} draws two finite eyes without WebGL errors`, sample.id === mode && sample.eyes === 2 && sample.finite && sample.error === 0, sample);
-      if (mode === 'rain' || mode === 'storm') check(`${mode} precipitation is visible`, sample.rain);
+      check(`${mode} draws two finite eyes without WebGL errors`, sample.id === mode.split('@')[0] && sample.eyes === 2 && sample.finite && sample.error === 0, sample);
+      if (/rain|storm|showers/.test(mode)) check(`${mode} precipitation is visible`, sample.rain);
       if (mode === 'snow') check('snow precipitation is visible', sample.snow);
-      await shot(`10-weather-${mode}`);
+      await shot(`10-weather-${mode.replace('@', '-')}`);
     }
     for (const view of [0, 1, 2]) {
       await page.evaluate(view => { const g = window.__citydriver; g.rendering.setView(view); g.rendering.snap(); }, view); await wait(250);
@@ -369,7 +369,7 @@ try {
       check(`camera view ${view} keeps a finite upright rig`, sample.view === view && sample.finite && sample.upright && sample.near >= .1 && sample.far > sample.near, sample);
       await shot(`11-view-${view}`);
     }
-    await page.evaluate(() => { const g = window.__citydriver; g.weather.setMode('clear', { immediate: true }); g.traffic.setEnabled(false, g.vehicle); });
+    await page.evaluate(() => { const g = window.__citydriver; g.setSky('clear'); g.traffic.setEnabled(false, g.vehicle); });
   });
 
   await scenario('Exit and reentry', async () => {

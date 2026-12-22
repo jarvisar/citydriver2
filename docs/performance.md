@@ -21,6 +21,8 @@ Soft shading draws the scene's depth a second time. Only the detailed blocks are
 
 Smooth and Basic turn off the background blur behind the driving HUD.
 
+The ground's weather has a full and a plain version. The plain one leaves out puddles, patchy snow, cloud shadows, and reflections of buildings. Smooth, Basic, and headset browsers use it, and so do phones and tablets below High. It is chosen once as the page loads, because a different shader would have to be compiled again for every material.
+
 ## View Distance
 
 The whole island can be seen from the street and from the air. Haze thickens with distance and takes the color of the sky behind it, so the city fades into the sky instead of ending at a wall of fog. The sea runs to the horizon.
@@ -42,12 +44,16 @@ The weather sets how far the haze lets the player see. The distance is where the
 
 | Weather | Visibility |
 | --- | ---: |
-| Day | 9.5 km |
-| Golden hour, Night | 8 km |
+| Clear | 9.5 km |
+| Cloudy | 8.5 km |
 | Overcast | 6.5 km |
+| Sun showers | 5.2 km |
+| Fog | 2.4 km |
 | Rain | 2.2 km |
 | Snow | 1.5 km |
-| Thunderstorm | 1.3 km |
+| Thunderstorm | 1.4 km |
+
+The hour of the day does not change these.
 
 The haze is thinner higher up, so towers stand out of it and the view from the air is clearer.
 
@@ -94,7 +100,7 @@ The cameras also keep their near plane at 0.5 m when nothing is close, which mak
 
 ### Sky
 
-The sky is drawn after the city, so only the pixels still showing sky are shaded: a gradient dome, clouds in three layers, an overcast deck in bad weather, and the stars at night. It takes up to six draw calls and under 20,000 triangles. The clouds' movement is worked out in the vertex shaders from the weather's clock.
+The sky is drawn after the city, so only the pixels still showing sky are shaded: a gradient dome, clouds in three layers, an overcast deck in bad weather, high streaks, and the stars at night. It takes up to seven draw calls and under 30,000 triangles. The clouds' movement is worked out in the vertex shaders from the weather's clock.
 
 The dome draws the sun and the moon in the pixels within a few degrees of them, so they slide off the edge of the view. Drawn as point sprites they vanished whole when their middle left it. Stars are sized by the height of the view, up to twice their size at 720 pixels.
 
@@ -130,7 +136,7 @@ The city doesn't move, so its shadows are drawn once and kept. Each frame the ke
 | Smooth | 70 to 87 | 13 to 17 |
 | Basic | 61 to 73 | 12 to 13 |
 
-The kept shadows are drawn again when the view's shadows leave the area the map covers, when a block streams in or out of that area, and when something in it is knocked over. While a change of weather turns the sun, every shadow is drawn each frame as before, and kept again once the sun stops. Driving at 30 m/s that is about 3 times a second, and turning the camera quickly about 5. A redraw draws what every frame used to, and the rest of the map's margin fills in 32 objects a frame after it.
+The kept shadows are drawn again when the view's shadows leave the area the map covers, when a block streams in or out of that area, and when something in it is knocked over. The sun moves with the city's clock, so they are also drawn again each time the shadows have moved a fraction of a texel. Standing still on High that is 7 times a second at noon and 20 with the sun low, in steps too small to see. Driving, the steps are larger and it is 2 to 6 times a second. While the clock is being set, every shadow is drawn each frame. In the few minutes between sunset and moonlight there are no shadows and the pass is skipped. A redraw draws what every frame used to, and the rest of the map's margin fills in 32 objects a frame after it.
 
 The map is a fifth wider each way than the view needs, at the same texel size, so shadows look as they did and still end where they did. That and the kept copy take memory: 54 MB at High (34 before), 31 MB at Balanced (19), 14 MB at Smooth (8) and 3 MB at Basic (2). The map's unused color target is one byte a texel instead of four, which pays for part of it. With a dedicated graphics card at High the map is 4916 wide and takes 218 MB (134 before).
 
@@ -157,7 +163,8 @@ This relies on the shadow pass of three.js r186. With any other version, or if t
 - Loading also uploads every texture, so the 4096 px sign atlas doesn't upload in the first frame that shows a sign.
 - Each shadow caster has its own depth material, so the shadow pass never has to build a new shader.
 - Each traffic car is one draw, shadow included. Its paint, trim and lamps share one material that paints only the parts marked as paint and lights the lamps from shared uniforms. The player's road cars, taxis and special vehicles draw their body the same way, and road cars and the classic car draw each wheel (tire and hub) in one draw. That took traffic from four draws a car to one and a taxi from 15 to 8.
-- Rain and snow move on the CPU, but snow's sway uses a per-flake table instead of 3,600 `Math.sin` calls a frame (about 150 microseconds down to 28 in Node).
+- Rain, snow, splashes, and road spray are instanced and move in the vertex shader. The CPU only adds up how far each has fallen and blown. At most 4,800 raindrops or 6,600 snowflakes are drawn on High, and 1,400 or 1,900 on Basic.
+- Snow, wet streets, cloud shadows, lamp light, and reflections of the sky are part of the city's own materials. Uniforms turn them on and off, so a change of weather compiles nothing.
 - The HUD and minimap only write to the page when something changed.
 
 ## Streaming
@@ -206,13 +213,28 @@ Nothing here has been measured on a real headset yet. The numbers come from Meta
 
 ## Night Lighting
 
-Streetlamps and headlights light the ground with textured patches instead of real lights. There are four instanced draws (lamp pools, headlight beams, lamp lenses and glowing halos) using three 64x64 masks. They're limited to 96 lamps and 25 headlights within 145 m. The lamp pools also carry the light from up to 40 lit shop windows within 90 m, in the same draw. The patches fade with the weather and are hidden in daylight.
+Street lamps, lit shop windows, traffic signals, and car lights are painted from above into a small texture each frame, and every lit surface reads that texture once. So a hundred lamps cost what one does, and they light walls, trees, cars, and people as well as the ground. None of them is a real light, and none casts a shadow. Headlights stop at the car or the building in front of them.
 
-They only light flat ground, so there's no lighting on walls, no occlusion and no extra shadows. They're left out of the ambient occlusion pass.
+The texture covers 168 m around the player at 384 pixels a side on High and 144 on Basic. It holds up to 112 lamps, 72 shop windows, 24 signals, and 30 cars in one draw. A second texture holds every lamp and shop in the city, for the streets further off. It is painted again only when some of them come on or go out.
+
+Three more instanced draws add the lamp lenses, the glow around each light, and in wet weather their reflections in the street. All of it is skipped in daylight.
 
 Further off, every street lamp and lit window in the city is a point of light: about 5,600 lamps and 12,000 windows, drawn as one draw call per 960 m tile in view (12 at most) and none by day. A point is never smaller than two pixels, so distant lights don't flicker, and the haze dims them. Lamps fade in from 110 m as their own glow fades out, and windows from 220 m. A lamp that is knocked down goes dark.
 
 Run `node scripts/night-lighting-test.mjs` with the dev server running to check the cameras, switching between day and night, shader errors and draw counts. `node scripts/lighting-review.mjs .artifacts/lighting-review` takes night and storm screenshots in three districts.
+
+## Weather Cost
+
+Frame times before the day and night cycle and after it, on seed 4817. Rain at night did not exist before, so it is compared with a dry night.
+
+| | High, before | After | Phone at Balanced |
+| --- | ---: | ---: | ---: |
+| Clear day | 0.73 ms | 0.78 ms | 13% more |
+| Clear night | 0.76 ms | 0.78 ms | 17% more |
+| Rain at night | 0.73 ms | 0.91 ms | 44% more |
+| Snow by day | 0.70 ms | 0.84 ms | 26% more |
+
+The High times are an RTX 4080 SUPER's at 2560x1440, the mean of three street views. The phone column is a software renderer standing in for a weak graphics chip, at a phone's screen size. No real phone has been measured. Loading takes about 0.4 seconds longer on a desktop, most of it compiling shaders.
 
 ## Tests
 

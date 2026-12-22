@@ -17,11 +17,21 @@ import { StaticShadows } from './world/shadow-depth.js';
 // 4,096 instead, High on a graphics card of its own had shadows a fifth
 // coarser, which a play-test saw as softer edges.
 export const SHADOW_MARGIN = .2;
-// While the weather turns the sun (more than SUN_SETTLE radians a frame) the
-// map is fitted and drawn again every frame, as it was before the cache, and
-// kept from the frame it stops. Held between redraws (ten a second), the
-// shadows and the light moved in steps a tree's shadow could be seen to jump.
-const SUN_SETTLE = 1e-5;
+// The sun is always moving, at the pace of the city's clock. The light holds
+// its direction until the shadow of something SHADOW_OF m tall has moved part
+// of a texel, then steps. Standing still, a tower's evening shadow could be
+// seen to tick along the street, so the steps are small there (SUN_STEP's
+// first, up to 25 redraws a second with the sun low). At DRIVING m/s and
+// more nobody sees them, and they are half a texel (its second): five a
+// second at most. (`still` is another first step: a phone's screen is too
+// small to show the difference.) When the clock is being set and the sun runs over the sky (more than
+// SUN_RUNS radians a frame) the map is fitted and drawn again every frame, as
+// it was before the cache, and kept from the frame it stops.
+const SHADOW_OF = 10, SUN_STEP = [.1, .5], DRIVING = 8, SUN_RUNS = 2e-3;
+// The texels are laid from a place near the view, not the world's own middle:
+// a turn of the light slides them under the city by their distance from it. A
+// step more than this far (m) from the last such place takes a new one.
+const ANCHOR_REACH = 60;
 // The view's shadows needing texels this much finer or coarser than the
 // map's is a new map: less is the rounding of their size, which wavered with
 // every move of an overhead view and drew the map again every frame.
@@ -29,8 +39,9 @@ const TEXEL_SLACK = .01;
 // A region drawn again gets what the view's own shadows need at once (what
 // three's pass drew every frame before), and the rest of it this many casters
 // a frame after, besides any the view has come to meanwhile. So no frame
-// draws more than it did.
-const BATCH = 32;
+// draws more than it did. (Nothing ahead of need while the light steps on
+// again within BRISK frames: it would only be thrown away.)
+const BATCH = 32, BRISK = 12;
 
 // Whether a shadow frame (see shadowFrame) lies inside another
 export function frameCovers(region, frame) {
@@ -64,12 +75,15 @@ gateGeometry.setDrawRange(1, Infinity);
 // lean on r186's shadow pass: the copy is made only for that version (see
 // createDepthCopy).
 export class ShadowCache {
-  constructor(renderer, scene, sun, { place, toSun, enabled = true, margin = SHADOW_MARGIN, copy = enabled ? createDepthCopy(renderer) : null }) {
-    Object.assign(this, { renderer, scene, sun, place, toSun, margin, copy, enabled: Boolean(copy) });
+  constructor(renderer, scene, sun, { place, toSun, enabled = true, margin = SHADOW_MARGIN, still = SUN_STEP[0], copy = enabled ? createDepthCopy(renderer) : null }) {
+    Object.assign(this, { renderer, scene, sun, place, toSun, margin, still, copy, enabled: Boolean(copy) });
     this.statics = StaticShadows.of(scene); this.statics.frustum = this.regionFrustum = new THREE.Frustum();
     // (the map the view needs, the level's: see setMapSize)
     this.viewSize = sun.shadow.mapSize.clone();
     this.needed = new THREE.Box3(); this.view = {}; this.region = {};
+    this.heading = toSun.clone().normalize(); this.anchor = new THREE.Vector3();
+    // (how fast the player is going, m/s: set by whoever fits; the frames since the light last stepped, and between the two steps before)
+    this.speed = 0; this.since = 0; this.between = Infinity;
     this.failed = false; this.roomy = true; this.fitted = false; this.drawn = false; this.turning = false; this.origin = 0; this.size = 0;
     // (counted for the kits)
     this.fits = 0; this.redraws = 0; this.fills = 0;
@@ -102,6 +116,8 @@ export class ShadowCache {
     if (shadow.mapSize.x === size) return;
     // (a new size only takes effect once the old map is released; its color is one byte: see createShadowMap)
     shadow.mapSize.set(size, size); shadow.map?.dispose(); shadow.map = createShadowMap(this.renderer, size);
+    // (drawn once even in the afterglow, when no shadows are: bound before it has been, nothing lit is drawn at all)
+    if (this.renderer.shadowMap) this.renderer.shadowMap.needsUpdate = true;
   }
   // The sun's shadow fitted to what a view needs: `measure(box)` fills that
   // in the light's frame (see shadowBounds). Returns a texel's size in meters.
@@ -115,17 +131,26 @@ export class ShadowCache {
     }
     statics.cached = true;
     let refit = !this.fitted || origin !== this.origin || sun.shadow.mapSize.x !== this.size;
-    this.turning = !refit && lit.subVectors(sun.position, sun.target.position).angleTo(this.toSun) > SUN_SETTLE;
-    if (this.turning) refit = true;
+    // (how far the shadows' tips have moved since the light was last placed, and how fast the sun is going)
+    this.turning = !refit && this.heading.angleTo(this.toSun) > SUN_RUNS;
+    this.heading.copy(this.toSun).normalize();
+    const least = this.still + (SUN_STEP[1] - this.still) * Math.min(1, this.speed / DRIVING);
+    const step = !refit && this.tipShift(lit.subVectors(sun.position, sun.target.position)) > least * this.region.texel;
+    this.since++;
+    if (step) { this.between = this.since; this.since = 0; }
+    if (this.turning || step) {
+      refit = true;
+      if (Math.hypot(this.anchor.x - sun.target.position.x, this.anchor.z - sun.target.position.z) > ANCHOR_REACH) this.anchor.copy(sun.target.position).setZ(sun.target.position.z - origin);
+    }
     if (!refit) {
-      shadowFrame(sun, measure(this.needed), origin, this.view, this.viewSize);
+      shadowFrame(sun, measure(this.needed), origin, this.view, this.viewSize, this.anchor);
       // (and at the view's texels, which change with its reach)
       const [width, height] = this.region.view;
       refit = !frameCovers(this.region, this.view) || Math.abs(this.view.width / width - 1) > TEXEL_SLACK || Math.abs(this.view.height / height - 1) > TEXEL_SLACK;
     }
     if (refit) {
       this.place();
-      shadowFrame(sun, measure(this.needed), origin, this.view, this.viewSize);
+      shadowFrame(sun, measure(this.needed), origin, this.view, this.viewSize, this.anchor);
       applyShadowFrame(sun, regionFrame(this.view, this.viewSize.x, sun.shadow.mapSize.x, this.region));
       sun.shadow.updateMatrices(sun); this.regionFrustum.copy(sun.shadow.getFrustum());
       this.fitted = true; this.drawn = false; this.origin = origin; this.size = sun.shadow.mapSize.x; this.fits++;
@@ -133,6 +158,11 @@ export class ShadowCache {
     fadeBox(this.region, this.view, shadowFade);
     shadowFadeFar.value = (this.view.far - this.region.near) / (this.region.far - this.region.near);
     return this.region.texel;
+  }
+  // How far the shadow's tip of something SHADOW_OF m tall is between a light from `held` and from the sun's place now (m)
+  tipShift(held) {
+    const to = this.toSun;
+    return SHADOW_OF * Math.hypot(held.x / held.y - to.x / to.y, held.z / held.y - to.z / to.y);
   }
   // (the gate's turn in the sun's pass)
   beforeCasters(camera) {
@@ -149,9 +179,11 @@ export class ShadowCache {
         Math.min(map.width, Math.ceil((x + z) * map.width) + 2), Math.min(map.height, Math.ceil((y + w) * map.height) + 2))) {
         if (!pending.length) return this.narrow(view);
         // (the rest of the region a batch at a time, and at once what of it the view has come to: see BATCH)
-        let kept = 0, budget = BATCH;
+        let kept = 0, budget = Math.max(this.between, this.since) < BRISK ? 0 : BATCH;
         for (const mesh of pending) if (mesh.intersectsFrustum(view) || budget-- > 0) casters.push(mesh); else pending[kept++] = mesh;
         pending.length = kept;
+        // (nothing to add this frame: saving what was just restored is a whole map copied for nothing)
+        if (!casters.length) return this.narrow(view);
         copy.drawOver(() => this.draw(camera));
         this.fills++;
         if (copy.save()) return this.narrow(view);

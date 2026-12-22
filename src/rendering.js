@@ -13,7 +13,10 @@ import { CarSilhouette } from './car-silhouette.js';
 import { SkyClouds } from './sky-clouds.js';
 import { Graphics, drawingPixelRatio, gpuName, HEADSET_FALLBACK_RATE } from './graphics.js';
 import { XRCameraRig } from './xr-camera.js';
-import { sampleCityWeather } from './world/city-weather.js';
+import { stillState } from './world/city-weather.js';
+import { POLE } from './world/city-time.js';
+import { groundWeather } from './surface/ground-weather.js';
+import { setSurfaceDetail, sunGlint } from './surface/shading.js';
 export { fitFogDistance } from './player-fog.js';
 
 // A slight turn of the lens, jittering a few times a second, that grows with
@@ -34,6 +37,8 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   // level this page starts on decides it. The stencil lets demolition's red
   // residents show through props but not buildings (see createWalkerAlert).
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: graphics.antialias, stencil: true, powerPreference: 'high-performance' });
+  // (nor can the surfaces' shader: see setSurfaceDetail)
+  setSurfaceDetail(graphics.surfaceDetail);
   const programs = rendererPrograms(renderer);
   const fogMaterials = installPlayerFog(renderer);
   // Whether soft shading is on by default depends on the card drawing the game.
@@ -81,6 +86,8 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   // (each fit sets the shadow camera's extent and depth, and the biases that
   // go with its texels: see shadows.js)
   sun.shadow.camera.near = 1; sun.shadow.camera.far = 650;
+  // (the map's rows along the sky's pole, round which the sun turns: its texels keep nearly still as it does)
+  sun.shadow.camera.up.copy(POLE);
   scene.add(sun); scene.add(sun.target);
   // Whatever can leave out whole groups of meshes (the city's chunks) does so
   // here, inside every render of the scene: after its matrices are updated and
@@ -94,7 +101,7 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
     if (scene.overrideMaterial) { shadowCache.statics.showUnseen(false); return; }
     if (!cullers.size) return;
     sun.shadow.updateMatrices(sun);
-    const shadow = renderer.shadowMap.enabled && sun.castShadow ? sun.shadow.getFrustum() : null;
+    const shadow = renderer.shadowMap.enabled && renderer.shadowMap.autoUpdate && sun.castShadow ? sun.shadow.getFrustum() : null;
     for (const cull of cullers) cull(camera, shadow, scene.fog);
   };
   const camera = new THREE.OrthographicCamera(-1, 1, 1, -1, 1, 1200);
@@ -143,12 +150,12 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
     } finally { scene.fog = fog; }
   }
   const target = new THREE.Vector3(), head = new THREE.Vector3();
-  const sunOffset = new THREE.Vector3(-110, 240, 100);
+  const SUN_FAR = 280, sunOffset = new THREE.Vector3(-110, 240, 100);
   // The sun follows the view, and its shadow keeps what never moves between
   // fits (see ShadowCache: it needs the haze's uniforms for its fade). The
   // fit sets the shadow's biases too (see shadows.js). In a headset the fit
   // is round the head, in render.
-  const shadowCache = new ShadowCache(renderer, scene, sun, { toSun: sunOffset, enabled: Boolean(fogMaterials),
+  const shadowCache = new ShadowCache(renderer, scene, sun, { toSun: sunOffset, enabled: Boolean(fogMaterials), still: graphics.mobile ? .3 : undefined,
     place() { sun.position.copy(target).add(sunOffset); sun.target.position.copy(target); } });
   // Resolution, the sun shadow's size and reach, and the AO budget follow the
   // quality level; whether AO is on at all is the player's choice, else the
@@ -178,28 +185,24 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   const activeCamera = () => cameraTransition.active ? cameraTransition.camera : seat()?.camera ?? camera;
   // (the title looks down from nearer on a phone)
   const OVERHEAD = views[0].height;
-  let initialized = false; let view = 0; let overheadZoom = touchScreen.matches ? .45 : 1; let viewHeight = OVERHEAD * overheadZoom; let previousOrigin = 0;
-  let weatherFog = null;
-  const weatherSun = new THREE.Vector3();
-  const cityFog = { thirdNear: 190, thirdFar: 420, visibility: 9500 };
+  let initialized = false; let view = 0; let overheadZoom = touchScreen.matches ? .45 : 1; let viewHeight = OVERHEAD * overheadZoom; let previousOrigin = 0; const seenAt = new THREE.Vector3();
+  // What the weather has of the haze (see CityWeather's state)
+  const air = { visibility: 9500, mist: 0 };
   function updateFog() {
     // Overhead cameras turn distance fog into a wash across the top of the city.
     // Only perspective views need fog to conceal the distant streaming boundary.
     scene.fog = drivingFog;
-    const profile = weatherFog ?? cityFog;
     // Matching the sky exactly lets fully faded terrain disappear without a seam.
     scene.fog.color.copy(scene.background);
     if (drivingFog.isPlayerFog) {
       if (followedCar) drivingFog.origin.copy(followedCar.position);
       // (the weather's haze, drawn no further than the view distance: see PlayerFog)
-      if (activeCamera().isPerspectiveCamera) drivingFog.setHaze(profile.visibility, graphics.settings.viewDistance);
+      if (activeCamera().isPerspectiveCamera) drivingFog.setHaze(air.visibility, graphics.settings.viewDistance, air.mist);
       else drivingFog.clear(OUT_OF_REACH);
-      drivingFog.sun.copy(sunOffset).normalize();
       drivingFog.update(renderer.outputColorSpace);
     } else if (!activeCamera().isPerspectiveCamera) { drivingFog.near = OUT_OF_REACH; drivingFog.far = 2 * OUT_OF_REACH; return; }
     else {
-      drivingFog.far = Math.min(profile.thirdFar, 205);
-      drivingFog.near = Math.min(profile.thirdNear, drivingFog.far * .5);
+      drivingFog.far = 205; drivingFog.near = 100;
     }
     if (activeCamera().isPerspectiveCamera) fitFogDistance(activeCamera(), scene.fog);
   }
@@ -215,6 +218,7 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
     if (initialized) fitShadow(activeCamera(), previousOrigin);
   }
   function update(car, dt, origin) {
+    if (dt > 0) { shadowCache.speed = initialized ? Math.hypot(car.position.x - seenAt.x, car.position.z - origin - seenAt.z) / dt : 0; seenAt.copy(car.position).setZ(car.position.z - origin); }
     if (!initialized) overhead.reset();
     followedCar = car;
     previousOrigin = origin; initialized = true;
@@ -252,32 +256,29 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   // (a new reach shows at once, paused or not)
   graphics.onChange(() => { updateFog(); if (initialized) fitShadow(activeCamera(), previousOrigin); });
   window.addEventListener('resize', onResize); globalThis.ResizeObserver && new ResizeObserver(onResize).observe(canvas); resize();
-  // Golden hour until the game applies the city's weather
-  setWeather(sampleCityWeather(0, 'sunset'), 0);
-  function setWeather(state, dt = 0) {
+  // A fair afternoon until the game applies the city's weather
+  setWeather(stillState('clear', 17));
+  // The hour's and the weather's light, sky and air (see cityState), as they
+  // stand: whatever changes, changes gradually in the state itself.
+  // `now`: shown at once, the sun's shadow too (a paused redraw)
+  function setWeather(state, now = true) {
     if (!state) return;
-    // Weather already changes gradually with the simulation clock. A short
-    // render fade also keeps camera switches and lighting adjustments soft;
-    // a paused redraw (dt=0) displays the selected conditions immediately.
-    const blend = !weatherFog || dt <= 0 ? 1 : 1 - Math.exp(-Math.min(dt, 1) * 4);
-    weatherFog ??= { thirdNear: state.drivingFogNear, thirdFar: state.drivingFogFar, visibility: state.visibility };
-    scene.background.lerp(state.background, blend);
-    if (drivingFog.isPlayerFog) { drivingFog.zenith.lerp(state.zenith, blend); drivingFog.glow.lerp(state.sunGlow, blend); }
-    // (by its logarithm: haze thickens evenly to the eye)
-    weatherFog.visibility *= (state.visibility / weatherFog.visibility) ** blend;
-    clouds.setWeather(state, scene.background, blend, dt);
-    weatherFog.thirdNear += (state.drivingFogNear - weatherFog.thirdNear) * blend;
-    weatherFog.thirdFar += (state.drivingFogFar - weatherFog.thirdFar) * blend;
-    sky.color.lerp(state.skyColor, blend);
-    sky.groundColor.lerp(state.groundColor, blend);
-    sky.intensity += (state.skyIntensity + state.flash * .8 - sky.intensity) * blend;
-    sun.color.lerp(state.sunColor, blend);
-    sun.intensity += (state.sunIntensity + state.flash * 1.5 - sun.intensity) * blend;
-    weatherSun.set(state.sunX, state.sunY, state.sunZ);
-    sunOffset.lerp(weatherSun, blend);
-    // (shown at once: the sun's shadow too)
-    if (dt <= 0 && initialized) fitShadow(activeCamera(), previousOrigin);
-    renderer.toneMappingExposure += (state.exposure + state.flash * .12 - renderer.toneMappingExposure) * blend;
+    scene.background.copy(state.horizon);
+    air.visibility = state.visibility; air.mist = state.mist;
+    if (drivingFog.isPlayerFog) { drivingFog.away.copy(state.away); drivingFog.zenith.copy(state.zenith); drivingFog.glow.copy(state.glow); drivingFog.sun.copy(state.sunDirection); }
+    clouds.setWeather(state);
+    // (a strike lights the sky and the street, not the whole picture)
+    sky.color.copy(state.skyColor); sky.groundColor.copy(state.groundColor); sky.intensity = state.skyLight + state.flash * 2.4;
+    // One light is the sun by day and the moon by night (see cityState). It
+    // stays on through the change, at no strength: a light more or fewer
+    // would compile every lit program again.
+    sun.color.copy(state.lightColor); sun.intensity = state.lightIntensity; sun.shadow.intensity = state.shadow;
+    sunOffset.copy(state.lightDirection).multiplyScalar(SUN_FAR);
+    // (no shadows to draw in the afterglow)
+    renderer.shadowMap.autoUpdate = state.shadow > .004;
+    if (now && initialized) fitShadow(activeCamera(), previousOrigin);
+    renderer.toneMappingExposure = state.exposure;
+    groundWeather.set(state.wetness, state.snowCover, state.rain, state.clock, state.windowGlow, state.wind); sunGlint.value = state.glint;
     updateFog();
   }
   function draw(viewCamera, stereo = false) {

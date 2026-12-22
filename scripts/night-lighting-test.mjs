@@ -24,7 +24,7 @@ try {
     document.querySelector('#pause-overlay').hidden = true;
     document.querySelector('#welcome').style.display = 'none';
   });
-  await page.selectOption('#city-weather', 'night', { force: true });
+  await page.evaluate(() => window.__citydriver.setSky('clear', 22.5));
   const report = await page.evaluate(() => {
     const a = window.__citydriver, r = a.rendering.renderer, scene = a.world.scene;
     const lights = scene.getObjectByName('night-lighting'), records = [];
@@ -32,10 +32,10 @@ try {
       a.rendering.setView(view); a.rendering.update(a.vehicle.car, 1, a.world.origin);
       // (twice: whatever is in the scene for the first time is drawn unculled once, see CitydriverWorld.cull)
       a.rendering.render(); a.rendering.render();
-      if (!lights.getObjectByName('street-light-pools').count) throw new Error('Street lamps missing');
+      if (!lights.children.some(mesh => mesh.visible && mesh.geometry.instanceCount !== 0 && mesh.count !== 0)) throw new Error('Street lamps missing');
       const enabled = { calls: r.info.render.calls, triangles: r.info.render.triangles, textures: r.info.memory.textures };
       lights.visible = false;
-      if (view === 3) a.vehicle.car.visible = false;
+      if (view === 2) a.vehicle.car.visible = false;
       r.render(scene, a.rendering.camera);
       a.vehicle.car.visible = true;
       const disabled = { calls: r.info.render.calls, triangles: r.info.render.triangles, textures: r.info.memory.textures };
@@ -43,13 +43,14 @@ try {
     }
     return records;
   });
-  assert.ok(report.every(row => row.calls <= 4 && row.calls > 0), JSON.stringify(report));
-  assert.ok(report.every(row => row.triangles <= 96 * 16 + 25 * 2), JSON.stringify(report));
+  // (the lamps' heads and every glow, on a dry night; what they light is painted into a map before the scene is drawn)
+  assert.ok(report.every(row => row.calls <= 2 && row.calls > 0), JSON.stringify(report));
+  assert.ok(report.every(row => row.triangles <= 6000), JSON.stringify(report));
   for (const view of [0, 1, 2]) {
     await page.evaluate(view => { const a = window.__citydriver; a.rendering.setView(view); a.rendering.snap(); a.rendering.update(a.vehicle.car, 2, a.world.origin); a.rendering.render(); }, view);
     await page.screenshot({ path: `.artifacts/night-lighting/view-${view}.png` });
   }
-  await page.selectOption('#city-weather', 'clear', { force: true });
+  await page.evaluate(() => window.__citydriver.setSky('clear', 12.5));
   assert.equal(await page.evaluate(() => { const a = window.__citydriver; a.rendering.render(); return a.world.scene.getObjectByName('night-lighting').visible; }), false);
   assert.deepEqual(errors, []);
   await writeFile('.artifacts/night-lighting/report.json', JSON.stringify(report, null, 2));

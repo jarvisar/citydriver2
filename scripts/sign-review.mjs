@@ -79,7 +79,7 @@ try {
       const { PAVEMENT_LEVEL } = await import('/src/world/city-route.js');
       const byTint = new Map(SIGN_CATALOG.map(sign => [sign.tint.join(), sign]));
       g.traffic.setEnabled(false, g.vehicle);
-      g.weather.setMode('clear', { immediate: true });
+      g.setSky('clear');
       window.reviewSigns = spot => {
         const v = g.vehicle;
         v.s = spot.s; v.u = spot.u; v.speed = 0; v.update(0, {});

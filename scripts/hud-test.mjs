@@ -32,7 +32,7 @@ async function inspect(page, name) {
     const selectors = ['#taxi-hud', '#taxi-task', '.city-hud', '.drive-actions', '#city-guide', '[data-drive-button=boost]', '[data-drive-button=handbrake]', '#use-car', '#taxi-dash', '#touch-stick', '#stick-help'];
     const boxes = selectors.flatMap(selector => {
       const el = document.querySelector(selector), style = getComputedStyle(el), r = el.getBoundingClientRect();
-      return style.display === 'none' || style.visibility === 'hidden' || !r.width || !r.height ? [] : [{ selector, x: r.x, y: r.y, width: r.width, height: r.height, round: style.borderRadius === '50%' }];
+      return style.display === 'none' || style.visibility === 'hidden' || style.opacity === '0' || !r.width || !r.height ? [] : [{ selector, x: r.x, y: r.y, width: r.width, height: r.height, round: style.borderRadius === '50%' }];
     });
     return { width: innerWidth, height: innerHeight, scrollWidth: document.documentElement.scrollWidth, boxes };
   });
@@ -93,12 +93,20 @@ try {
     await page.waitForFunction(() => window.__citydriver.taxi.status === 'driving');
     assert.equal(await page.evaluate(() => window.__citydriver.gameMode), 'taxi', 'the first fare starts the shift');
     await page.evaluate(() => window.__citydriver.traffic.setEnabled(false, window.__citydriver.vehicle));
-    await page.waitForFunction(() => document.querySelector('#taxi-stage').textContent === 'Drop off');
+    await page.waitForFunction(() => document.querySelector('#taxi-task').dataset.strip === 'fare');
     assert.match(await page.locator('#taxi-timer').textContent(), /^Speedy \d+s$/);
     assert.equal(await page.locator('#taxi-timer').getAttribute('data-rating'), 'speedy');
-    assert.match(await page.locator('#taxi-fare-status').textContent(), /^Meter \$\d/);
+    assert.match(await page.locator('#taxi-fares').textContent(), /^Meter \$\d/);
     assert.equal(await page.locator('#next-city-stop').count(), 0);
     await inspect(page, `${name}-fare`);
+    // The card is no bar across the view: its strip is no wider than the map and clock over it, or a quarter of a wide window
+    const strip = await page.locator('#task-strip').boundingBox(), clock = await page.locator('#taxi-hud').boundingBox();
+    assert.ok(strip.width <= Math.max(200, width * .25, clock.x + clock.width - strip.x + 1) && strip.height <= 48, `${name}: strip ${strip.width} x ${strip.height}`);
+    // Its words go after a few seconds on the move, and the numbers stay
+    await page.evaluate(() => { const { vehicle } = window.__citydriver; window.__still = setInterval(() => { vehicle.speed = 9; }, 30); });
+    await page.waitForFunction(() => document.querySelector('#task-note').hidden, null, { timeout: 30000 });
+    assert.equal(await page.locator('#task-strip').isVisible(), true); await inspect(page, `${name}-fare-steady`);
+    await page.evaluate(() => { clearInterval(window.__still); window.__citydriver.vehicle.speed = 0; });
     await page.evaluate(() => { const run = window.__citydriver.taxi; run.fareLeft = 8; run.legElapsed = run.currentStop.limit * .9; });
     await page.waitForFunction(() => document.querySelector('#taxi-task').dataset.urgent === 'true'
       && document.querySelector('#taxi-timer').dataset.rating === 'slow');

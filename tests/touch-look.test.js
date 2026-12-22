@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TouchStick } from '../src/touch-stick.js';
+import { TouchStick, thirdPersonDrivingInput } from '../src/touch-stick.js';
 
 function fixture(t, { width = 390, height = 844, box = { left: 0, top: 0, width, height } } = {}) {
   const previous = globalThis.window, events = new Map(), handlers = new Map(), captures = new Set(), looked = [], zoomed = [];
@@ -31,6 +31,26 @@ test('the left of the scene drives and the rest looks round, each on its own', t
   assert.deepEqual(stick.vector, { x: 0, y: 0 });
   f.move(2, 200, 280); assert.equal(stick.lookPointer, 2, 'a finger keeps its role across the scene');
   f.up(2); assert.equal(stick.lookPointer, null);
+});
+
+test('the stick stays where the thumb came down, however far it goes, and steers as well from out there', t => {
+  const f = fixture(t), { stick } = f, { style } = stick.element;
+  f.down(1, 90, 600);
+  assert.deepEqual([style.left, style.top], ['90px', '600px'], 'it comes up under the thumb');
+  // Creeping up the screen past the rim (46 px), then aside: the base does not come along
+  f.move(1, 90, 554); const rim = { ...stick.wheel }; f.move(1, 90, 460);
+  assert.deepEqual([style.left, style.top], ['90px', '600px']); assert.deepEqual(stick.wheel, rim, 'past the rim is no harder a push');
+  const steer = (x, y) => { f.move(1, 90 + x, 600 - y); return stick.wheel.x; };
+  near(steer(30, 140), steer(30, 46), 'as much aside steers as hard from 140 px up as from the rim');
+  assert.ok(steer(30, 140) > .5); assert.ok(stick.vector.x < .3, 'while on foot the way to go is the way the thumb is');
+  // and further aside it goes on to full lock, whatever the height
+  f.move(1, 250, 540); assert.equal(thirdPersonDrivingInput(stick.wheel).right, 1); assert.ok(thirdPersonDrivingInput(stick.wheel).forward < .7, 'easing the gas for the turn');
+  // Within the rim, and out to the side, the two are one
+  for (const [x, y] of [[20, 25], [-30, 10], [90, 0], [90, -20], [20, -30]]) { f.move(1, 90 + x, 600 - y); near(stick.wheel.x, stick.vector.x); near(stick.wheel.y, stick.vector.y); }
+  // Pulled well down and aside it steers more, and still brakes in full
+  f.move(1, 130, 740); assert.ok(stick.wheel.x > stick.vector.x + .1); assert.equal(thirdPersonDrivingInput(stick.wheel).brake, 1);
+  f.up(1); assert.deepEqual(stick.wheel, { x: 0, y: 0 }); assert.deepEqual([style.left, style.top], ['90px', '600px'], 'and fades where it was');
+  f.down(2, 60, 700); assert.deepEqual([style.left, style.top], ['60px', '700px']);
 });
 
 test('a small screen turns no faster than one 320 px across', t => {

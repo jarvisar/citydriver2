@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { stableShadowDepth } from './world/shadow-depth.js';
+import { PAINT_SURFACE } from './surface/shading.js';
 import { SLEEK_SCALE } from './vehicle-scale.js';
 
 // An open-wheel racer: a narrow carbon tub slung between four exposed slicks,
@@ -134,7 +135,7 @@ export function createFormulaCar(entry) {
   if (taxi) for (const side of [-1, 1]) box([.18, .06, .05], [side * .5, .3, -2.6], 'headlights');
 
   const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: .58, flatShading: true, ...extra });
-  const paint = mat(entry.paint);
+  const paint = mat(entry.paint, { userData: { surface: PAINT_SURFACE } });
   const trim = mat('#ffffff', { vertexColors: true });
   const rear = mat('#8e3328', { emissive: '#e02a12', emissiveIntensity: .15 });
   const front = entry.taxi ? mat('#fff0b6', { emissive: '#ffe997', emissiveIntensity: .3 }) : null;

@@ -10,6 +10,7 @@ import { goalProgress } from './taxi-goals.js';
 import { DestinationArrow } from './destination-arrow.js';
 import { lookYaw, glance } from './world/pedestrian-reactions.js';
 import { FloatingLabels } from './floating-labels.js';
+import { RouteGuide } from './route-guide.js';
 import { $, hide, clock, OnceHints } from './hud-dom.js';
 
 const money = value => `$${Math.round(value ?? 0).toLocaleString('en-US')}`;
@@ -59,7 +60,7 @@ const PLACED_A_FRAME = 2, PLACED_NEAR = 80;
 // Hints for new drivers, each shown once in the instruction line and saved
 export const HINTS = {
   rings: 'Stop in any ring · green pays most',
-  drive: 'Follow the green arrow',
+  drive: 'Follow the green arrow', guide: 'Follow the blue arrows',
   group: 'Each rider has their own stop',
   tips: 'Drifts and jumps earn tips',
 };
@@ -137,6 +138,7 @@ export class TaxiView {
     this.transform = new THREE.Object3D();
     this.watch = new THREE.Vector3(); this.unplace = new THREE.Matrix4();
     this.labels = new FloatingLabels(scene, 'taxi-labels'); this.shownCash = 0;
+    this.guide = new RouteGuide(scene);
   }
   // Labels over the cab for pay, time and tips. True if the event has any
   // (never with popups off, so its whole text is toasted instead).
@@ -145,7 +147,8 @@ export class TaxiView {
     const tip = (amount, stunt) => this.labels.pop({ amount: `+$${amount}`, caption: stunt.toUpperCase(), colour: '#ffe07a' });
     if (event.kind === 'tip') tip(event.tip, `${event.trick}${event.combo > 1 ? ` ×${event.combo}` : ''}`);
     if (event.stunt > 0) tip(event.stunt, 'Crazy stop');
-    if (event.paid) this.labels.pop({ amount: `+$${event.paid.toLocaleString('en-US')}`, caption: RATINGS.find(rating => rating.id === event.rating)?.label.toUpperCase() ?? '', colour: RATING_COLOURS[event.rating] ?? '#fff8e7' });
+    // (a run of Speedy arrivals is counted on its label)
+    if (event.paid) this.labels.pop({ amount: `+$${event.paid.toLocaleString('en-US')}`, caption: `${RATINGS.find(rating => rating.id === event.rating)?.label.toUpperCase() ?? ''}${event.streakOf ? ` STREAK ${event.streakOf}` : ''}`, colour: RATING_COLOURS[event.rating] ?? '#fff8e7' });
     else if (event.kind === 'dropoff') this.labels.pop({ amount: RATINGS.find(rating => rating.id === event.rating)?.label ?? '', colour: RATING_COLOURS[event.rating] ?? '#fff8e7' });
     if (event.seconds > 0) this.labels.pop({ amount: `+${event.seconds}s`, colour: '#8ff0b0' });
     return event.kind === 'tip' || event.stunt > 0 || Boolean(event.paid) || event.kind === 'dropoff' || event.seconds > 0;
@@ -192,7 +195,9 @@ export class TaxiView {
       for (let count = 1; count <= 4; count++) badges.push(this.badge(count, color));
       for (const mood of Object.keys(MOODS)) badges.push(this.badge(1, color, mood));
     }
-    return [new THREE.Mesh(this.ring, solid), new THREE.Mesh(this.beam, glow), new THREE.Mesh(this.navigation.geometry, this.navigation.material), ...badges.filter(Boolean).map(badge => new THREE.Sprite(badge)), ...this.labels.warmupObjects()];
+    // (a drop-off zone's own shape has no normals, so it is another program than the plain ring's)
+    const zone = stretchShape({ s: 0, u: 0, heading: 0, stretch: [{ s: 0, u: 0 }, { s: 2, u: 0 }] });
+    return [new THREE.Mesh(this.ring, solid), new THREE.Mesh(this.beam, glow), new THREE.Mesh(zone.band, solid), new THREE.Mesh(zone.wall, glow), new THREE.Mesh(this.navigation.geometry, this.navigation.material), ...badges.filter(Boolean).map(badge => new THREE.Sprite(badge)), ...this.labels.warmupObjects(), ...this.guide.warmupObjects()];
   }
   // A fare still waiting keeps its marker through a refresh. A marker depends
   // only on its stop, apart from its bob, which follows its place in the list.
@@ -261,11 +266,12 @@ export class TaxiView {
     if (spares.length < SPARE_RIDERS) spares.push(person); else person.dispose();
   }
   reset() {
-    this.revision = -1; this.labels.reset(); this.shownCash = 0;
+    this.revision = -1; this.labels.reset(); this.shownCash = 0; this.guide.reset();
     for (const marker of this.markers) marker.reactions = null;
   }
   render(run, vehicle, origin, time, contacts = null, camera = null) {
     this.labels.render(time, camera, vehicle.car, vehicle.spec?.height);
+    this.guide.update(run, vehicle, origin, time, camera?.isOrthographicCamera);
     // (a cab on standby in free drive shows its fares too: see TaxiRun.standby)
     const shown = run.running || Boolean(run.waiting);
     this.group.visible = shown;
@@ -319,7 +325,7 @@ export class TaxiView {
   }
   hint(key) {
     this.hints ??= new OnceHints(HINTS, HINTS_KEY, this.storage, HINT_SECONDS);
-    return this.hints.get(key);
+    return this.hints.get(key === 'drive' && this.guide.enabled ? 'guide' : key);
   }
   results(run, found = []) {
     const model = taxiResultModel(run, found), { license } = model;
@@ -363,7 +369,7 @@ export class TaxiView {
     for (const marker of this.markers) { marker.person?.dispose(); marker.shape?.band.dispose(); marker.shape?.wall.dispose(); }
     for (const spares of this.spares.values()) for (const person of spares) person.dispose();
     for (const resource of [this.ring, this.beam, this.cone, this.people]) resource.dispose();
-    this.labels.dispose();
+    this.labels.dispose(); this.guide.dispose();
     this.group.removeFromParent();
   }
 }

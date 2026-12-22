@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { stableShadowDepth } from './world/shadow-depth.js';
+import { PAINT_SURFACE } from './surface/shading.js';
 import { clamp } from './world/route.js';
 import { collisionImpulse, leadingPoint, rock, rockFrom, SCENERY_SURFACE } from './impact.js';
 import { footprintContact, lidOver, passesUnder, roofUnder } from './collision.js';
@@ -169,7 +170,7 @@ export function createHelicopter(entry) {
   const kit = partsKit();
   build(kit);
   const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: .74, flatShading: true, ...extra });
-  const paint = mat(entry.paint), trim = mat('#ffffff', { vertexColors: true });
+  const paint = mat(entry.paint, { userData: { surface: PAINT_SURFACE } }), trim = mat('#ffffff', { vertexColors: true });
   const beacon = mat('#8e2a22', { emissive: '#e8261a', emissiveIntensity: .35 });
   // A faint disc where the blades blur, only while the rotor is up to speed
   const discMaterial = new THREE.MeshBasicMaterial({ color: '#1f2a2c', transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });

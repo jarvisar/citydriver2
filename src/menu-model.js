@@ -1,8 +1,9 @@
 import { UNSAVED } from './chooser-model.js';
 
 export const WEATHER_CHOICES = [
-  ['auto', 'Auto'], ['clear', 'Day'], ['overcast', 'Overcast'], ['rain', 'Rain'], ['storm', 'Storm'], ['snow', 'Snow'], ['sunset', 'Golden hour'], ['night', 'Night'],
+  ['auto', 'Auto'], ['clear', 'Clear'], ['cloudy', 'Cloudy'], ['overcast', 'Overcast'], ['fog', 'Fog'], ['showers', 'Sun showers'], ['rain', 'Rain'], ['storm', 'Thunderstorm'], ['snow', 'Snow'],
 ];
+export const DAY_LENGTH_CHOICES = [[24, '24 minutes'], [48, '48 minutes'], [120, '2 hours'], [0, 'Stopped']];
 export const cycleChoice = (list, value) => list[(list.indexOf(value) + 1) % list.length];
 const VR_CONTROLS = 'Right trigger: gas · Left trigger: brake\nLeft stick: steer · Left grip: drift\nRight grip: boost · A: camera · B: pause';
 const VR_POINTING = 'Point and pull the trigger, or use either stick and A · B: back';
@@ -36,9 +37,10 @@ export function menuControls(state, actions) {
     autodrive: control('Autodrive', actions.autodrive, { toggle: state.autodrive, disabled: locked }),
     traffic: control('Traffic', actions.traffic, { toggle: state.traffic, disabled: locked }),
     driftTap: control('Tap to drift', actions.driftTap, { toggle: state.driftTap }),
-    popups: control('Popups', actions.popups, { toggle: state.popups }), swapSides: control('Swap sides', actions.swapSides, { toggle: state.swapSides }), streetMap: control('Street map', actions.streetMap, { toggle: state.streetMap }),
+    popups: control('Popups', actions.popups, { toggle: state.popups }), routeGuide: control('Route guide', actions.routeGuide, { toggle: state.routeGuide }), swapSides: control('Swap sides', actions.swapSides, { toggle: state.swapSides }), streetMap: control('Street map', actions.streetMap, { toggle: state.streetMap }),
     reset: control('Reset car', actions.reset, { value: state.running ? '−5 seconds' : '' }),
     map: control('City map', actions.map, { value: state.location.place }),
+    hour: control('Time of day', actions.hour, { value: state.hour }),
     weather: control('Weather', actions.weather, { value: WEATHER_CHOICES.find(([id]) => id === state.weather)?.[1] }),
     view: control('Camera', actions.view, { value: state.view.replace(/ view$/, '') }),
     recenter: control('Recenter view', actions.recenter), comfort: control('Comfort vignette', actions.comfort, { toggle: state.comfort }),
@@ -75,7 +77,7 @@ export function menuModel(state, controls, { garage, result, mapImage, mapKey, m
       item('resume', { primary: true, header: true }),
       ...(state.mode === 'taxi' ? ['end', 'free', 'demolition', 'garage'] : state.mode === 'demolition' ? ['restart', 'end', 'free', 'taxi']
         : [state.standby === 'taxi' ? 'free' : 'taxi', state.standby === 'demolition' ? 'free' : 'demolition', 'garage', 'autodrive', 'traffic']).map(drive),
-      drive('driftTap'), drive('popups'), drive('reset'), item('map', { group: 'The city' }), item('weather', { group: 'The city' }),
+      drive('driftTap'), ...(state.mode === 'demolition' ? [] : [drive('routeGuide')]), drive('popups'), drive('reset'), item('map', { group: 'The city' }), item('hour', { group: 'The city' }), item('weather', { group: 'The city' }),
       ...['view', 'recenter', 'lookSensitivity', 'comfort', 'graphics'].map(view), ...(state.rates.length ? [view('rate')] : []),
       item('sound', { column: 1, group: 'Sound' }), item('mix', { column: 1, group: 'Sound' }), item('vibration', { column: 1, group: 'Sound' }), item('exit', { footer: true }),
     ] };

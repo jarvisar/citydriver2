@@ -182,8 +182,8 @@ try {
   if (await page.locator('#free-drive').isVisible()) await page.locator('#free-drive').click();
   await page.keyboard.press('KeyP');
   await page.waitForFunction(() => !document.querySelector('#pause-overlay').hidden);
-  await page.locator('#city-weather').selectOption('night');
-  check('weather setting available', await page.locator('#city-weather').inputValue() === 'night');
+  await page.locator('#city-weather').selectOption('snow');
+  check('weather setting available', await page.locator('#city-weather').inputValue() === 'snow');
   await page.locator('#change-car').click();
   check('garage opens', await page.locator('#car-dialog').evaluate(dialog => dialog.open));
   await page.locator('#close-cars').click();

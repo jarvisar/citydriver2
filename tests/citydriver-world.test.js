@@ -61,7 +61,7 @@ test('the world streams detailed chunks around the car and keeps the skyline eve
     for (let i = 0; i < 400 && world.pending.length; i++) world.update(far.s, far.u, { budgetMs: 2 });
     assert.equal(world.pending.length, 0);
     world.animate(1, 1, null, null); world.animate(2, 2, null, null);
-    world.setWetness(.5); assert.ok(world.materials.road.roughness < .6);
+    world.setSky({ windowGlow: 1 }); assert.ok(world.materials.lit.color.r > .9);
     assert.ok(world.warmupObjects().length > 5);
   } finally { world.dispose(); }
   assert.equal(scene.getObjectByName('citydriver-roads'), undefined);

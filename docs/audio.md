@@ -15,7 +15,8 @@ All sounds are generated with the Web Audio API. There are no audio files.
 - On foot, footsteps click on pavements, sound duller on the road and knock on bridge decks. They splash on wet streets and crunch in snow, and a landing thuds harder the further you fell. Pigeons flutter when they take off.
 - Traffic is panned in stereo. Cars idle quietly and get louder as they pull away. A driver you hit or hold up will sound the horn.
 - The city sounds different from place to place. Downtown is busier. Parks have birds by day and crickets at night. The harbor has gulls and lapping water.
-- Rain, storms and snow change the sound. In first person view the cabin muffles the outside.
+- Rain, storms, fog, and snow change the sound. Wind rises with the weather, a foghorn sounds from the harbor in fog, and thunder follows its lightning sooner and louder the closer the strike.
+- Birds are loudest around sunrise, and crickets come out after dark. In first person view the cabin muffles the outside.
 - Taxi runs have short cues for pickups, drop-offs, fares and the last ten seconds of the shift. Finding a landmark also plays a cue.
 
 Audio fades out and suspends when the game is paused or loses focus.

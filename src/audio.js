@@ -229,7 +229,7 @@ export class DriveAudio {
       const ease = 1 - Math.exp(-elapsed / 2.5);
       for (const key of Object.keys(this.place)) this.place[key] += (clamp01(target[key]) - this.place[key]) * ease;
     }
-    const g = this.graph, city = cityAmbience(this.place, { rain: scene?.rain, snow: scene?.snow, night: scene?.night, cabin }, now);
+    const g = this.graph, city = cityAmbience(this.place, { rain: scene?.rain, snow: scene?.snow, night: scene?.night, wind: scene?.wind, mist: scene?.mist, cabin }, now);
     this.layer(g.bed, city.hum, .8); this.target(g.bed.frequency, city.humFrequency, 2);
     this.layer(g.air, city.air, 1); this.target(g.air.frequency, city.airFrequency, 1);
     this.layer(g.rain, city.rain, 1); this.target(g.rain.frequency, city.rainFrequency, .4);

@@ -24,14 +24,15 @@ This is the sequel to [City Driver](https://github.com/jarvisar/citydriver). The
 - One balance for every mode, spent on the garage's cars, specials and aircraft, with a test drive of each
 - Demolition mode with a truck, damage chains, contracts, ratings and high scores
 - Get out and walk around in free drive, chase pigeons and borrow cars from traffic
-- Weather and night driving
+- A day and night cycle with sunrises, sunsets, moonlit nights, and streets that light up at dusk
+- Changing weather: cloud, fog, rain, thunderstorms, and snow that settles and melts
 - Keyboard, controller and touch screen support
 - VR headsets such as Meta Quest, through WebXR
 - Can be installed and played offline
 
 ## How to Play
 
-Choose Taxi shift to drive your cab into the city. Passengers wait in rings all around it, and the shift starts when you stop in one to pick them up. Then follow the arrow and stop in the yellow drop-off zone before the fare clock runs out. Buildings have a short zone outside the entrance. Parks and squares let passengers out anywhere along their side of the street. Some passengers are in a hurry, want stunts or are nervous. An icon on their ring shows which. Drifts, jumps and near misses earn tips. If time runs out with passengers aboard, the shift ends after the last one gets out. End shift in the pause menu ends it early. Earnings go into one balance that buys faster cabs and everything else in the garage. See [progression and balance](docs/taxi-progression.md) and [taxi fleet](docs/taxi-fleet.md) for more details.
+Choose Taxi shift to drive your cab into the city. Passengers wait in rings all around it, and the shift starts when you stop in one to pick them up. Then follow the blue arrows on the road and stop in the yellow drop-off zone before the fare clock runs out. The arrows can be turned off with Route guide in the pause menu's settings. Buildings have a short zone outside the entrance. Parks and squares let passengers out anywhere along their side of the street. Some passengers are in a hurry, want stunts or are nervous. An icon on their ring shows which. Drifts, jumps and near misses earn tips. If time runs out with passengers aboard, the shift ends after the last one gets out. End shift in the pause menu ends it early. Earnings go into one balance that buys faster cabs and everything else in the garage. See [progression and balance](docs/taxi-progression.md) and [taxi fleet](docs/taxi-fleet.md) for more details.
 
 Demolition puts you in the orange demolition truck with one minute to cause as much property damage as possible. The clock starts with the first thing you hit. Lamp posts, benches, signs, trees, bus shelters and cars all have a price, and cars in traffic are worth the most. Hits in quick succession build a chain. Every fourth hit raises the chain's multiplier, up to ×5, and the chain's damage is added to the total when it ends. Each run has three contracts, like felling five trees, and each one finished adds 10 seconds to the clock. Wrecking a moving car adds 3. A jump doesn't break the chain, and landing on a car does a lot of damage. If time runs out mid-chain, the chain keeps going until it ends. Pedestrians dive out of the way if you give them the chance. Running one over costs a $10,000 fine and the chain in progress. Each run gets a rating, and the best five runs are kept as high scores. See [demolition](docs/demolition.md) for the prices, contracts and ratings.
 
@@ -91,7 +92,7 @@ The controller layout is the one most driving games use (Need for Speed Heat, Bu
 | Pause menu tabs | Left / Right arrow | LB / L1 and RB / R1 |
 | Menus | Tab, Enter | D-pad or left stick to choose, A / Cross to select, B / Circle to go back |
 
-On touch screens, drag on the left side to drive and use Boost and Drift at the bottom right with the other thumb. Pushing the stick any way but down gives gas, and the car slows a little into a hard turn. Pull it down to brake and reverse. Let go to stop. The stick waits in the corner, but it works from wherever your thumb lands on that side.
+On touch screens, drag on the left side to drive and use Boost and Drift at the bottom right with the other thumb. Pushing the stick any way but down gives gas, and the car slows a little into a hard turn. Pull it down to brake and reverse. Let go to stop. The stick appears where your thumb lands on that side and stays there until you lift it.
 
 Hold Drift while steering to drift. The ring around it takes the spark color and fills toward the next one. Press and hold Drift in the air and steer to spin. One thumb can hold Boost and Drift together from between them, or slide from one to the other. In a run, the ring around Boost shows how much is left.
 
@@ -199,6 +200,7 @@ Pushes to `main` are tested and deployed to GitHub Pages at `citydriver.jarvisar
 - [Driving HUD](docs/driving-hud.md)
 - [UI styles](docs/ui-style.md)
 - [VR](docs/vr.md)
+- [Time and weather](docs/weather.md)
 - [Audio](docs/audio.md)
 - [Performance](docs/performance.md)
 

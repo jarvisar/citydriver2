@@ -35,7 +35,7 @@ try {
       if (!g.paused) g.action('pause');
       g.traffic.setEnabled(false);
       g.graphics.setMode('balanced'); g.graphics.setDensity(1);
-      g.weather.setMode('clear', { immediate: true });
+      g.setSky('clear');
       const edges = g.nav.edges.filter(e => e.kind !== 'path' && e.length > 65);
       const middle = e => g.nav.pose(e, e.length / 2, 1, e.profile.lane);
       const result = g.city.districts.map(d => {
@@ -164,14 +164,13 @@ try {
       await page.evaluate(p => {
         const g = window.__citydriver, v = g.vehicle;
         g.graphics.setMode(p.quality ?? 'balanced'); g.graphics.setDensity(1);
-        g.weather.setMode(p.weather ?? 'clear', { immediate: true });
+
         v.s = p.s; v.u = p.u; v.heading = p.heading; v.speed = 0;
         v.wheelSpin = 0; v.bodyPitch = 0; v.bodyRoll = 0; v.steer = 0;
         v.update(0, {});
         g.world.update(v.s, v.u);
         while (g.world.pending.length || g.world.distantPending.length) g.world.update(v.s, v.u); g.world.far.buildAll(); g.world.update(v.s, v.u);
-        g.weather.update(0, v, g.world.origin); g.rendering.setWeather(g.weather.state, 0);
-        g.world.setWetness(g.weather.state.wetness); g.world.setWindowGlow(g.weather.state.windowGlow); v.setLights(g.weather.state.lightLevel);
+        g.setSky(...(p.weather === 'night' ? ['clear', 22.5] : ['clear']));
         g.rendering.setView({ 2: 'third', 3: 'first' }[p.view] ?? p.view); g.rendering.snap(); v.render(0, g.world.origin);
         g.rendering.update(v.car, 1, g.world.origin);
         g.world.animate(0, 0, g.rendering.camera);
@@ -205,7 +204,7 @@ try {
       g.world.update(v.s, v.u);
       while (g.world.pending.length || g.world.distantPending.length) g.world.update(v.s, v.u); g.world.far.buildAll(); g.world.update(v.s, v.u);
       g.rendering.setView('third'); g.rendering.snap();
-      g.weather.setMode('clear', { immediate: true });
+      g.setSky('clear');
       g.traffic.setEnabled(true, g.vehicle);
       if (g.paused) g.action('pause');
     }, poses[0]);

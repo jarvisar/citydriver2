@@ -231,6 +231,10 @@ test('the director places the city\'s life by where the car is and the hour', ()
   const night = listen({ urban: .3, green: 1 }, { night: 1 });
   assert.ok(night.filter(e => e.buffer === 'cricket').length > 100 && birdsong(night).length === 0);
   assert.equal(listen({ urban: .3, green: 1 }, { night: 1, rain: .5 }).filter(e => e.buffer === 'cricket').length, 0);
+  assert.ok(birdsong(listen({ urban: .3, green: 1 }, { night: .6, dawn: 1 })).length > birdsong(park).length * 1.5, 'the birds are loudest at dawn');
+  const low = events => events.filter(e => e.pool === 'horn' && e.frequency < 90);
+  assert.ok(low(listen({ water: 1, sea: 1 }, { mist: 1 }, 120)).length >= 4 && low(harbour).length === 0 && low(listen({ urban: 1 }, { mist: 1 })).length === 0, 'a foghorn, only off the harbor and only in fog');
+  assert.ok(listen({ urban: .5 }, { wind: 1 }).some(e => e.pool === 'weather'), 'a high wind gusts without rain');
   // Dry weather has no gusts, drips or thunder
   assert.ok(![...park, ...harbour, ...downtown].some(e => e.pool === 'weather' || (e.pool === 'ambience' && e.frequency !== undefined)));
 });
@@ -362,5 +366,6 @@ test('director is silent with the environment off and never catches up a backlog
   audio.mix.ambience = 1; director.update(audio, { motion: 0 }, 200, scene);
   const before = events.length;
   director.update(audio, { motion: 0 }, 10000, scene);
-  assert.ok(events.length - before <= 5, 'a suspended tab does not bring back every missed chirp');
+  // (one of each at most: two crickets, a lap of water and its slap, an owl's two calls)
+  assert.ok(events.length - before <= 6, 'a suspended tab does not bring back every missed chirp');
 });

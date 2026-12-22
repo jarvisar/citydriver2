@@ -37,21 +37,19 @@ try {
     });
   });
   await writeFile(`${out}/poses.json`, JSON.stringify(poses, null, 2));
-  for (const pose of poses) for (const weather of ['night', 'storm']) for (const quality of ['balanced', 'basic']) {
+  for (const pose of poses) for (const [weather, sky] of [['night', ['clear', 22.5]], ['storm', ['storm', 15]]]) for (const quality of ['balanced', 'basic']) {
     const name = `${pose.name}-${weather}-${quality}`;
-    await page.evaluate(({ pose, weather, quality }) => {
+    await page.evaluate(({ pose, sky, quality }) => {
       const g = window.__citydriver, v = g.vehicle;
       g.graphics.setMode(quality); g.graphics.setDensity(1);
-      g.weather.setMode(weather, { immediate: true });
       v.s = pose.s; v.u = pose.u; v.heading = pose.heading; v.speed = 0; v.update(0, {});
       v.wheelSpin = 0; v.bodyPitch = 0; v.bodyRoll = 0;
       g.world.update(v.s, v.u);
       while (g.world.pending.length || g.world.distantPending.length) g.world.update(v.s, v.u); g.world.far.buildAll(); g.world.update(v.s, v.u);
-      g.weather.update(0, v, g.world.origin); g.rendering.setWeather(g.weather.state, 0);
-      g.world.setWetness(g.weather.state.wetness); g.world.setWindowGlow(g.weather.state.windowGlow); v.setLights(g.weather.state.lightLevel);
+      g.setSky(...sky);
       g.rendering.setView(pose.name === 'old-town' ? 'first' : 'third'); g.rendering.snap(); v.render(0, g.world.origin);
       g.rendering.update(v.car, 1, g.world.origin); g.world.animate(0, 0, g.rendering.camera);
-    }, { pose, weather, quality });
+    }, { pose, sky, quality });
     await page.waitForTimeout(250);
     const result = await page.evaluate(async () => {
       const r = window.__citydriver.rendering, gl = r.renderer.getContext();

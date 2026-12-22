@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { stableShadowDepth } from './world/shadow-depth.js';
+import { PAINT_SURFACE } from './surface/shading.js';
 import { partsKit } from './helicopter.js';
 
 // The garage's plane: a small high-wing monoplane on big soft tires, the
@@ -285,7 +286,7 @@ export function createPlane(entry) {
   build(kit, faces);
   faces.finish();
   const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: .74, flatShading: true, ...extra });
-  const paint = mat(entry.paint), trim = mat('#ffffff', { vertexColors: true });
+  const paint = mat(entry.paint, { userData: { surface: PAINT_SURFACE } }), trim = mat('#ffffff', { vertexColors: true });
   const lamps = mat('#fff5cf', { emissive: '#e9cc84', emissiveIntensity: .2 }), beacon = mat('#8e2a22', { emissive: '#e8261a', emissiveIntensity: .35 });
   // A faint disc where the blades blur, only while the engine runs fast
   const discMaterial = new THREE.MeshBasicMaterial({ color: '#1f2a2c', transparent: true, opacity: 0, depthWrite: false, side: THREE.DoubleSide });

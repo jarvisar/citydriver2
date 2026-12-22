@@ -1,535 +1,259 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CityWeather, sampleCityWeather, weatherLightning, WEATHER_CYCLE, WEATHER_INTERVAL, WEATHER_PRESETS, WEATHER_START, WEATHER_TRANSITION } from '../src/world/city-weather.js';
+import { CityWeather, DARK, Forecast, PATTERNS, WEATHERS, WEATHER_TRANSITION, cityState, mixSky, roomsLit, stillState, strikeAt, weatherLightning } from '../src/world/city-weather.js';
+import { DAY_LENGTHS, DAY_SECONDS, NAMED_HOURS, START_HOUR, celestial, clockText, hourAt, partOfDay, secondsAt } from '../src/world/city-time.js';
+import { skyLook } from '../src/world/city-atmosphere.js';
+import { loadSky, saveSky } from '../src/sky-settings.js';
 import { cityAmbience } from '../src/audio/model.js';
-import { SkyClouds, DECK_JITTER, HAZE_SKY_WORLD, SKY_DEPTH, SKY_NEAR, SKY_ORDER, SKY_STENCIL, cloudDepth, deckThickness, hash12, lobeGeometry, skyDepth } from '../src/sky-clouds.js';
-import { HAZE_SKY, PlayerFog } from '../src/player-fog.js';
-import { WATER_LEVEL } from '../src/world/city-route.js';
 import { SoundDirector } from '../src/audio/director.js';
 
-test('new cities default to automatic weather, starting in golden hour before cycling', () => {
-  const weather = new CityWeather(new THREE.Scene());
-  assert.equal(weather.mode, 'auto');
-  assert.equal(weather.state.label, 'Golden hour');
-  weather.update(WEATHER_INTERVAL);
-  assert.equal(weather.state.id, WEATHER_CYCLE[1]);
-  weather.update(WEATHER_INTERVAL * (WEATHER_CYCLE.length - 1));
-  assert.equal(weather.state.id, 'night');
-  weather.update(WEATHER_INTERVAL * WEATHER_CYCLE.length);
-  assert.equal(weather.state.id, 'sunset');
+const colors = state => Object.entries(state).filter(([, value]) => value?.isColor);
+const store = saved => { const items = new Map(Object.entries(saved)); return { getItem: key => items.get(key) ?? null, setItem: (key, value) => items.set(key, String(value)), items }; };
+
+test('the clock goes round the day at an even turn, slower where the sun rises and sets', () => {
+  let last = hourAt(0), pace = null;
+  assert.equal(last, 0);
+  for (let s = .5; s < DAY_SECONDS; s += .5) {
+    const hour = hourAt(s), step = hour - last;
+    assert.ok(step > 0, `${s} s`);
+    // (its pace never changes in a step)
+    if (pace !== null) assert.ok(Math.abs(step - pace) < pace * .02, `pace at ${clockText(hour)}`);
+    pace = step; last = hour;
+  }
+  assert.ok(Math.abs(hourAt(DAY_SECONDS - 1e-6) - 24) < 1e-3 || hourAt(DAY_SECONDS - 1e-6) < 1e-3);
+  assert.ok(Math.abs(hourAt(DAY_SECONDS + 100) - hourAt(100)) < 1e-9);
+  for (let hour = 0; hour < 24; hour += .25) assert.ok(Math.abs(hourAt(secondsAt(hour)) - hour) < 1e-6, String(hour));
+  const seconds = (from, to) => secondsAt(to) - secondsAt(from);
+  assert.ok(seconds(17, 19) / 2 > seconds(11, 13) / 2 * 1.4, 'the golden hour lasts longer than noon');
+  assert.equal(clockText(0), '12:00 AM'); assert.equal(clockText(12.5), '12:30 PM'); assert.equal(clockText(17), '5:00 PM'); assert.equal(clockText(23.999), '11:59 PM');
+  assert.equal(partOfDay(START_HOUR), 'Golden hour'); assert.equal(partOfDay(18), 'Golden hour'); assert.equal(partOfDay(2), 'Night'); assert.equal(partOfDay(23), 'Night');
+  assert.deepEqual(NAMED_HOURS, [...NAMED_HOURS].sort((a, b) => a - b));
+});
+
+test('the sun rises in the east, stands in the south and sets in the west, and the moon keeps the night', () => {
+  const at = (hour, day = 0) => celestial(hour, day, {});
+  assert.ok(at(6.3).sun.x > .9 && at(18.9).sun.x < -.9, 'east is x, and it sets opposite');
+  assert.ok(at(12.6).sun.z > .3 && at(12.6).sunHeight > 55 && at(0.6).sunHeight < -30);
+  let last = at(0);
+  for (let hour = 0; hour < 24; hour += .05) {
+    const now = at(hour);
+    for (const body of ['sun', 'moon']) {
+      assert.ok(Math.abs(now[body].length() - 1) < 1e-9);
+      assert.ok(now[body].angleTo(last[body]) < .03, `${body} at ${clockText(hour)}`);
+    }
+    // (the moon is well up whenever the light is its own)
+    if (now.sunHeight < DARK) assert.ok(now.moonHeight > 18, `moon ${now.moonHeight.toFixed(1)} at ${clockText(hour)}`);
+    // (never near straight up, where its face has no way round)
+    assert.ok(now.moon.y < .95);
+    last = now;
+  }
+  // A night has one phase, from dusk to dawn, never a new moon, and the next night another
+  assert.equal(at(22, 3).phase, at(4, 4).phase); assert.notEqual(at(22, 3).phase, at(22, 4).phase);
+  for (let day = 0; day < 20; day++) assert.ok(at(22, day).phase > .2 && at(22, day).phase < .8);
+});
+
+test('the light never jumps, whatever the hour: colors, strengths and the change from sun to moon', () => {
+  for (const kind of Object.keys(WEATHERS)) {
+    let last = null;
+    // (a game second is about a sixtieth of an hour)
+    for (let s = 0; s <= DAY_SECONDS; s++) {
+      const hour = hourAt(s), state = cityState(WEATHERS[kind], hour, 0, {});
+      for (const [key, value] of Object.entries(state)) if (typeof value === 'number') assert.ok(Number.isFinite(value), `${kind} ${key}`);
+      if (last) {
+        for (const [key, color] of colors(state)) if (key !== 'lightColor') assert.ok(Math.max(Math.abs(color.r - last[key].r), Math.abs(color.g - last[key].g), Math.abs(color.b - last[key].b)) < .03, `${kind} ${key} at ${clockText(hour)}`);
+        for (const key of ['skyLight', 'exposure', 'stars', 'lamps', 'headlights', 'windowGlow', 'rooms', 'shadow', 'sunDisc', 'moonDisc', 'lightIntensity']) assert.ok(Math.abs(state[key] - last[key]) < (key === 'shadow' || key === 'sunDisc' ? .1 : .06), `${kind} ${key} at ${clockText(hour)}: ${last[key]} to ${state[key]}`);
+        // The one light only jumps to the other body with no strength, and casts no shadow then
+        if (state.lightDirection.angleTo(last.lightDirection) > .05) { assert.ok(state.lightIntensity < .01 && last.lightIntensity < .01, `${kind} changes hands at ${clockText(hour)}`); assert.ok(state.shadow < .01 && last.shadow < .01); }
+      }
+      assert.ok(Math.abs(state.lightDirection.length() - 1) < 1e-9 && state.lightDirection.y > .17, 'no endless shadows');
+      last = { ...state, lightDirection: state.lightDirection.clone() }; for (const [key, color] of colors(state)) last[key] = color.clone();
+    }
+  }
+});
+
+test('days, dusks and nights are each their own light', () => {
+  const noon = stillState('clear', 12.6), gold = stillState('clear', 18), dusk = stillState('clear', 19.5), night = stillState('clear', 23), dawn = stillState('clear', 6.4);
+  const warm = color => color.r - color.b;
+  assert.ok(warm(gold.lightColor) > warm(noon.lightColor) + .2 && warm(gold.horizon) > .2 && warm(noon.horizon) < 0);
+  assert.ok(warm(dusk.horizon) > 0 && warm(dusk.zenith) < 0, 'a warm horizon under a blue sky');
+  assert.ok(warm(dawn.horizon) < warm(stillState('clear', 18.7).horizon), 'a sunrise is cooler than a sunset');
+  assert.ok(warm(night.lightColor) < 0 && night.lightIntensity > .3, 'moonlight');
+  assert.ok(noon.lamps === 0 && noon.headlights === 0 && noon.windowGlow === 0 && noon.stars === 0);
+  assert.ok(night.lamps === 1 && night.headlights === 1 && night.windowGlow === 1 && night.stars === 1 && night.night === 1);
+  // Lamps come on early under a storm, and cars' lamps in rain and fog
+  assert.ok(stillState('storm', 13).lamps > .8 && stillState('rain', 13).lamps === 0 && stillState('rain', 13).headlights > .5 && stillState('fog', 10).headlights > .5);
+  assert.ok(stillState('overcast', 19).lamps > stillState('clear', 19).lamps);
+  // Only an open sky shows the sun, the moon and the stars
+  for (const [kind, sky] of Object.entries(WEATHERS)) {
+    const day = stillState(kind, 13), dark = stillState(kind, 23);
+    assert.equal(day.sunDisc > .9, sky.closure < .5, kind); assert.equal(day.moonDisc, 0); assert.equal(dark.sunDisc, 0);
+    if (sky.closure === 1) assert.ok(day.sunDisc === 0 && dark.moonDisc === 0 && dark.stars === 0, kind);
+    assert.ok(day.shadow <= 1 && (sky.closure < 1 || day.shadow < .5), 'soft shadows under a deck');
+  }
+});
+
+test('rooms light up through the evening and go dark through the night', () => {
+  for (let hour = 16; hour < 20; hour += .1) assert.ok(roomsLit(hour + .1) >= roomsLit(hour));
+  assert.equal(roomsLit(21), 1); assert.ok(roomsLit(3.5) < .25 && roomsLit(6.5) > .5);
+  for (let hour = 0; hour < 24; hour += .02) assert.ok(Math.abs(roomsLit((hour + .02) % 24) - roomsLit(hour)) < .02, String(hour));
+});
+
+test('the sky\'s keys are met and never overshot', () => {
+  for (const rising of [0, 1]) for (const closure of [0, .5, 1]) for (let height = -45; height <= 63; height += .25) {
+    const look = skyLook(height, rising, closure);
+    for (const [key, color] of colors(look)) for (const channel of ['r', 'g', 'b']) assert.ok(color[channel] >= 0 && color[channel] <= 1, `${key} at ${height}`);
+    assert.ok(look.exposure > .6 && look.exposure < .9 && look.sunLight >= 0 && look.moonLight >= 0);
+  }
+  assert.equal(skyLook(63, 0, 0).horizon.getHexString(), skyLook(63, 1, 0).horizon.getHexString(), 'noon is noon from either side');
+});
+
+test('weather comes in spells that make sense, whatever the seed', () => {
+  const seen = new Set();
+  for (let seed = 1; seed <= 120; seed++) {
+    const forecast = new Forecast(seed * 7919), again = new Forecast(seed * 7919);
+    forecast.at(DAY_SECONDS * 2.5);
+    assert.equal(forecast.phases[0].kind, 'clear', 'a drive opens fair');
+    forecast.phases.forEach((phase, i) => {
+      seen.add(phase.kind);
+      const before = forecast.phases[i - 1], hour = hourAt(secondsAt(START_HOUR) + phase.start);
+      assert.ok(phase.end - phase.start > WEATHER_TRANSITION + 10, 'each holds a while');
+      if (!before) return;
+      assert.equal(phase.start, before.end); assert.notEqual(phase.kind, before.kind);
+      // Rain and snow come out of cloud, thunder out of a closed sky, and fog before the sun is well up
+      if (phase.kind === 'rain' || phase.kind === 'storm' || phase.kind === 'snow') assert.ok(['overcast', 'rain', 'storm'].includes(before.kind), `${before.kind} to ${phase.kind}`);
+      if (phase.kind === 'showers') assert.ok(['cloudy', 'rain', 'storm'].includes(before.kind));
+      if (phase.kind === 'fog') assert.ok(hour < 6.7, `fog at ${clockText(hour)}`);
+    });
+    // (asked in any order, it is the same)
+    for (const time of [900, 100, 2000, 400]) assert.deepEqual(again.at(time), forecast.at(time));
+  }
+  assert.deepEqual([...seen].sort(), Object.keys(WEATHERS).sort());
+  // The menu's outlook names the next two, before they begin
+  const forecast = new Forecast(5);
+  for (let time = 0; time < 5000; time += 13) {
+    const [next, after] = forecast.ahead(time), on = forecast.at(time);
+    assert.ok(next.time > time && after.time > next.time && next.kind !== after.kind);
+    assert.equal(next.kind, on.blend < .4 ? on.next : next.kind);
+  }
+  const weather = new CityWeather(new THREE.Scene(), { seed: 5 });
+  assert.match(weather.outlook, /^[A-Z][a-z ]+ about \d+:\d\d [AP]M, then [a-z ]+$/); weather.setDayLength(0); assert.match(weather.outlook, / next, then /); weather.setMode('rain'); assert.equal(weather.outlook, '');
+  weather.dispose();
+  for (const { steps } of Object.values(PATTERNS)) for (const [kind, least, most] of steps) assert.ok(WEATHERS[kind] && least <= most);
+});
+
+test('a change of weather happens in order: cloud, then the light, then rain, and rain stops before the sky opens', () => {
+  const { overcast, cloudy, rain, clear } = WEATHERS, at = (from, to, t) => mixSky(from, to, t, {});
+  assert.equal(at(cloudy, rain, .5).rain, 0); assert.ok(at(cloudy, rain, .5).deck > .6);
+  assert.equal(at(rain, clear, .5).rain, 0); assert.ok(at(rain, clear, .5).deck > .6);
+  for (const [from, to] of [[clear, rain], [rain, clear], [overcast, WEATHERS.snow], [WEATHERS.fog, clear]]) {
+    assert.deepEqual(at(from, to, 0), at(from, from, 0)); for (const [key, value] of Object.entries(at(from, to, 1))) assert.ok(Math.abs(value - to[key]) < 1e-9 * Math.max(1, Math.abs(to[key])), key);
+    let last = at(from, to, 0);
+    for (let t = 0; t <= 1.0001; t += .01) { const now = at(from, to, t); for (const key of Object.keys(now)) assert.ok(Math.abs(now[key] - last[key]) <= Math.abs(to[key] - from[key]) * .05 + 1e-9, key); last = now; }
+  }
+});
+
+test('streets stay wet after the rain and snow lies after it stops, at any frame rate', () => {
+  const run = hz => {
+    const weather = new CityWeather(new THREE.Scene(), { mode: 'clear', seed: 3 }), marks = [];
+    let time = 0;
+    const drive = seconds => { for (let i = 0; i < seconds * hz; i++) { time += 1 / hz; weather.update(time); } marks.push(weather.state.wetness, weather.state.snowCover); };
+    drive(5); weather.setMode('rain'); drive(12); drive(40); weather.setMode('clear'); drive(12); drive(60); drive(400); weather.setMode('snow'); drive(150); weather.setMode('clear'); drive(30); drive(700);
+    return marks;
+  };
+  const [dry, , starting, , soaked, , stopped, , drying, , dried, , , lying, , left, , gone] = run(60);
+  assert.equal(dry, 0); assert.ok(starting < .5, 'the first drops do not soak a street'); assert.ok(soaked > .9);
+  assert.ok(stopped > .8, 'still wet as the sun comes out'); assert.ok(drying < stopped - .15 && drying > .15); assert.ok(dried < .03);
+  assert.ok(lying > .9 && left > .7 && gone < .05);
+  const slow = run(20), fast = run(144);
+  run(60).forEach((mark, i) => assert.ok(Math.abs(slow[i] - mark) < .02 && Math.abs(fast[i] - mark) < .02, `mark ${i}`));
+});
+
+test('the clock can be set, slowed and stopped, and runs on from the hour it is', () => {
+  const weather = new CityWeather(new THREE.Scene(), { mode: 'clear', hour: 17 });
+  weather.update(10); assert.ok(weather.hour > 17 && weather.hour < 17.3);
+  weather.setHour(8, { immediate: true }); weather.update(10); assert.ok(Math.abs(weather.hour - 8) < 1e-3);
+  // (driving, the sun goes over the sky to it in a few seconds, forward)
+  weather.setHour(6); let last = weather.hour, turned = 0;
+  for (let t = 10; t <= 16; t += .1) { weather.update(t); const step = (weather.hour - last + 24) % 24; assert.ok(step < 3); turned += step; last = weather.hour; }
+  assert.ok(turned > 21 && turned < 23 && weather.hour > 6 && weather.hour < 6.3);
+  weather.setDayLength(0); const stopped = weather.hour;
+  weather.update(5000); assert.ok(Math.abs(weather.hour - stopped) < 1e-6);
+  weather.setDayLength(48); weather.update(5060);
+  const slow = weather.hour - stopped; weather.setDayLength(24); weather.setHour(stopped, { immediate: true }); weather.update(5120);
+  assert.ok(slow > 0 && Math.abs((weather.hour - stopped) / slow - 2) < .1, 'twice as long a day');
+  assert.equal(weather.setDayLength(7), false); assert.equal(weather.setHour(NaN), false);
+  // A game clock that goes back leaves the hour as it was
+  const hour = weather.hour; weather.update(3); assert.ok(Math.abs(weather.hour - hour) < 1e-6);
   weather.dispose();
 });
 
-test('lit rooms glow only as the light fails, and the sky clouds over with the weather', () => {
-  const glow = id => sampleCityWeather(0, id).windowGlow, value = (id, key) => sampleCityWeather(0, id)[key];
-  assert.equal(glow('clear'), 0);
-  assert.equal(glow('night'), 1);
-  assert.ok(glow('sunset') > glow('overcast') && glow('storm') > glow('rain') && glow('rain') > glow('clear'));
-  for (const id of Object.keys(WEATHER_PRESETS)) {
-    for (const key of ['cloudCover', 'cirrus', 'banks', 'deck', 'sunDisc', 'moon']) assert.ok(value(id, key) >= 0 && value(id, key) <= 1, `${id} ${key}`);
-    // (the deck is the sky's highest layer bar the streaks, above the cumulus' tops)
-    assert.ok(value(id, 'deckHeight') - value(id, 'deckRelief') > 400, `${id} deck height`);
-  }
-  // Rain, snow and storms close the sky over with the deck, and overcast nearly
-  assert.ok(value('rain', 'deck') === 1 && value('storm', 'deck') === 1 && value('snow', 'deck') > .9 && value('overcast', 'deck') > .8);
-  for (const id of ['clear', 'sunset', 'night']) assert.equal(value(id, 'deck'), 0, `${id} is open`);
-  // (fair weather still has a few cumulus, and the storm's are many)
-  assert.ok(value('clear', 'cloudCover') > .3 && value('storm', 'cloudCover') >= value('rain', 'cloudCover'));
-  // The sun's disc only shows in an open sky by day, the moon at night
-  for (const id of Object.keys(WEATHER_PRESETS)) {
-    assert.equal(value(id, 'sunDisc') > 0, id === 'clear' || id === 'sunset', `${id} sun`);
-    assert.equal(value(id, 'moon') > 0, id === 'night', `${id} moon`);
-  }
-});
-
-const blend = (a, b, t) => {
-  const from = sampleCityWeather(0, a), to = sampleCityWeather(0, b), state = sampleCityWeather(0, a);
-  for (const [key, value] of Object.entries(from)) {
-    if (typeof value === 'number') state[key] = value + (to[key] - value) * t;
-    else if (value?.isColor) state[key].copy(value).lerp(to[key], t);
-  }
-  return state;
-};
-
-test('the sky takes four draws and under 20k triangles in every weather and every change between them', () => {
-  const sky = new SkyClouds(new THREE.Scene()), camera = new THREE.PerspectiveCamera(50, 1.6, .1, 6000);
-  const ids = Object.keys(WEATHER_PRESETS);
-  let most = 0;
-  for (const a of ids) for (const b of ids) for (const t of [0, .25, .5, .75]) {
-    const state = blend(a, b, t);
-    sky.setWeather(state, state.background, 1);
-    sky.follow(camera);
-    const { draws, triangles } = sky.cost;
-    assert.ok(draws <= 4, `${a} to ${b}: ${draws} draws`);
-    assert.ok(triangles <= 20000, `${a} to ${b} at ${t}: ${triangles} triangles`);
-    most = Math.max(most, triangles);
-  }
-  assert.ok(most > 10000, 'a heavy sky has clouds to draw');
-  // An open sky draws no deck, and the stars are a draw only at night: the
-  // dome draws the sun and the moon
-  sky.setWeather(sampleCityWeather(0, 'clear'), new THREE.Color(), 1);
-  assert.equal(sky.deck.visible, false); assert.equal(sky.stars.visible, false);
-  assert.equal(sky.uniforms.starLight.value.x, 0, 'no stars by day');
-  sky.setWeather(sampleCityWeather(0, 'night'), new THREE.Color(), 1);
-  assert.equal(sky.stars.visible, true);
-  sky.setWeather(sampleCityWeather(0, 'rain'), new THREE.Color(), 1);
-  assert.equal(sky.deck.visible, true); assert.equal(sky.stars.visible, false);
-});
-
-test('the sun and the moon are the dome\'s, so they leave the view a pixel at a time', () => {
-  // (a point is thrown out whole when its middle leaves the view: as sprites
-  // 100 to 320 pixels across, half of each vanished at the screen's edge)
-  const sky = new SkyClouds(new THREE.Scene()), dome = sky.dome.material, stars = sky.stars.material;
-  assert.match(dome.fragmentShader, /float angle = length\(d - hazeSun\);/);
-  assert.match(dome.fragmentShader, /vec3 off = d - moonDirection;/);
-  // (upright in the world: a sprite turned with the head)
-  assert.match(dome.fragmentShader, /cross\(moonDirection, vec3\(0\.0, 1\.0, 0\.0\)\)/);
-  for (const name of ['skyLights', 'sunDisc', 'moonDirection', 'hazeSun']) assert.ok(dome.uniforms[name], name);
-  assert.doesNotMatch(stars.vertexShader, /skyLights|moonDirection|hazeSun/);
-  // Every point left is a star, sized by the view's height: 2 to 4.2 pixels at 720, twice that from 1440
-  const star = sky.stars.geometry.attributes.star;
-  for (let i = 0; i < star.count; i++) assert.ok(star.getY(i) >= 2 && star.getY(i) <= 4.2);
-  assert.match(stars.vertexShader, /star\.y \* clamp\(skyPixels \/ 720\.0, 1\.0, 2\.0\)/);
-  // The moon's direction is well off straight up, where its frame would have no way round
-  assert.ok(Math.abs(sky.uniforms.moonDirection.value.y) < .9);
-});
-
-test('the clouds reach the weather\'s cover at any frame rate', () => {
-  // (steps under .002 were turned away, and the easing took each from where
-  // the last was kept: at 240 Hz the cover stopped .12 short)
-  const background = new THREE.Color();
-  for (const hz of [30, 60, 120, 144, 240]) for (const [from, to] of [['clear', 'rain'], ['overcast', 'snow'], ['snow', 'rain'], ['overcast', 'storm'], ['storm', 'clear']]) {
-    const sky = new SkyClouds(new THREE.Scene()), target = sampleCityWeather(0, to), dt = 1 / hz, blend = 1 - Math.exp(-dt * 4);
-    sky.setWeather(sampleCityWeather(0, from), background, 1);
-    for (let frame = 0; frame < hz * 5; frame++) sky.setWeather(target, background, blend, dt);
-    for (const [key, name] of [['cover', 'cloudCover'], ['cirrus', 'cirrus'], ['banks', 'banks']]) {
-      assert.ok(Math.abs(sky[key] - (target[name] ?? 0)) < 1e-6 + Math.abs((sampleCityWeather(0, from)[name] ?? 0) - (target[name] ?? 0)) * Math.exp(-19), `${from} to ${to} at ${hz} Hz: ${name} ${sky[key]} for ${target[name]}`);
-    }
-    assert.deepEqual(sky.uniforms.skyCover.value.toArray().slice(0, 3), [sky.cover, sky.cirrus, sky.banks]);
-  }
-});
-
-test('the overcast deck keeps every face\'s diagonal as its grid moves, and turns no face over', () => {
-  const sky = new SkyClouds(new THREE.Scene()), camera = new THREE.PerspectiveCamera(50, 16 / 9, .5, 6000), rain = sampleCityWeather(0, 'rain');
-  // A face is split by its place in the grid, so the grid's place in the world keeps one parity
-  const cell = 450;
-  let moved = 0, last = null;
-  for (let step = 0; step < 4000; step++) {
-    rain.clock = step * .9;
-    camera.position.set(step * 31.7 - 9000, 30, 5000 - step * 17.3); camera.updateMatrixWorld();
-    sky.setWeather(rain, new THREE.Color(), 1); sky.follow(camera);
-    const { x, y, z, w } = sky.uniforms.deckGrid.value;
-    assert.equal((z + w) % 2, 0, `step ${step}: the grid at ${z}, ${w}`);
-    // (the eye stays within a cell of its origin)
-    assert.ok(x <= cell && x > -cell && y <= 0 && y > -cell, `${x}, ${y}`);
-    if (last !== null && last !== `${z},${w}`) moved++;
-    last = `${z},${w}`;
-  }
-  assert.ok(moved > 100, `the grid moved ${moved} times`);
-  // No corner moves far enough to turn a face over (under a quarter of a cell each way)
-  assert.ok(DECK_JITTER < .5);
-  assert.match(sky.deck.material.vertexShader, new RegExp(`jitter \\* ${DECK_JITTER}\\)`));
-  const corner = (i, j) => [i + (hash12(i + 17, j + 17) - .5) * DECK_JITTER, j + (hash12(i + 41, j + 41) - .5) * DECK_JITTER];
-  const area = (a, b, c) => (b[0] - a[0]) * (c[1] - a[1]) - (b[1] - a[1]) * (c[0] - a[0]);
-  let least = Infinity;
-  for (let i = 0; i < 256; i++) for (let j = 0; j < 256; j++) {
-    const quad = [corner(i, j), corner(i + 1, j), corner(i + 1, j + 1), corner(i, j + 1)];
-    for (const [a, b, c] of [[0, 1, 2], [0, 2, 3], [0, 1, 3], [1, 2, 3]]) least = Math.min(least, area(quad[a], quad[b], quad[c]));
-  }
-  assert.ok(least > 0, `the flattest face keeps ${least.toFixed(3)} of its area`);
-  // The bolt is thrown out whole between flashes, before its path is ever set
-  assert.match(sky.deck.material.vertexShader, /if \(skyFlash\.w < 0\.03\) \{ gl_Position = vec4\(0\.0, 0\.0, 2\.0, 1\.0\);/);
-});
-
-test('the sky draws after the city and never in front of it, and weather never changes its programs', () => {
-  const sky = new SkyClouds(new THREE.Scene()), parts = [sky.mesh, sky.deck, sky.dome, sky.stars];
-  for (const part of parts) {
-    // (after the city's opaque meshes, whose render orders are -2 to 2, before anything transparent)
-    assert.ok(part.renderOrder >= SKY_ORDER && SKY_ORDER > 2);
-    assert.equal(part.material.transparent, false);
-    assert.equal(part.material.depthTest, true);
-    assert.equal(part.frustumCulled, false);
-    assert.equal(part.userData.ambientOcclusion, false);
-  }
-  assert.equal(sky.dome.material.depthWrite, false); assert.equal(sky.stars.material.depthWrite, false);
-  // Nearer first: the clouds hide the deck, and both hide the dome and the stars
-  assert.ok(sky.mesh.renderOrder < sky.deck.renderOrder && sky.deck.renderOrder < sky.dome.renderOrder && sky.dome.renderOrder < sky.stars.renderOrder);
-  const versions = parts.map(part => part.material.version);
-  for (const id of Object.keys(WEATHER_PRESETS)) sky.setWeather(sampleCityWeather(0, id), new THREE.Color(), 1);
-  assert.deepEqual(parts.map(part => part.material.version), versions);
-  // Its depths are all at the back of the range, ordered layer by layer
-  // (three steps apart: a depth can round a step either way, and the dome draws last)
-  assert.ok(SKY_DEPTH.dome + 3 <= SKY_DEPTH.cirrus && SKY_DEPTH.cirrus + 3 <= SKY_DEPTH.banks && SKY_DEPTH.banks + 3 + 3 <= SKY_DEPTH.deck && SKY_DEPTH.deck + 3 <= SKY_DEPTH.cumulus);
-  assert.ok(cloudDepth(700) > cloudDepth(3000) && cloudDepth(3000) > cloudDepth(9000) && cloudDepth(1e6) >= SKY_DEPTH.cumulus);
-  assert.ok(skyDepth(cloudDepth(0) + SKY_DEPTH.base) > 1 - 2 ** -13 && skyDepth(SKY_DEPTH.dome) < 1);
-  // A cloud never draws over a building nearer than 90% of the far plane
-  // (whatever is further is hazed nearly to the sky's own color): the
-  // tallest tower (120 m) only reaches up to a cloud's base so far off
-  const ndc = (distance, near, far) => (far + near) / (far - near) - 2 * far * near / ((far - near) * distance);
-  for (const near of [.1, .5]) for (const far of [500, 1000, 2000, 4000, 6000]) for (const eye of [26, 70]) {
-    for (let distance = 700; distance <= 10000; distance += 100) {
-      const rise = 720 - eye;
-      if (rise >= distance) continue;
-      const elevation = Math.asin(rise / distance), tower = Math.min(.9 * far, (24 + 120 - eye) / Math.tan(elevation));
-      if (tower <= near) continue;
-      assert.ok(ndc(tower, near, far) < skyDepth(cloudDepth(distance) + SKY_DEPTH.base), `near ${near}, far ${far}: a cloud ${distance} m off over a tower ${tower.toFixed(0)} m off`);
-    }
-  }
-});
-
-test('where the sky shows the clouds have the depth buffer to themselves, between a mask and a reset', () => {
-  const sky = new SkyClouds(new THREE.Scene()), camera = new THREE.PerspectiveCamera(50, 16 / 9, .5, 6000);
-  camera.updateMatrixWorld();
-  sky.setWeather(sampleCityWeather(0, 'clear'), new THREE.Color(), 1);
-  sky.follow(camera);
-  // (in this order: the mask, the clouds and the deck, the dome and the stars, the reset)
-  const order = [sky.mask, sky.mesh, sky.deck, sky.dome, sky.stars, sky.reset].map(part => part.renderOrder);
-  assert.deepEqual(order, [0, 1, 2, 3, 4, 5].map(i => SKY_ORDER + i));
-  for (const pass of [sky.mask, sky.reset]) {
-    assert.ok(pass.visible && pass.material.colorWrite === false && pass.userData.ambientOcclusion === false && !pass.frustumCulled && !pass.castShadow);
-    assert.deepEqual([pass.material.stencilRef, pass.material.stencilWriteMask, pass.material.stencilFuncMask], [SKY_STENCIL, SKY_STENCIL, SKY_STENCIL]);
-  }
-  // The mask marks whatever is still clear of the city and writes no depth; the reset clears the depth and the mark where it was made
-  const { mask, reset } = sky;
-  assert.ok(mask.material.depthTest && !mask.material.depthWrite && mask.material.depthFunc === THREE.LessEqualDepth && mask.material.stencilFunc === THREE.AlwaysStencilFunc && mask.material.stencilZPass === THREE.ReplaceStencilOp);
-  assert.ok(reset.material.depthWrite && reset.material.depthFunc === THREE.AlwaysDepth && reset.material.stencilFunc === THREE.EqualStencilFunc && reset.material.stencilZPass === THREE.ZeroStencilOp);
-  assert.ok(mask.material.uniforms.passDepth.value < 1 && reset.material.uniforms.passDepth.value === 1);
-  assert.equal(mask.material.vertexShader, reset.material.vertexShader, 'one program for both');
-  // A render into something with a stencil buffer: the clouds at their own depths, only where marked
-  const renderer = (target, stencil) => ({ getRenderTarget: () => target, getContext: () => ({ getContextAttributes: () => ({ stencil }) }) });
-  mask.onBeforeRender(renderer(null, true));
-  assert.ok(sky.ownDepth && sky.uniforms.skyOwnDepth.value === 1 && sky.passes.drawRange.count === Infinity);
-  for (const { material } of [sky.mesh, sky.deck]) {
-    assert.ok(material.stencilWrite && material.stencilFunc === THREE.EqualStencilFunc && material.depthWrite && material.depthTest);
-    assert.deepEqual([material.stencilRef, material.stencilFuncMask, material.stencilWriteMask], [SKY_STENCIL, SKY_STENCIL, 0]);
-    assert.match(material.vertexShader, /skyOwnDepth > 0\.5 \? position\.w - 20\.0 \/ far :/);
-  }
-  assert.equal(sky.cost.draws, 4, 'the mask, the clouds, the dome and the reset');
-  // Into a target without one, the far end of the city's depth as before, and neither pass draws
-  mask.onBeforeRender(renderer({ stencilBuffer: false }, true));
-  assert.ok(!sky.ownDepth && sky.uniforms.skyOwnDepth.value === 0 && !sky.mesh.material.stencilWrite && !sky.deck.material.stencilWrite && sky.passes.drawRange.count < 0);
-  assert.equal(sky.cost.draws, 2);
-  mask.onBeforeRender(renderer({ stencilBuffer: true }, true));
-  assert.ok(sky.ownDepth);
-  const refused = new SkyClouds(new THREE.Scene());
-  refused.mask.onBeforeRender(renderer(null, false));
-  assert.ok(!refused.ownDepth && refused.passes.drawRange.count < 0);
-  // Its own depths (NDC, as the shader's): nearer is less, everything in front of the dome, a step
-  // of 24 bits a few millimeters overhead and under a meter at 10 km (it was 4 m and 170 m)
-  const own = distance => 1 - 2 * SKY_NEAR / distance, step = distance => distance ** 2 * 2 ** -23 / (2 * SKY_NEAR);
-  assert.ok(own(600) < own(3000) && own(3000) < own(60000) && own(60000) < skyDepth(SKY_DEPTH.dome) && own(SKY_NEAR * 2) >= 0);
-  assert.ok(step(700) < .005 && step(10000) < 1);
-  // Without clouds there is nothing to mask
-  for (const id of ['clear', 'rain']) {
-    sky.setWeather({ ...sampleCityWeather(0, id), cloudCover: 0, cirrus: 0, banks: 0, deck: 0 }, new THREE.Color(), 1);
-    sky.follow(camera);
-  }
-  assert.ok(!sky.mesh.visible && !sky.deck.visible && !mask.visible && !reset.visible);
-});
-
-test('the sky is drawn round any lens but not over the overhead views', () => {
-  const sky = new SkyClouds(new THREE.Scene());
-  sky.follow(new THREE.PerspectiveCamera());
-  assert.equal(sky.group.visible, true);
-  sky.follow(new THREE.OrthographicCamera());
-  assert.equal(sky.group.visible, false, 'no sky over the overhead map');
-  assert.equal(sky.cost.draws, 0);
-  // (a headset's pair of eyes draws it, whatever the lens it reports)
-  sky.follow(new THREE.OrthographicCamera(), 0, true);
-  assert.equal(sky.group.visible, true);
-  // Everything is shown for compiling behind the loading screen, then put back
-  sky.setWeather(sampleCityWeather(0, 'rain'), new THREE.Color(), 1);
-  const count = sky.mesh.geometry.instanceCount, restore = sky.reveal();
-  for (const part of [sky.group, sky.mesh, sky.deck, sky.dome, sky.stars]) assert.equal(part.visible, true);
-  restore();
-  assert.equal(sky.deck.visible, true); assert.equal(sky.stars.visible, false); assert.equal(sky.mesh.geometry.instanceCount, count);
-});
-
-test('the clouds are where the world has them: they pass as the car drives and drift only with the clock', () => {
-  const sky = new SkyClouds(new THREE.Scene()), camera = new THREE.PerspectiveCamera(50, 1.6, .1, 6000);
-  const state = sampleCityWeather(0, 'sunset');
-  state.clock = 400;
-  sky.setWeather(state, state.background, 1);
-  const look = (u, s, origin = 0) => { camera.position.set(u, 30, origin - s); camera.updateMatrixWorld(); sky.follow(camera, origin); };
-  const centres = () => Array.from({ length: sky.mesh.geometry.instanceCount }, (_, i) => sky.centreOf(i));
-  look(100, -200);
-  const before = centres();
-  assert.ok(before.length > 100);
-  // Driving 500 m east and 300 m south (and with the world's origin elsewhere)
-  look(600, -500, 1024);
-  const after = centres();
-  let moved = 0;
-  before.forEach((was, i) => {
-    const now = after[i];
-    if (Math.abs(now.u - was.u) > 2000 || Math.abs(now.s - was.s) > 2000) return; // (wrapped round)
-    assert.ok(Math.abs(now.u - (was.u - 500)) < 1e-6 && Math.abs(now.s - (was.s + 300)) < 1e-6, `cloud ${i} rode with the car`);
-    moved++;
-  });
-  assert.ok(moved > before.length * .8);
-  // The clock moves them on with the wind, and the same clock puts them back
-  state.clock = 410; sky.setWeather(state, state.background, .1, 1 / 60); look(600, -500, 1024);
-  const drifted = centres();
-  const cumulus = after.findIndex((centre, i) => centre.kind === 0 && Math.abs(centre.u) < 4000 && Math.abs(centre.s) < 4000 && drifted[i]);
-  assert.ok(Math.abs(drifted[cumulus].u - after[cumulus].u - 90) < 1e-6 && Math.abs(drifted[cumulus].s - after[cumulus].s - 40) < 1e-6);
-  // Paused: the clock stands, and so does the sky
-  const uniforms = JSON.stringify(sky.uniforms);
-  sky.setWeather(state, state.background, 0, 0); look(600, -500, 1024);
-  assert.equal(JSON.stringify(sky.uniforms), uniforms);
-  // Frame by frame or at once, the sky is the same
-  const other = new SkyClouds(new THREE.Scene());
-  for (let t = 0; t <= 410; t += 5) { state.clock = t; other.setWeather(state, state.background, 1, 5); }
-  look(600, -500, 1024); other.follow(camera, 1024);
-  assert.equal(JSON.stringify(other.uniforms), JSON.stringify(sky.uniforms));
-  // The banks keep to the horizon, 12 to 23 km from the island
-  for (const centre of after.filter(centre => centre.kind === 2)) {
-    const off = Math.hypot(centre.u + 600, centre.s - 500);
-    assert.ok(off > 11900 && off < 23100, `a bank ${off.toFixed(0)} m off`);
-  }
-});
-
-test('the overcast deck closes the share of the sky its cover asks for', () => {
-  const sky = new SkyClouds(new THREE.Scene());
-  for (const cover of [.3, .6, .88, .97]) {
-    const threshold = sky.deckThreshold(cover);
-    let shown = 0, count = 0;
-    // (elsewhere on its lattice than the calibration looked)
-    for (let i = 0; i < 90; i++) for (let j = 0; j < 90; j++) { count++; if (deckThickness(500 + i * 3, 200 + j * 4) >= threshold) shown++; }
-    assert.ok(Math.abs(shown / count - cover) < .06, `cover ${cover} shows ${(shown / count).toFixed(2)}`);
-  }
-  assert.equal(sky.deckThreshold(1), -1);
-  assert.ok(sky.deckThreshold(0) > 1);
-  // (and its pattern is the shader's own hash, the same each time)
-  assert.equal(hash12(3, 7), hash12(3, 7));
-  assert.ok(hash12(3, 7) >= 0 && hash12(3, 7) < 1 && hash12(3, 7) !== hash12(7, 3));
-});
-
-test('stars come out only at night, above the haze, and twinkle only with motion allowed', () => {
-  for (const id of Object.keys(WEATHER_PRESETS)) assert.equal(sampleCityWeather(0, id).stars, id === 'night' ? 1 : 0, `${id} stars`);
-  const sky = new SkyClouds(new THREE.Scene()), still = new SkyClouds(new THREE.Scene(), null, { reducedMotion: true });
-  sky.setWeather(sampleCityWeather(0, 'clear'), new THREE.Color());
-  assert.equal(sky.uniforms.starLight.value.x, 0);
-  // (the sun's disc is out instead, in the dome's draw)
-  assert.equal(sky.uniforms.skyLights.value.x, 1); assert.equal(sky.uniforms.skyLights.value.y, 0);
-  assert.equal(sky.stars.visible, false);
-  const night = sampleCityWeather(0, 'night');
-  night.clock = 120;
-  sky.setWeather(night, new THREE.Color(), 1); still.setWeather(night, new THREE.Color(), 1);
-  assert.equal(sky.stars.visible, true);
-  assert.deepEqual(sky.uniforms.starLight.value.toArray(), [1, 120, .5]);
-  assert.equal(sky.uniforms.skyLights.value.x, 0); assert.equal(sky.uniforms.skyLights.value.y, 1);
-  assert.equal(still.uniforms.starLight.value.z, 0, 'no twinkle with reduced motion');
-  const points = sky.stars.geometry.attributes.position;
-  for (let i = 0; i < points.count; i++) {
-    assert.ok(points.getY(i) > Math.sin(THREE.MathUtils.degToRad(6)) - 1e-6);
-    assert.ok(Math.abs(Math.hypot(points.getX(i), points.getY(i), points.getZ(i)) - 1) < 1e-6, 'a direction, drawn round the eye');
-  }
-});
-
-test('lightning strikes off the island while it flashes, one place a strike', () => {
-  const sky = new SkyClouds(new THREE.Scene()), camera = new THREE.PerspectiveCamera(), storm = sampleCityWeather(0, 'storm');
-  camera.position.set(200, 30, -100); camera.updateMatrixWorld();
-  storm.clock = 8.4; storm.flash = weatherLightning(8.4, 1);
-  sky.setWeather(storm, storm.background, 1);
-  sky.follow(camera);
-  const flash = sky.uniforms.skyFlash.value.clone(), path = sky.uniforms.boltPath.value.map(point => point.clone());
-  assert.ok(flash.w > .5);
-  const strike = Math.hypot(flash.x + 200, flash.z - 100);
-  assert.ok(strike > 2100 && strike < 4500, `struck ${strike.toFixed(0)} m from the island's middle`);
-  assert.equal(path[0].y, 0);
-  assert.ok(Math.abs(path.at(-1).y - (storm.deckHeight - WATER_LEVEL)) < 1e-6, 'from the ground up to the deck');
-  // (the second pulse of the same strike is in the same place; the next strike elsewhere)
-  storm.clock = 8.78; storm.flash = weatherLightning(8.78, 1);
-  sky.setWeather(storm, storm.background, 1); sky.follow(camera);
-  assert.deepEqual(sky.uniforms.skyFlash.value.toArray().slice(0, 3), flash.toArray().slice(0, 3));
-  storm.clock = 37.4; storm.flash = weatherLightning(37.4, 1);
-  sky.setWeather(storm, storm.background, 1); sky.follow(camera);
-  assert.notDeepEqual(sky.uniforms.skyFlash.value.toArray().slice(0, 3), flash.toArray().slice(0, 3));
-  // No flash, no bolt and no light in the clouds
-  storm.flash = 0; sky.setWeather(storm, storm.background, 1);
-  assert.equal(sky.uniforms.skyFlash.value.w, 0); assert.equal(sky.uniforms.skyLights.value.z, 0);
-});
-
-test('the dome works out the haze\'s own sky, in world space', () => {
-  // (the same sum, only its two view-space inputs taken in world space)
-  assert.ok(!HAZE_SKY_WORLD.includes('viewMatrix'));
-  assert.equal(HAZE_SKY_WORLD.replace('hazeSkyWorld(', 'hazeSky(').replace('direction.y', 'dot(direction, viewMatrix[1].xyz)').replace('dot(direction, sun)', 'dot(direction, (viewMatrix * vec4(sun, 0.0)).xyz)'), HAZE_SKY);
-});
-
-test('every lobe of cloud is a closed low-poly bun on a shallow base', () => {
-  const { positions, normals } = lobeGeometry(), faces = positions.length / 9;
-  assert.equal(faces, 42);
-  for (let f = 0; f < faces; f++) {
-    const at = [0, 1, 2].map(n => new THREE.Vector3().fromArray(positions, f * 9 + n * 3)), normal = new THREE.Vector3().fromArray(normals, f * 9);
-    const middle = at[0].clone().add(at[1]).add(at[2]).divideScalar(3);
-    assert.ok(normal.dot(middle.sub(new THREE.Vector3(0, .45, 0))) > 0, 'faces outward');
-    for (const p of at) assert.ok(p.y >= -.1 - 1e-6 && p.y <= 1 + 1e-6 && Math.hypot(p.x, p.z) <= 1.07);
-  }
-});
-
-test('an explicitly selected golden hour stays fixed', () => {
-  const weather = new CityWeather(new THREE.Scene(), { mode: 'sunset' });
-  weather.update(WEATHER_INTERVAL * 12);
-  assert.equal(weather.state.id, 'sunset');
+test('a weather picked while driving comes on over some seconds, and at once while paused', () => {
+  const weather = new CityWeather(new THREE.Scene(), { mode: 'clear' });
+  weather.update(20); assert.equal(weather.setMode('storm'), true);
+  weather.update(24); assert.ok(weather.state.deck > .1 && weather.state.deck < 1 && weather.state.rain === 0);
+  const deck = weather.state.deck; weather.setMode('clear'); weather.update(24); assert.ok(Math.abs(weather.state.deck - deck) < 1e-9, 'interrupted, it goes back from where it is');
+  weather.update(40); assert.equal(weather.state.deck, 0);
+  weather.setMode('rain', { immediate: true }); weather.update(40); assert.equal(weather.state.rain, WEATHERS.rain.rain); assert.equal(weather.state.wetness, 1);
+  assert.equal(weather.setMode('invalid'), false); assert.equal(weather.mode, 'rain'); assert.equal(weather.state.label, 'Rain');
+  weather.setMode('auto', { immediate: true }); weather.update(3000);
+  assert.equal(weather.state.id, weather.on.blend >= .5 ? weather.on.next : weather.on.kind);
   weather.dispose();
 });
 
-test('automatic weather covers every condition, repeats, and stays continuous at phase boundaries', () => {
-  // Street lamps and headlights are on only at night and in a thunderstorm.
-  for (const id of Object.keys(WEATHER_PRESETS)) {
-    const level = sampleCityWeather(0, id).lightLevel;
-    if (id === 'night' || id === 'storm') assert.ok(level >= .8, `${id} turns the lights on`);
-    else assert.equal(level, 0, `${id} is daylight`);
-  }
-  const period = WEATHER_CYCLE.length * WEATHER_INTERVAL;
-  assert.equal(WEATHER_CYCLE[0], 'sunset');
-  assert.equal(WEATHER_CYCLE.at(-1), 'night');
-  assert.deepEqual(WEATHER_CYCLE.slice(1, -1).sort(), ['clear', 'clear', 'overcast', 'rain', 'snow', 'storm']);
-  assert.deepEqual(new Set(WEATHER_CYCLE), new Set(Object.keys(WEATHER_PRESETS)));
-  // (the opening golden hour is half as long; every later phase is full length)
-  assert.equal(sampleCityWeather(WEATHER_INTERVAL - WEATHER_START - WEATHER_TRANSITION - .001).id, 'sunset');
-  assert.equal(sampleCityWeather(WEATHER_INTERVAL - WEATHER_START).id, WEATHER_CYCLE[1]);
-  for (let phase = 1; phase <= WEATHER_CYCLE.length; phase++) {
-    const start = phase * WEATHER_INTERVAL - WEATHER_START;
-    assert.equal(sampleCityWeather(start).id, WEATHER_CYCLE[phase % WEATHER_CYCLE.length]);
-    assert.deepEqual(sampleCityWeather(start + 11), sampleCityWeather(start + 11 + period));
-    const before = sampleCityWeather(start + WEATHER_INTERVAL - .001);
-    const after = sampleCityWeather(start + WEATHER_INTERVAL + .001);
-    for (const field of ['rain', 'snow', 'wetness', 'lightLevel', 'exposure', 'fogNear', 'sunY']) {
-      assert.ok(Math.abs(before[field] - after[field]) < .00001, `${field} jumps between weather phases`);
-    }
-    for (const channel of ['r', 'g', 'b']) assert.ok(Math.abs(before.background[channel] - after.background[channel]) < .00001);
-  }
-});
-
-test('the clock makes weather independent of frame delivery and leaves paused rain still', () => {
-  const first = new CityWeather(new THREE.Scene(), { mode: 'auto' });
-  const second = new CityWeather(new THREE.Scene(), { mode: 'auto' });
-  const car = { u: 500, s: -320, car: { position: { y: 24 } } };
-  const rainTime = WEATHER_INTERVAL * WEATHER_CYCLE.indexOf('rain');
-  for (let tick = 0; tick <= rainTime * 2; tick++) first.update(tick / 2, car, -1024);
-  second.update(rainTime, car, -1024);
-  assert.deepEqual(first.state, second.state);
-  assert.ok(first.state.rain > 0);
-  const drops = first.rainfall.geometry.attributes.position.array.slice();
-  const sky = first.state.background.clone();
-  first.update(rainTime, car, -1024);
-  assert.deepEqual(first.rainfall.geometry.attributes.position.array, drops);
-  assert.deepEqual(first.state.background, sky);
+test('the same clock gives the same sky, and a paused one stands still', () => {
+  const first = new CityWeather(new THREE.Scene(), { seed: 11 }), second = new CityWeather(new THREE.Scene(), { seed: 11 });
+  const rain = (first.forecast.at(6000), first.forecast.phases.find(phase => phase.kind === 'rain')), car = { u: 500, s: -320, car: { position: { y: 24 } } }, time = rain.end - WEATHER_TRANSITION - 1;
+  for (let t = 0; t < time; t += .5) first.update(t, car, -1024);
+  first.update(time, car, -1024); second.update(time, car, -1024);
+  // (wetness follows the weather in its own time, see above)
+  for (const [key, value] of Object.entries(first.state)) if (typeof value === 'number' && !['wetness', 'snowCover', 'blown'].includes(key)) assert.ok(Math.abs(value - second.state[key]) < 1e-9, key);
+  assert.ok(first.state.rain > .6);
+  const held = JSON.stringify(first.state);
+  first.update(time, car, -1024); assert.equal(JSON.stringify(first.state), held);
   first.dispose(); second.dispose();
 });
 
-test('rain follows east and west movement, bridges, and the rebased north-south origin', () => {
-  const scene = new THREE.Scene();
-  const weather = new CityWeather(scene, { mode: 'rain' });
-  for (const u of [-5000, 0, 8400]) {
-    weather.update(10, { u, s: 3180, car: { position: { y: 39 } } }, 3072);
-    assert.deepEqual(weather.rainfall.points.position.toArray(), [u, 94, -108]);
-    const points = weather.rainfall.geometry.attributes.position;
-    for (let i = 0; i < points.count; i++) {
-      assert.ok(Math.abs(points.getX(i)) <= 150);
-      assert.ok(Math.abs(points.getY(i)) <= 100);
-      assert.ok(Math.abs(points.getZ(i)) <= 180);
-    }
-  }
-  let disposed = false;
-  weather.rainfall.geometry.addEventListener('dispose', () => { disposed = true; });
-  weather.dispose();
-  assert.equal(scene.children.length, 0); assert.equal(disposed, true);
-});
-
-test('snow crossfades, stays still when paused, and does no particle work when inactive', () => {
-  const weather = new CityWeather(new THREE.Scene(), { mode: 'clear' });
-  weather.update(10);
-  const positions = weather.snowfall.geometry.attributes.position;
-  const dormantVersion = positions.version;
-  weather.update(11);
-  assert.equal(positions.version, dormantVersion);
-  assert.equal(weather.snowfall.points.visible, false);
-  weather.setMode('snow'); weather.update(14);
-  assert.equal(weather.state.snow, .5);
-  assert.equal(weather.snowfall.points.visible, true);
-  weather.update(17);
-  assert.equal(weather.state.snow, 1);
-  assert.equal(weather.state.rain, 0);
-  assert.equal(weather.flash, 0);
-  assert.equal(weather.rainfall.points.visible, false);
-  const flakes = positions.array.slice();
-  weather.update(17);
-  assert.deepEqual(positions.array, flakes);
-  weather.update(18);
-  assert.notDeepEqual(positions.array, flakes);
-  weather.setMode('clear', { immediate: true }); weather.update(18);
-  const stoppedVersion = positions.version;
-  weather.update(19);
-  assert.equal(weather.snowfall.points.visible, false);
-  assert.equal(positions.version, stoppedVersion);
-  weather.dispose();
-});
-
-test('snow stays world-anchored through driving and origin rebases and releases its resources', () => {
-  const scene = new THREE.Scene(), weather = new CityWeather(scene, { mode: 'snow' });
-  const car = { u: -5000, s: 3180, car: { position: { y: 39 } } };
-  weather.update(10, car, 3072);
-  const points = weather.snowfall.geometry.attributes.position;
-  assert.ok(points.count <= 2000);
-  assert.deepEqual(weather.snowfall.points.position.toArray(), [-5000, 94, -108]);
-  const before = points.array.slice();
-  car.u += 1;
-  weather.update(10, car, 3200);
-  assert.deepEqual(weather.snowfall.points.position.toArray(), [-4999, 94, 20]);
-  for (let i = 0; i < points.count; i++) {
-    assert.ok(Math.abs(points.getX(i)) <= 120);
-    assert.ok(Math.abs(points.getY(i)) <= 80);
-    assert.ok(Math.abs(points.getZ(i)) <= 140);
-    assert.equal(points.getY(i), before[i * 3 + 1]);
-    assert.equal(points.getZ(i), before[i * 3 + 2]);
-    const dx = points.getX(i) - before[i * 3];
-    assert.ok([-1, 71, 239].some(expected => Math.abs(dx - expected) < .00002));
-  }
-  let disposed = 0;
-  weather.snowfall.geometry.addEventListener('dispose', () => disposed++);
-  weather.snowfall.material.addEventListener('dispose', () => disposed++);
-  weather.dispose();
-  assert.equal(disposed, 2);
-  assert.equal(scene.children.length, 0);
-});
-
-test('manual weather transitions can be interrupted and paused selections apply immediately', () => {
-  const weather = new CityWeather(new THREE.Scene());
-  weather.update(20);
-  assert.equal(weather.setMode('storm'), true);
-  weather.update(23);
-  assert.ok(weather.state.rain > .4 && weather.state.rain < .6);
-  const halfway = weather.state.rain;
-  weather.setMode('clear'); weather.update(23);
-  assert.equal(weather.state.rain, halfway);
-  weather.update(29); assert.equal(weather.state.rain, 0);
-  weather.setMode('rain', { immediate: true }); weather.update(29);
-  assert.equal(weather.state.rain, WEATHER_PRESETS.rain.rain);
-  assert.equal(weather.setMode('invalid'), false);
-  assert.equal(weather.mode, 'rain');
-  const stormTime = WEATHER_INTERVAL * WEATHER_CYCLE.indexOf('storm');
-  weather.setMode('auto', { immediate: true }); weather.update(stormTime);
-  assert.equal(weather.state.id, 'storm');
-  weather.setMode('night'); weather.update(stormTime + 1);
-  assert.ok(weather.state.rain > 0);
-  weather.update(0);
-  assert.equal(weather.state.rain, 0);
-  assert.equal(weather.state.lightLevel, 1);
-  for (const value of Object.values(weather.state)) if (typeof value === 'number') assert.ok(Number.isFinite(value));
+test('the player\'s weather and clock are kept, and saves from before there was a clock carry over', () => {
+  assert.deepEqual(loadSky(store({})), { mode: 'auto', dayLength: 24 });
+  for (const junk of [{ 'citydriver-weather': 'constructor' }, { 'citydriver-weather': 'toString' }, { 'citydriver-sky': '{"weather":{"toString":null}}' }]) assert.deepEqual(loadSky(store(junk)), { mode: 'auto', dayLength: 24 });
+  assert.deepEqual(loadSky(store({ 'citydriver-weather': 'night' })), { mode: 'clear', dayLength: 0, hour: 22.5 });
+  assert.deepEqual(loadSky(store({ 'citydriver-weather': 'sunset' })), { mode: 'clear', dayLength: 0, hour: 18 });
+  assert.deepEqual(loadSky(store({ 'citydriver-weather': 'storm' })), { mode: 'storm', dayLength: 24 });
+  for (const junk of ['nonsense', '{"weather":"constructor","dayLength":"x"}', 'null', '3', '{"weather":7,"hour":90,"dayLength":0}']) assert.equal(loadSky(store({ 'citydriver-sky': junk })).mode, 'auto');
+  assert.deepEqual(loadSky(undefined), { mode: 'auto', dayLength: 24 });
+  const storage = store({ 'citydriver-weather': 'night' }), weather = new CityWeather(new THREE.Scene(), loadSky(storage));
+  assert.ok(Math.abs(weather.hour - 22.5) < 1e-3);
+  weather.setMode('snow', { immediate: true }); weather.setHour(9, { immediate: true }); weather.update(1); saveSky(storage, weather);
+  assert.deepEqual(loadSky(storage), { mode: 'snow', dayLength: 0, hour: 9 });
+  weather.setDayLength(48); saveSky(storage, weather); assert.deepEqual(loadSky(storage), { mode: 'snow', dayLength: 48 });
+  assert.ok(DAY_LENGTHS.includes(0));
   weather.dispose();
 });
 
 test('lightning appears only in heavy storms and honors reduced motion', () => {
-  assert.ok(weatherLightning(8.4, 1) > .5);
-  assert.equal(weatherLightning(8.4, .65), 0);
-  assert.equal(weatherLightning(8.4, 1, true), 0);
+  const near = Array.from({ length: 40 }, (_, i) => strikeAt(i * 10)).sort((a, b) => b.strength - a.strength)[0], peak = near.at + .06;
+  assert.ok(weatherLightning(peak, 1) > .4);
+  assert.equal(weatherLightning(peak, .4), 0);
+  assert.equal(weatherLightning(peak, 1, true), 0);
   const weather = new CityWeather(new THREE.Scene(), { mode: 'storm', reducedMotion: true });
-  weather.update(8.4);
+  weather.update(peak);
   assert.equal(weather.flash, 0);
   assert.equal(weather.state.rain, 1);
   weather.dispose();
+});
+
+test('lightning comes unevenly, and never more than two flashes in a second', () => {
+  const rises = [];
+  let last = 0, rising = false;
+  for (let t = 0; t < 1200; t += .01) {
+    const flash = weatherLightning(t, 1);
+    assert.ok(flash >= 0 && flash <= .6 && Math.abs(flash - last) < .2);
+    if (flash > last + .002 && !rising) { rising = true; rises.push(t); } else if (flash < last) rising = false;
+    last = flash;
+  }
+  assert.ok(rises.length > 60 && rises.length < 300, `${rises.length} pulses in twenty minutes`);
+  rises.forEach((t, i) => { if (i > 1) assert.ok(t - rises[i - 2] > 1, `three flashes in ${(t - rises[i - 2]).toFixed(2)} s`); if (i) assert.ok(t - rises[i - 1] > .3); });
 });
 
 test('city rain audio follows rain intensity and dry skies have no drips or thunder', () => {
@@ -544,19 +268,20 @@ test('city rain audio follows rain intensity and dry skies have no drips or thun
   assert.ok(events.some(([kind]) => kind === 'weather'));
 });
 
-test('the clouds are hazed as the city is: thicker where the view distance is nearer than the weather', () => {
-  const fog = new PlayerFog('white'), camera = new THREE.PerspectiveCamera(50, 1.6, .5, 6000);
-  const sky = new SkyClouds(new THREE.Scene(), fog), bare = new SkyClouds(new THREE.Scene());
-  const state = sampleCityWeather(0, 'clear');
-  for (const each of [sky, bare]) each.setWeather(state, state.background, 1, 0);
-  camera.position.set(0, 26, 0); camera.updateMatrixWorld();
-  const density = each => { each.follow(camera, 0); return each.uniforms.skyHaze.value.x; };
-  // The whole city in view: the weather's own haze, for the sky and the city alike
-  fog.setHaze(state.visibility, 6000);
-  assert.ok(Math.abs(density(sky) / (3 / state.visibility) - 1) < .05);
-  assert.ok(Math.abs(density(bare) - 3 / state.visibility) < 1e-12, 'with no haze of the player\'s, the weather\'s');
-  // A kilometer of it: the city is hazed over by then, and so are the clouds beyond it
-  fog.setHaze(state.visibility, 1000);
-  assert.equal(density(sky), fog.range.y);
-  assert.ok(density(sky) > 4 * 3 / state.visibility);
+test('every clock in the city tells the hour, its hands drawn on the dial by one material', async () => {
+  const { clockFace, createClockMaterial, setClocks } = await import('../src/world/city-detail-assets.js');
+  const material = createClockMaterial(), shader = { uniforms: {}, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '#include <common>\n#include <color_fragment>' };
+  material.onBeforeCompile(shader);
+  const at = hour => { setClocks(hour); return shader.uniforms.clockHands.value.toArray().map(value => Math.round(value * 1000) / 1000 + 0); };
+  // (hour hand x and y, minute hand x and y, twelve straight up)
+  assert.deepEqual(at(0), [0, 1, 0, 1]); assert.deepEqual(at(15), [1, 0, 0, 1]); assert.deepEqual(at(18.25), [-.131, -.991, 1, 0]);
+  assert.match(shader.vertexShader, /vDial = position\.xy/); assert.match(shader.fragmentShader, /clockHand\( clockHands\.xy/);
+  assert.ok(clockFace.attributes.position.count > 0);
+});
+
+test('a street dries for good', () => {
+  const weather = new CityWeather(new THREE.Scene(), { mode: 'rain', hour: 12 }); let time = 0;
+  const pass = seconds => { for (let i = 0; i < seconds * 4; i++) weather.update(time += .25); };
+  pass(60); assert.ok(weather.state.wetness > .9);
+  weather.setMode('clear'); pass(900); assert.equal(weather.state.wetness, 0);
 });

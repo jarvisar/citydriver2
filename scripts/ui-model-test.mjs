@@ -45,8 +45,9 @@ try {
       check(row('sound').toggle === game.audio.enabled, 'sound reads the audio state');
       const select = document.querySelector('#city-weather');
       select.innerHTML = '<option value="nonsense">Changed label</option>';
-      game.weather.setMode('sunset'); check(row('weather').value === 'Golden hour', 'weather has its own choice labels');
-      await row('weather').activate(); check(game.weather.mode === 'night', 'weather cycling ignores the desktop options');
+      game.weather.setMode('storm'); check(row('weather').value === 'Thunderstorm', 'weather has its own choice labels');
+      await row('weather').activate(); check(game.weather.mode === 'snow', 'weather cycling ignores the desktop options');
+      const hour = game.weather.hour; await row('hour').activate(); check(game.weather.hour !== hour, 'the time of day steps on');
       document.querySelector('#distance').textContent = 'Wrong distance';
       check(!game.currentMenuModel().subtitle.includes('Wrong'), 'pause mileage comes from the vehicle');
       await row('garage').activate();

@@ -128,13 +128,13 @@ test('a nearer reach, another window or another quality level fits again, at the
   drive(0, 0, 0); assert.equal(cache.fits, 4);
 });
 
-test('the sun turning with the weather is followed every frame, and kept again once it stops', () => {
+test('the sun running over the sky is followed every frame, and kept again once it stops', () => {
   const { cache, drive, toSun, sun } = rig();
   drive(0, 0);
   const turnBy = angle => toSun.applyAxisAngle(new THREE.Vector3(0, 1, 0), angle);
   const direction = () => sun.position.clone().sub(sun.target.position);
   for (let frame = 0; frame < 5; frame++) {
-    turnBy(.0004); drive(0, 0);
+    turnBy(.004); drive(0, 0);
     assert.ok(direction().angleTo(toSun) < 1e-9, 'lighting and shadows turn with it, frame by frame');
     assert.equal(cache.turning, true);
   }
@@ -142,8 +142,25 @@ test('the sun turning with the weather is followed every frame, and kept again o
   drive(0, 0);
   assert.equal(cache.turning, false); assert.equal(cache.fits, 6, 'still: nothing to fit again');
   assert.equal(cache.drawn, false, 'and drawn and kept again from the frame it stopped');
-  turnBy(1e-6); drive(0, 0);
-  assert.equal(cache.fits, 6, 'a turn under a hundred-thousandth of a radian is none');
+});
+
+for (const [going, speed, few, many, reach] of [['standing still', 0, 200, 60 * 25, .13], ['driving', 20, 20, 60 * 5, .6]]) test(`at the clock's own pace the light steps by less than can be seen, ${going}`, () => {
+  const { cache, drive, toSun, sun, car } = rig(), axis = new THREE.Vector3(0, .59, -.81).normalize();
+  cache.speed = speed; drive(0, 0);
+  // (a minute of the usual day at 60 Hz, near its fastest)
+  let fits = cache.fits, held = sun.position.clone().sub(sun.target.position), most = 0;
+  for (let frame = 0; frame < 3600; frame++) {
+    toSun.applyAxisAngle(axis, .0065 / 60); drive(0, 0);
+    assert.equal(cache.turning, false);
+    const now = sun.position.clone().sub(sun.target.position), tip = 10 * Math.hypot(now.x / now.y - held.x / held.y, now.z / now.y - held.z / held.y);
+    most = Math.max(most, tip); held = now;
+  }
+  fits = cache.fits - fits;
+  assert.ok(fits > few && fits < many, `${fits} redraws in a minute`);
+  assert.ok(most > 0 && most < cache.region.texel * reach, `a shadow's tip moves ${most.toFixed(3)} m a step`);
+  // The texels are laid from near the car, so a step hardly moves them under the streets there
+  drive(1500, -900); toSun.applyAxisAngle(axis, .003); drive(1500, -900);
+  assert.ok(Math.hypot(cache.anchor.x - car.x, cache.anchor.z - car.z) < 61);
 });
 
 test('the view\'s shadows wavering by their rounding are no new map', () => {
@@ -302,4 +319,11 @@ test('the world holds what never moves, its residents aside, and says when it ch
     statics.frustum = region(middle.x, middle.z);
     world.castersMoved(chunk); assert.equal(statics.dirty, true, 'in it');
   } finally { world.dispose(); }
+});
+
+test('a new map is drawn once even while there are no shadows', () => {
+  const { cache } = rig();
+  cache.renderer.shadowMap = { autoUpdate: false, needsUpdate: false };
+  cache.setMapSize(2048); assert.equal(cache.renderer.shadowMap.needsUpdate, false, 'the same size is the same map');
+  cache.setMapSize(1024); assert.equal(cache.renderer.shadowMap.needsUpdate, true);
 });

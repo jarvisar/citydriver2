@@ -21,7 +21,7 @@ const HINTS_KEY = 'citydriver-demolition-hints';
 const LABEL_STYLES = {
   smash: { colour: '#ffc07a' }, dent: { colour: '#ffc07a' },
   wreck: { colour: '#ff8a2a', caption: 'WRECKED' }, penalty: { colour: '#ff6d5e', caption: 'PEDESTRIAN' },
-  bonus: { colour: '#8ff0b0', caption: 'TAKEDOWN' }, contract: { colour: '#8ff0b0', caption: 'CONTRACT' },
+  banked: { colour: '#ffe07a', caption: 'BANKED' }, bonus: { colour: '#8ff0b0', caption: 'TAKEDOWN' }, contract: { colour: '#8ff0b0', caption: 'CONTRACT' },
 };
 export class DemolitionView {
   constructor(scene, storage = null) {
@@ -31,11 +31,11 @@ export class DemolitionView {
   // A stand-in for the labels' program, compiled with the city
   warmupObjects() { return this.labels.warmupObjects(); }
   reset() { this.labels.reset(); this.shown = 0; }
-  // A blow's price (or a fine, or time won) rising over the truck. False with popups off.
+  // A blow's price (or a chain banked, a fine, or time won) rising over the truck. False with popups off.
   pop(event) {
     const style = LABEL_STYLES[event.kind] ?? LABEL_STYLES.smash;
     const amount = event.kind === 'penalty' ? event.fine ? `−$${event.fine.toLocaleString('en-US')}` : 'CHAIN LOST'
-      : event.kind === 'bonus' || event.kind === 'contract' ? event.seconds ? `+${event.seconds}s` : 'DONE' : `$${event.value.toLocaleString('en-US')}`;
+      : event.kind === 'banked' ? `+$${event.amount.toLocaleString('en-US')}` : event.kind === 'bonus' || event.kind === 'contract' ? event.seconds ? `+${event.seconds}s` : 'DONE' : `$${event.value.toLocaleString('en-US')}`;
     // (a blow in a chain says what it was multiplied by)
     const times = ['smash', 'dent', 'wreck'].includes(event.kind) && event.multiplier > 1 ? `×${event.multiplier}` : '';
     const caption = [style.caption, times].filter(Boolean).join(' ');

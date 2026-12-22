@@ -4,13 +4,13 @@ Demolition is a timed run in the truck. The goal is to cause as much property da
 
 ## The Clock
 
-A run starts at 60 seconds, from the first thing the truck hits. Demolition on the menus puts you in the truck where you are, and so does taking the orange truck when it comes by in the traffic. Until that first hit the task card shows the run's contracts, and the truck can drive anywhere without the clock running. Finishing a contract adds 10 seconds, and wrecking a moving car (a takedown) adds 3. The clock holds at most 120 seconds. Parked cars don't add time, since a street lined with them would keep the clock going forever. Resetting the truck costs 5 seconds, and so does driving it into the river. The last 10 seconds tick.
+A run starts at 60 seconds, from the first thing the truck hits. Demolition on the menus puts you in the truck where you are, and so does taking the orange truck when it comes by in the traffic. Until that first hit the truck can drive anywhere without the clock running. Finishing a contract adds 10 seconds, and wrecking a moving car (a takedown) adds 3. The clock holds at most 120 seconds. Parked cars don't add time, since a street lined with them would keep the clock going forever. Resetting the truck costs 5 seconds, and so does driving it into the river. The last 10 seconds tick.
 
 If time runs out while a chain is going, the chain keeps going. The clock says LAST CHAIN, and the run ends once the chain is banked or lost. Nothing adds time after that, but every hit still counts.
 
 ## Contracts
 
-Each run has three contracts, like felling five trees, two takedowns or a 14 hit chain. Between chains the task card shows the next one and how far along it is. The pause menu lists all three. When a contract asks for bus shelters, traffic lights, parked cars or takedowns, the street map marks them with orange dots. Trees and lamp posts are on every street, so they aren't marked.
+Each run has three contracts, like felling five trees, two takedowns or a 14 hit chain. The task card names the next one when the run starts, when it changes and while the truck stands still. The pause menu lists all three. When a contract asks for bus shelters, traffic lights, parked cars or takedowns, the street map marks them with orange dots. Trees and lamp posts are on every street, so they aren't marked.
 
 | Contract | Targets |
 | --- | --- |
@@ -68,7 +68,7 @@ Everything the truck knocks into something else counts too. A car sent into a pa
 
 Each hit starts or continues a chain. Every fourth hit raises the chain's multiplier, up to ×5, and each hit pays its price times the multiplier it lands at. The chain's total is added to the score when it ends.
 
-A chain at ×1 waits 2.5 seconds for the next hit, and each step of the multiplier takes 0.2 seconds off that, so at ×5 the next hit has to come within 1.7 seconds. The bar along the top of the task card shows the wait. To bank a chain on purpose, stop hitting things until it runs out.
+A chain at ×1 waits 2.5 seconds for the next hit, and each step of the multiplier takes 0.2 seconds off that, so at ×5 the next hit has to come within 1.7 seconds. During a chain the task card shows the multiplier, the chain's total and a bar for the wait. To bank a chain on purpose, stop hitting things until it runs out.
 
 The wait stops while the truck is in the air, and a jump landed starts it again, like a stunt in Burnout Paradise's Stunt Run. So a ramp in the Warehouse district is a way to carry a chain down the street. Spinning out on landing doesn't keep the chain. Landing on a car hits it as hard as a crash at 1.6 times the speed the truck came down at, so a big jump onto a car wrecks it.
 

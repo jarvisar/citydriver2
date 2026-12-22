@@ -436,8 +436,9 @@ function entrance(b, span, primary, run = null) {
 // are faces in the building's existing mesh, a third of the triangles of a
 // pair of boxes per stripe.
 // Most shops are lit after dark (see city-glass.js), never one to let: by
-// the building's seed, warm, cool white or dimmer, or -1 for a dark one
-const shopLight = b => b.signs?.vacant || (b.seed >>> 3) % 8 === 0 ? -1 : [0, 0, 0, 1, 1, 2][(b.seed >>> 6) % 6];
+// the building's seed, warm, cool white or dimmer, or -1 for a dark one, and
+// three times the shop's number, by which it closes at night (see nightLit)
+const shopLight = b => b.signs?.vacant || (b.seed >>> 3) % 8 === 0 ? -1 : [0, 0, 0, 1, 1, 2][(b.seed >>> 6) % 6] + 3 * ((b.seed >>> 9) % 32);
 
 // One business per frontage, with display bays and a single shop door. A
 // broad mixed-use front also has a separate way up to the flats or offices.

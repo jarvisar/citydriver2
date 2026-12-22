@@ -58,11 +58,34 @@ function clockGeometry() {
     inlay([[-.0225, .75 - h], [.0225, .75 - h], [.0225, .75 + h], [-.0225, .75 + h]]
       .map(([x, y]) => [x * Math.cos(a) + y * Math.sin(a), -x * Math.sin(a) + y * Math.cos(a)]));
   }
-  inlay([[-.04, -.04], [.44, -.04], [.44, .04], [.04, .04], [.04, .535], [-.04, .535]]);
   p.add(new THREE.ShapeGeometry(dial), [0, 0, .05], '#f5e9bf');
   return p.finish();
 }
 export const clockFace = clockGeometry();
+// The hands are drawn on the dial by its material, not laid over it, and
+// every clock in the city tells the same time (see cityState's hour)
+const hands = { value: new THREE.Vector4(0, 1, 0, 1) };
+export function setClocks(hour) {
+  const minute = hour % 1 * Math.PI * 2, slow = hour / 12 * Math.PI * 2;
+  hands.value.set(Math.sin(slow), Math.cos(slow), Math.sin(minute), Math.cos(minute));
+}
+export function createClockMaterial() {
+  const material = new THREE.MeshBasicMaterial({ color: '#ffffff', vertexColors: true, toneMapped: false }), ink = new THREE.Color(dark);
+  material.onBeforeCompile = shader => {
+    shader.uniforms.clockHands = hands;
+    shader.vertexShader = shader.vertexShader.replace('#include <common>', '#include <common>\nvarying vec2 vDial;').replace('#include <begin_vertex>', '#include <begin_vertex>\n\tvDial = position.xy;');
+    shader.fragmentShader = shader.fragmentShader.replace('#include <common>', `#include <common>
+uniform vec4 clockHands;
+varying vec2 vDial;
+float clockHand( vec2 way, float reach, float width ) {
+	float along = dot( vDial, way ), across = abs( dot( vDial, vec2( way.y, - way.x ) ) ), soft = max( fwidth( vDial.x ) + fwidth( vDial.y ), 1e-4 ) * .5;
+	return ( 1. - smoothstep( width - soft, width + soft, across ) ) * ( 1. - smoothstep( reach - soft, reach + soft, along ) ) * smoothstep( - .1 - soft, - .1 + soft, along );
+}`).replace('#include <color_fragment>', `#include <color_fragment>
+	diffuseColor.rgb = mix( diffuseColor.rgb, vec3( ${ink.r.toFixed(4)}, ${ink.g.toFixed(4)}, ${ink.b.toFixed(4)} ), max( clockHand( clockHands.xy, .42, .055 ), clockHand( clockHands.zw, .64, .036 ) ) );`);
+  };
+  material.customProgramCacheKey = () => 'city-clock';
+  return material;
+}
 export function clock(c, x, y, s, diameter, yaw = 0) {
   c.item('detail-clock', clockFace, c.materials.clock, [x, y, -s], [diameter / 2, diameter / 2, 1], '#ffffff', yaw);
 }
