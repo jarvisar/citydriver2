@@ -3,10 +3,9 @@ import { SEED } from './route.js';
 import { generateCityStages, finish, carriagewayScore, ROAD_PROFILES, SIDEWALK } from '../mapgen/generate.js';
 import { RESERVE, reserved } from '../mapgen/road-hierarchy.js';
 import { throughStages } from '../loading-status.js';
-import { FIELD_TYPE } from '../mapgen/basis-field.js';
 import { shoreRuns } from '../mapgen/shore.js';
-import { difference, intersection, region, solids, grow, growRound, union, clean, strictly, withoutHoles } from '../mapgen/booleans.js';
-import { endJoints, slicePolyline } from '../mapgen/road-network.js';
+import { difference, intersection, regionNear, region, solids, grow, growRound, union, clean, strictly, withoutHoles } from '../mapgen/booleans.js';
+import { slicePolyline } from '../mapgen/road-network.js';
 import { simplify } from '../mapgen/simplify.js';
 import { insidePolygon, offsetPolylineClean, bufferPolyline, averagePoint, calcPolygonArea,
   offsetPolygon, polygonBounds, distanceToPolyline, signedArea, dedupePolygon, polylineLength } from '../mapgen/polygon-util.js';
@@ -17,7 +16,9 @@ import { insidePolygon, offsetPolylineClean, bufferPolyline, averagePoint, calcP
 // street furniture all agree: the water and the quays round it, the curbs with
 // their rounded corners, the districts and a spatial index that says whether
 // a point is pavement or roadway.
-export const CITY_WIDTH = 2880, CITY_HEIGHT = 2160, CITY_MARGIN = 800, CITY_CELL = 160;
+// (its size: the island has most of this area, whatever box its own shape
+// takes, which is the city's `width` and `height`)
+export const CITY_WIDTH = 3200, CITY_HEIGHT = 2400, CITY_MARGIN = 800, CITY_CELL = 160;
 // Promenade between a waterside road's curb and the water
 export const QUAY = 6.5;
 // Curb corners at junctions are rounded to this radius
@@ -43,10 +44,18 @@ function samplePolyline(points, step) {
 }
 export { SIDEWALK };
 
-// The city has one district of each character, each a single piece of it
-// (see layDistricts in mapgen/generate.js); Midtown is round downtown, as is
-// downtown itself (the radial field).
+// The city has one district of each character, each a few whole superblocks
+// between the avenues (see mapgen/districts.js). Downtown is round the middle
+// of town with Midtown beside it, and the others lie where the land and their
+// likings put them.
 export const DISTRICT_STYLES = ['Old town', 'Garden quarter', 'Warehouse district', 'Market district', 'Civic quarter'];
+export const CENTRE_STYLES = ['Downtown', 'Midtown'];
+// The least and most of the city's land each may want: every city draws its
+// own, and the five others share out what the center leaves
+const DISTRICT_SHARES = {
+  Downtown: [.085, .125], Midtown: [.125, .19],
+  'Old town': [.08, .15], 'Civic quarter': [.07, .13], 'Market district': [.1, .18], 'Warehouse district': [.1, .2], 'Garden quarter': [.13, .22],
+};
 // Where each would rather be: near (-) or far from (+) downtown and the water.
 // The old town and the civic quarter grew up by the center, the warehouses by
 // the water, the garden quarter out where it's quiet.
@@ -62,16 +71,16 @@ export const LOT_STYLES = {
   'Garden quarter': { depth: 27, frontage: [16, 22], corner: [12, 16] },
   'Warehouse district': { depth: 32, frontage: [24, 36], corner: [16, 22] },
   'Civic quarter': { depth: 25, frontage: [18, 26], corner: [12, 18] },
-  Midtown: { depth: 30, frontage: [22, 34], corner: [15, 22] },
+  Midtown: { depth: 30, frontage: [22, 34], corner: [15, 22], minArea: 510 },
+  Downtown: { depth: 34, frontage: [28, 42], corner: [20, 28], minArea: 640 },
 };
 // How each district's side streets are laid out (see mapgen/road-hierarchy.js):
 // narrow lanes in the old town, parking bays where there are houses with
 // gardens, vans at the warehouses or shoppers downtown
 export const STREET_STYLES = {
   'Old town': 'lane', 'Garden quarter': 'parking', 'Warehouse district': 'parking',
-  'Market district': 'side', 'Civic quarter': 'side', Midtown: 'parking',
+  'Market district': 'side', 'Civic quarter': 'side', Midtown: 'parking', Downtown: 'parking',
 };
-const DOWNTOWN = .62;
 // The old town's streets wind: rotational noise over its part of the field
 const OLD_TOWN_NOISE = { angle: 30, size: 300 };
 
@@ -337,13 +346,15 @@ function layDecks(bridges, land, around) {
 export function buildCity(seed = SEED) { return finish(buildCityStages(seed)); }
 // The same in stages, as the map's (see generateCityStages)
 export function* buildCityStages(seed = SEED) {
-  const styleName = (district, downtown) => downtown < DOWNTOWN ? 'Midtown' : district ?? 'Market district';
+  const styleName = district => district ?? 'Market district';
   const map = yield* generateCityStages({ seed, width: CITY_WIDTH, height: CITY_HEIGHT,
-    districts: { styles: DISTRICT_STYLES, downtown: 'Midtown', prefer: DISTRICT_PREFER, winding: { 'Old town': OLD_TOWN_NOISE } },
-    lots: { style: (centre, district, downtown) => ({ ...LOT_STYLES[styleName(district, downtown)] }) },
-    streets: { style: (point, district, downtown) => STREET_STYLES[styleName(district, downtown)] } });
+    districts: { styles: DISTRICT_STYLES, downtown: CENTRE_STYLES[0], midtown: CENTRE_STYLES[1], shares: DISTRICT_SHARES, prefer: DISTRICT_PREFER, winding: { 'Old town': OLD_TOWN_NOISE } },
+    // (a square more than the generator's own six, for an island a quarter bigger than its default)
+    parks: { small: 7 },
+    lots: { style: (centre, district) => ({ minArea: 380, ...LOT_STYLES[styleName(district)] }) },
+    streets: { style: (point, district) => STREET_STYLES[styleName(district)] } });
   const margin = CITY_MARGIN;
-  const minX = -CITY_WIDTH / 2 - margin, minY = -CITY_HEIGHT / 2 - margin, maxX = CITY_WIDTH / 2 + margin, maxY = CITY_HEIGHT / 2 + margin;
+  const minX = -map.width / 2 - margin, minY = -map.height / 2 - margin, maxX = map.width / 2 + margin, maxY = map.height / 2 + margin;
   // Land and water come from the generator's shore model, which tiles the
   // world between them exactly: the island, the river through it and the sea
   // all round (see mapgen/shore.js)
@@ -351,12 +362,7 @@ export function* buildCityStages(seed = SEED) {
   const land = shore.land, seaWater = shore.sea, riverWater = shore.river, quays = [];
   const riverCentre = shore.riverCentre;
   const inRiver = p => riverWater.some(piece => insidePolygon(p, piece.outer));
-  // A promenade along the coast road, between its curb and the water
-  const coastProfile = ROAD_PROFILES.coast;
-  if (shore.coast) {
-    for (const road of map.roads) if (road.kind === 'coast') quays.push({ points: offsetPolylineClean(road.points, shore.coast.seaSide * (coastProfile.halfWidth + QUAY / 2)), halfWidth: QUAY / 2, road });
-  }
-  // and along each river bank road, as wide as the bank leaves it
+  // A promenade along each river bank road, as wide as the bank leaves it
   if (riverCentre) {
     const bankProfile = ROAD_PROFILES.riverbank;
     for (const road of map.roads) {
@@ -373,8 +379,8 @@ export function* buildCityStages(seed = SEED) {
   const walls = shores.map(run => run.points);
   const mask = new WaterMask(minX, minY, maxX, maxY);
   for (const piece of land) mask.fillLand([piece.outer, ...piece.holes]);
-  const radial = map.field.getBasisFields().find(field => field.FIELD_TYPE === FIELD_TYPE.Radial);
-  const downtown = radial ? { u: radial.centre.x, s: radial.centre.y, radius: radial._size } : { u: 0, s: 0, radius: 300 };
+  // The middle of town, and the radius of a circle as big as downtown
+  const downtown = { u: map.downtown.x, s: map.downtown.y, radius: map.downtown.radius };
 
   // Curbs: every block's pavement edge with its junction corners rounded, and
   // the slivers of roadway the rounding gives back to the junction
@@ -382,7 +388,7 @@ export function* buildCityStages(seed = SEED) {
   map.blocks.forEach((block, index) => {
     block.index = index;
     const centre = averagePoint(block.inner.length >= 3 ? block.inner : block.polygon);
-    block.style = styleName(block.district, Math.hypot(centre.x - downtown.u, centre.y - downtown.s) / Math.max(1, downtown.radius));
+    block.style = styleName(block.district ?? map.districtAt(centre.x, centre.y));
     if (block.sidewalk.length < 3) { block.kerb = []; return; }
     const { polygon, patches } = roundCorners(block.sidewalk, KERB_RADIUS);
     block.kerb = polygon;
@@ -440,21 +446,6 @@ export function* buildCityStages(seed = SEED) {
     const polygon = bufferPolyline(reach, quay.halfWidth);
     return difference([polygon], solids(roadsNear(polygon).map(carriageway))).filter(piece => calcPolygonArea(piece.outer) > 4).map(piece => ({ ...quay, points, polygon: piece.outer }));
   }));
-  // Where the ring and the coast road meet end to end the two promenades end
-  // square: the wedge between them is promenade too
-  const quayRoads = new Set(quays.map(quay => quay.road));
-  for (const joint of endJoints(map.roads.filter(road => quayRoads.has(road)), road => road.profile.halfWidth + QUAY)) {
-    // Not the carriageways, the walks already there or the blocks inland, and
-    // only on land (or, where the two roads meet out on a bridge, over the
-    // water too, between the two promenades: the deck carries it, see layDecks)
-    const bounds = polygonBounds(joint), near = polygon => { const b = polygonBounds(polygon); return b.maxX > bounds.minX && b.minX < bounds.maxX && b.maxY > bounds.minY && b.minY < bounds.maxY; };
-    const nearWalks = walks.map(walk => walk.polygon).filter(near);
-    const covered = [...roadsNear(joint).map(carriageway), ...map.joints, ...nearWalks, ...map.blocks.map(block => block.polygon).filter(near)];
-    const free = difference([joint], solids(covered)), centre = averagePoint(joint);
-    const joins = piece => intersection(region(growRound([piece.outer], .05)), solids(nearWalks)).some(touch => calcPolygonArea(touch.outer) > .01);
-    const wedge = mask.at(centre.x, centre.y) ? free.filter(joins) : intersection(region(free), region(land));
-    for (const piece of wedge) if (calcPolygonArea(piece.outer) > 1 && !piece.holes.length) walks.push({ points: [], halfWidth: QUAY / 2, polygon: piece.outer, road: null });
-  }
   // Whatever land is left bare once the blocks, parks, carriageways and
   // promenades are laid is finished: on the waterfront (where a promenade
   // stops short of a road that crosses it, at a bridge's end, or cuts a
@@ -466,9 +457,13 @@ export function* buildCityStages(seed = SEED) {
   const hairline = ring => calcPolygonArea(ring) < .05 || 2 * calcPolygonArea(ring) / perimeter(ring) < .08;
   // Whether a scrap of ground lies against a carriageway, so that handed to
   // the road it joins one (and never paves a strip along the water's edge)
-  const touchesRoad = ring => {
-    const b = polygonBounds(ring), near = polygon => { const q = polygonBounds(polygon); return q.maxX > b.minX - 1 && q.minX < b.maxX + 1 && q.maxY > b.minY - 1 && q.minY < b.maxY + 1; };
-    return intersection(region(growRound([ring], .05)), solids([...roadsNear(ring).map(carriageway), ...cornerPatches.filter(near)])).some(touch => calcPolygonArea(touch.outer) > .001);
+  const touchesRoad = ring => intersection(region(growRound([ring], .05)), solids([...roadsNear(ring).map(carriageway), ...patchesNear(boxAround(ring, 1))])).some(touch => calcPolygonArea(touch.outer) > .001);
+  // The corner patches whose bounds reach into a box (there are thousands,
+  // asked about hundreds of times, and none changes once it is made)
+  const patchBounds = [];
+  const patchesNear = box => {
+    while (patchBounds.length < cornerPatches.length) patchBounds.push(polygonBounds(cornerPatches[patchBounds.length]));
+    return cornerPatches.filter((patch, i) => { const b = patchBounds[i]; return b.maxX > box[0].x && b.minX < box[1].x && b.maxY > box[0].y && b.minY < box[2].y; });
   };
   const covered = solids([...map.blocks.map(block => block.kerb), ...parks.filter(park => !park.square).map(park => park.kerb),
     ...map.roads.filter(road => road.kind !== 'path').map(carriageway), ...cornerPatches, ...walks.map(walk => walk.polygon)]);
@@ -478,7 +473,7 @@ export function* buildCityStages(seed = SEED) {
   const bare = [], boxes = covered.map(polygonBounds), landBounds = polygonBounds(land.flatMap(piece => piece.outer)), TILE = 300;
   for (let x0 = landBounds.minX; x0 < landBounds.maxX; x0 += TILE) for (let y0 = landBounds.minY; y0 < landBounds.maxY; y0 += TILE) {
     const x1 = x0 + TILE, y1 = y0 + TILE, tile = [{ x: x0, y: y0 }, { x: x1, y: y0 }, { x: x1, y: y1 }, { x: x0, y: y1 }];
-    const inTile = intersection(land.map(piece => piece.outer), [tile]);
+    const inTile = intersection(regionNear(land.map(piece => piece.outer), tile), [tile]);
     if (inTile.length) bare.push(...difference(region(inTile), land.flatMap(piece => piece.holes), covered.filter((ring, i) => boxes[i].maxX > x0 && boxes[i].minX < x1 && boxes[i].maxY > y0 && boxes[i].minY < y1)));
   }
   // (a piece round something else, a traffic island at a bridge's end, is cut
@@ -542,7 +537,7 @@ export function* buildCityStages(seed = SEED) {
       const line = samples.slice(lo, hi + 1), reaching = simplify(samples.slice(Math.max(0, lo - 6), Math.min(samples.length, hi + 7)), .01);
       const strip = bufferPolyline(reaching, (width + FOOTWAY_LAP) / 2), box = boxAround(strip, 1), near = polygon => overlapsBox(polygon, box);
       // (not the hairlines that close a seam, which would only slit it)
-      const cut = difference([strip], solids([...bridge.others, ...cornerPatches.filter(patch => near(patch) && !hairline(patch)), ...paving.filter(near)]));
+      const cut = difference([strip], solids([...bridge.others, ...patchesNear(box).filter(patch => !hairline(patch)), ...paving.filter(near)]));
       // (and less the needle its lap leaves along the road's edge on each bank)
       const polygon = grow(region(grow(region(cut), -FOOTWAY_LAP * 1.5)), FOOTWAY_LAP * 1.5)
         .sort((p, q) => calcPolygonArea(q.outer) - calcPolygonArea(p.outer))[0]?.outer;
@@ -578,7 +573,10 @@ export function* buildCityStages(seed = SEED) {
     if (!corners.length) continue;
     const cut = region(corners), nearby = [...footways, ...walks.filter(walk => within(walk.polygon))];
     for (const piece of nearby) {
-      const pieces = difference(solids([piece.polygon]), cut).filter(part => !part.holes.length).sort((p, q) => calcPolygonArea(q.outer) - calcPolygonArea(p.outer)), rest = pieces[0]?.outer;
+      // (a corner touching a promenade's edge at a point leaves it a hole:
+      // dropped, the promenade was left only its slivers and the rest bare)
+      const parts = difference(solids([piece.polygon]), cut);
+      const pieces = (piece.line ? parts.filter(part => !part.holes.length) : parts.flatMap(withoutHoles)).sort((p, q) => calcPolygonArea(q.outer) - calcPolygonArea(p.outer)), rest = pieces[0]?.outer;
       if (!rest || Math.abs(pieces.reduce((sum, part) => sum + calcPolygonArea(part.outer), 0) - calcPolygonArea(piece.polygon)) < .01) continue;
       // (a promenade the corner cuts in two is two promenades; a footway keeps its length)
       if (!piece.line) for (const part of pieces.slice(1)) if (calcPolygonArea(part.outer) > .05) { const walk = { ...piece, points: [], polygon: part.outer }; walks.push(walk); pavement.add(walk.polygon, { kind: 'quay', road: walk.road }); }
@@ -618,7 +616,7 @@ export function* buildCityStages(seed = SEED) {
   for (const bridge of bridges) for (const footway of bridge.footways) pavement.add(footway.polygon, { kind: 'bridge' });
   const decks = layDecks(bridges, land, (bridge, more) => {
     const box = boxAround(bridge.points, bridge.road.profile.halfWidth + QUAY + 8 + more), near = polygon => overlapsBox(polygon, box);
-    return { box, paved: [...roadsNear(box).map(carriageway), ...cornerPatches.filter(near), ...walks.map(walk => walk.polygon).filter(near),
+    return { box, paved: [...roadsNear(box).map(carriageway), ...patchesNear(box), ...walks.map(walk => walk.polygon).filter(near),
       ...bridges.flatMap(other => other.footways.map(footway => footway.polygon)).filter(near)] };
   });
   pavement.seal();
@@ -627,24 +625,27 @@ export function* buildCityStages(seed = SEED) {
     land, seaWater, riverWater, riverCentre, shores, walls, quays: walks, mask, downtown, inRiver, parks: map.parks, parkPlans: parks,
     pavement, cornerPatches, bridges, decks, styleName,
     cell: CITY_CELL,
-    ix0: Math.floor(-CITY_WIDTH / 2 / CITY_CELL), ix1: Math.floor((CITY_WIDTH / 2 - 1e-6) / CITY_CELL),
-    iz0: Math.floor(-CITY_HEIGHT / 2 / CITY_CELL), iz1: Math.floor((CITY_HEIGHT / 2 - 1e-6) / CITY_CELL),
+    ix0: Math.floor(-map.width / 2 / CITY_CELL), ix1: Math.floor((map.width / 2 - 1e-6) / CITY_CELL),
+    iz0: Math.floor(-map.height / 2 / CITY_CELL), iz1: Math.floor((map.height / 2 - 1e-6) / CITY_CELL),
   };
 }
 
 // (built stage by stage through the loading screen)
 export const CITY = await throughStages(buildCityStages(SEED));
 
-const downtownDistance = (s, u) => Math.hypot(u - CITY.downtown.u, s - CITY.downtown.s) / Math.max(1, CITY.downtown.radius);
 // The district whose style a point's architecture follows
 export function cityStyleDistrict(s, u) {
-  return CITY.styleName(CITY.districtAt(u, s), downtownDistance(s, u));
+  return CITY.styleName(CITY.districtAt(u, s));
 }
-// The district name for the HUD: the waterfront is named for its water
+// How far a point is from the middle of town: 1 at the edge of a round downtown
+export const downtownDistance = (s, u) => Math.hypot(u - CITY.downtown.u, s - CITY.downtown.s) / CITY.downtown.radius;
+// The district name for the HUD: the waterfront is named for its water,
+// but downtown is downtown to the water's edge
 export function cityDistrict(s, u) {
-  if (downtownDistance(s, u) < DOWNTOWN * .9) return 'Downtown';
+  const style = cityStyleDistrict(s, u);
+  if (style === CENTRE_STYLES[0]) return style;
   if (CITY.mask.at(u + 60, s) || CITY.mask.at(u - 60, s) || CITY.mask.at(u, s + 60) || CITY.mask.at(u, s - 60)) return nearSea(s, u) ? 'Harbor' : 'Riverfront';
-  return cityStyleDistrict(s, u);
+  return style;
 }
 function nearSea(s, u) {
   for (const [du, ds] of [[60, 0], [-60, 0], [0, 60], [0, -60]]) if (CITY.mask.at(u + du, s + ds) && !CITY.inRiver({ x: u + du, y: s + ds })) return true;
@@ -653,7 +654,7 @@ function nearSea(s, u) {
 // What the city sounds like round a point (see cityAmbience and
 // SoundDirector in src/audio): how built up its district is, and how much of
 // a ring 40 m out is park or water, and whether that water is the sea.
-const URBAN = { Midtown: 1, 'Market district': .8, 'Civic quarter': .7, 'Old town': .6, 'Warehouse district': .55, 'Garden quarter': .3 };
+const URBAN = { Downtown: 1, Midtown: .9, 'Market district': .8, 'Civic quarter': .7, 'Old town': .6, 'Warehouse district': .55, 'Garden quarter': .3 };
 const SOUND_RING = [[0, 0], ...Array.from({ length: 8 }, (_, i) => [Math.cos(i * Math.PI / 4) * 40, Math.sin(i * Math.PI / 4) * 40])];
 export function citySoundscape(s, u) {
   let park = 0, water = 0, sea = 0;

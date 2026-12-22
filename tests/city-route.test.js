@@ -12,7 +12,7 @@ test('the drive starts in a lane of a wide road near the middle of the city, fac
   assert.deepEqual(start, journeyStart());
   assert.ok(Math.hypot(start.s, start.u) < 600, `${start.s},${start.u}`);
   const road = roadAt(start.s, start.u);
-  assert.ok(road && ['main', 'major', 'ring', 'coast'].includes(road.road.kind));
+  assert.ok(road && ['main', 'major', 'ring'].includes(road.road.kind));
   assert.ok(Math.abs(road.distance - road.road.profile.lane) < .05);
   const roadHeading = Math.atan2(road.tx, road.ty);
   assert.ok(Math.abs(Math.sin(start.heading - roadHeading)) < .01);

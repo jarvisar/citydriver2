@@ -31,7 +31,7 @@ const KEEP = 400, DRAW = 180, PEOPLE = 48, WALKING = 16;
 // someone new comes along about every ARRIVAL s (twice as often in the busy
 // ones). Those more than BOARD m from the door when the bus calls miss it.
 const WAITING = 3, ARRIVAL = 70, BOARD = 20;
-const BUSY = new Set(['Midtown', 'Market district']);
+const BUSY = new Set(['Downtown', 'Midtown', 'Market district']);
 // Where they wait, in front of the shelter: across it (+x into the block)
 // and along it (+z up the road, where the bus comes from), the front row
 // first, the second clear of the bench's edge (they stood in it)

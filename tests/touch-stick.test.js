@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { touchDrivingInput, thirdPersonDrivingInput, pressOnRelease } from '../src/touch-stick.js';
 import { DrivingController } from '../src/vehicle.js';
-import { citydriverRoute } from '../src/world/city-route.js';
+import { citydriverRoute, journeyStart } from '../src/world/city-route.js';
 
 function cameraAt(offset, aspect) {
   const camera = new THREE.OrthographicCamera(-80 * aspect, 80 * aspect, 80, -80, 1, 1200);
@@ -73,7 +73,8 @@ test('a thumb set down again keeps the speed, and one let go stops as short as a
   const stops = idle => thirdPersonDrivingInput({ x: 0, y: 0 }, idle).stop;
   assert.equal(stops(0), 0); assert.equal(stops(.12), 0); assert.ok(stops(.18) > 0 && stops(.18) < 1); assert.equal(stops(.24), 1); assert.equal(thirdPersonDrivingInput({ x: 0, y: 0 }).stop, 1);
   const run = lifted => {
-    const car = new DrivingController(); car.speed = 25; let gone = 0;
+    // (on the street the drive starts on: the city's origin can be a lawn)
+    const car = new DrivingController(citydriverRoute, journeyStart()); car.speed = 25; let gone = 0;
     for (let t = 0; t < lifted; t += 1 / 120) { const { s, u } = car; car.update(1 / 120, thirdPersonDrivingInput({ x: 0, y: 0 }, t)); gone += Math.hypot(car.s - s, car.u - u); }
     return { speed: car.speed, gone };
   };
@@ -93,7 +94,8 @@ test('touch direction is independent of prior car heading and reverse speed', ()
 });
 
 test('touch keeps the car grounded throughout an unbounded city', () => {
-  const camera = cameraAt([-220, 245, 260], 1), car = new DrivingController();
+  // (from the drive's start: the city's origin can be in the river, as on seed 90210)
+  const camera = cameraAt([-220, 245, 260], 1), car = new DrivingController(citydriverRoute, journeyStart());
   for (let i = 0; i < 500; i++) {
     car.update(1 / 60, { touchDrive: touchDrivingInput({ x: 1, y: 0 }, camera, car.route, car.s, car.u) });
     const [lo, hi] = car.route.bounds(car.s);

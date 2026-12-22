@@ -2,10 +2,12 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { generateCityMap, cityStats, ROAD_PROFILES } from '../src/mapgen/generate.js';
 import Vector from '../src/mapgen/vector.js';
-import { offsetPolygon, insidePolygon, isSimple, calcPolygonArea, splitPolygonByPolyline, subdividePolygon, lineRectanglePolygon, bufferPolyline } from '../src/mapgen/polygon-util.js';
+import { offsetPolygon, insidePolygon, isSimple, calcPolygonArea, splitPolygonByPolyline, subdividePolygon, bufferPolyline } from '../src/mapgen/polygon-util.js';
 import { simplify } from '../src/mapgen/simplify.js';
 import { mulberry32 } from '../src/mapgen/random.js';
 import { doublesBack } from '../src/mapgen/water-generator.js';
+import TensorField from '../src/mapgen/tensor-field.js';
+import { layGrids, layCentre, grandAvenue } from '../src/mapgen/street-field.js';
 import { withoutHoles } from '../src/mapgen/booleans.js';
 import { chooseCollectors } from '../src/mapgen/road-hierarchy.js';
 
@@ -26,22 +28,70 @@ test('a generated city has roads of every class, blocks, lots, parks and water i
   assert.ok(stats.roads.major.count > 0 && stats.roads.minor.count > 5, JSON.stringify(stats.roads));
   assert.ok(city.blocks.length > 20 && city.lots.length > 100, `${city.blocks.length} blocks, ${city.lots.length} lots`);
   assert.ok(city.parks.length >= 1);
-  assert.ok(city.hasCoast || city.hasRiver);
+  assert.ok(city.hasRiver);
   for (const road of city.roads) {
     assert.ok(ROAD_PROFILES[road.kind], road.kind);
-    for (const p of road.points) assert.ok(Math.abs(p.x) <= 800 + 40 && Math.abs(p.y) <= 600 + 40, `road point outside the domain ${p.x},${p.y}`);
+    for (const p of road.points) assert.ok(Math.abs(p.x) <= city.width / 2 && Math.abs(p.y) <= city.height / 2, `road point outside the domain ${p.x},${p.y}`);
   }
   // Every lot lies inside its block and away from the road centerlines
   for (const lot of city.lots) {
     const centre = lot.reduce((sum, p) => sum.add(p), new Vector(0, 0)).divideScalar(lot.length);
     assert.ok(isSimple(lot));
     assert.ok(calcPolygonArea(lot) >= 60, `lot area ${calcPolygonArea(lot)}`);
-    assert.ok(!insidePolygon(centre, city.sea) && !insidePolygon(centre, city.river), 'lot in the water');
+    assert.ok(insidePolygon(centre, city.ring) && !insidePolygon(centre, city.river), 'lot in the water');
     const nearest = city.roadIndex.nearest(centre.x, centre.y, 200);
     assert.ok(!nearest || nearest.distance >= nearest.road.profile.halfWidth, 'lot center on a road');
   }
   assert.ok(city.nav.length > 100);
   assert.ok(city.timings.total < 20000);
+});
+
+// A field of streets on a square island 3 km across
+const island = [[-1500, -1500], [1500, -1500], [1500, 1500], [-1500, 1500]].map(([x, y]) => new Vector(x, y));
+function streetField(seed) {
+  const random = mulberry32(seed), field = new TensorField({}, random);
+  field.land = island;
+  layGrids(field, island, 4200, random);
+  field.river = [[-1500, 380], [1500, 380], [1500, 500], [-1500, 500]].map(([x, y]) => new Vector(x, y));
+  return { field, random };
+}
+
+test('every city lays its streets out its own way: a few grids at odds, and a wheel in the middle of town in few', () => {
+  const counts = new Set(), middle = new Vector(0, 0), kinds = { circus: 0, core: 0, none: 0 }, cities = 400;
+  for (let seed = 1; seed <= cities; seed++) {
+    const { field, random } = streetField(seed);
+    counts.add(field.basisFields.length);
+    layCentre(field, middle, 450, random);
+    const [patch] = field.patches;
+    kinds[!patch ? 'none' : patch.radial ? 'circus' : 'core']++;
+    if (!patch) continue;
+    // (no wider than downtown, and a wheel to one side of the middle)
+    assert.ok(patch.outer < 450 * 2.1 && patch.inner < patch.outer);
+    if (patch.radial) {
+      assert.ok(patch.outer < 450 * 1.25 && patch.centre.length() > 450 * .29);
+      for (let a = 0; a < Math.PI * 2; a += .2) assert.ok(field.onLand(new Vector(patch.centre.x + Math.cos(a) * patch.inner, patch.centre.y + Math.sin(a) * patch.inner)), 'a circus in the water');
+    }
+    // Past it the streets are the grids' own
+    const far = new Vector(1400, 1400), own = field.samplePoint(far).theta;
+    field.patches = [];
+    assert.equal(field.samplePoint(far).theta, own);
+  }
+  assert.deepEqual([...counts].sort(), [2, 3, 4, 5]);
+  assert.ok(kinds.circus > cities * .1 && kinds.circus < cities * .3 && kinds.none > cities * .25, JSON.stringify(kinds));
+});
+
+test('an avenue cut across the grids runs from the middle of town to the shore, well across the streets and square to the river', () => {
+  const from = new Vector(100, -50), river = [new Vector(-1600, 440), new Vector(1600, 440)];
+  let cut = 0;
+  for (let seed = 1; seed <= 60; seed++) {
+    const { field, random } = streetField(seed), avenue = grandAvenue(field, from, island, river, random);
+    if (!avenue) continue;
+    cut++;
+    const [a, b] = avenue, way = b.clone().sub(a).normalize();
+    assert.ok(a.distanceTo(from) < 1e-9 && !insidePolygon(b, island) && Math.max(Math.abs(b.x), Math.abs(b.y)) < 1530, 'to the shore and no further');
+    assert.ok(b.y < 440 || Math.abs(way.y) > .84, 'over the river at a slant');
+  }
+  assert.ok(cut > 20, `${cut} of 60`);
 });
 
 test('polygon offset shrinks a square and rejects a collapse; per-edge distances apply', () => {
@@ -55,15 +105,12 @@ test('polygon offset shrinks a square and rejects a collapse; per-edge distances
   assert.ok(Math.abs(calcPolygonArea(grown) - 110 * 110) < 1e-6);
 });
 
-test('a polyline splits a polygon into two pieces that add up, and cuts a rectangle into land and sea', () => {
+test('a polyline splits a polygon into two pieces that add up', () => {
   const line = [new Vector(-10, 50), new Vector(50, 55), new Vector(110, 50)];
   const pieces = splitPolygonByPolyline(square(), line);
   assert.equal(pieces.length, 2);
   assert.ok(Math.abs(pieces[0].length + pieces[1].length - 10) <= 2);
   assert.ok(Math.abs(calcPolygonArea(pieces[0]) + calcPolygonArea(pieces[1]) - 10000) < 1e-6);
-  const sea = lineRectanglePolygon(new Vector(0, 0), new Vector(100, 100), [new Vector(-5, 20), new Vector(50, 25), new Vector(105, 20)]);
-  assert.ok(calcPolygonArea(sea) < 5000 && calcPolygonArea(sea) > 1500);
-  assert.ok(insidePolygon(new Vector(50, 5), sea) && !insidePolygon(new Vector(50, 80), sea));
 });
 
 test('a ring road is a band all the way round, with no notch or gap where it starts', () => {

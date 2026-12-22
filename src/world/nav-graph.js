@@ -85,7 +85,7 @@ export class NavGraph {
   // Two streets of a kind meeting end to end with nothing else there are one
   // street: split, the piece nearer a junction could leave a car no room to
   // turn. So is a street carried a few meters past a junction before it
-  // hands over to another no wider (the ring road into the coast road, say):
+  // hands over to another no wider (a boulevard into an avenue, say):
   // the few meters go with the street beyond.
   mergeThrough() {
     for (const node of this.nodes) {

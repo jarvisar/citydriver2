@@ -567,7 +567,7 @@ export class PedestrianContacts {
       if (!b || x < b.minX - radius || x > b.maxX + radius || z < b.minZ - radius || z > b.maxZ + radius) continue;
       for (const solid of chunk.features.colliders) {
         const dx = x - solid.x, dz = z - solid.z, reach = solid.reach + radius;
-        if (dx * dx + dz * dz >= reach * reach || solid.woken || solid.clutter || solid.shape || solid.top - PAVEMENT_LEVEL <= .3) continue;
+        if (dx * dx + dz * dz >= reach * reach || solid.woken || solid.clutter || solid.shape || solid.under !== undefined || solid.top - PAVEMENT_LEVEL <= .3) continue;
         if (!solid.corners || inside(solid.corners, x, z, radius)) return false;
       }
     }
@@ -720,7 +720,7 @@ function nearWay(scenery, minX, maxX, minZ, maxZ, radius) {
     if (!b || maxX < b.minX - radius || minX > b.maxX + radius || maxZ < b.minZ - radius || minZ > b.maxZ + radius) continue;
     const colliders = [];
     for (const solid of chunk.features.colliders) {
-      if (solid.woken || solid.clutter || solid.shape || solid.top - PAVEMENT_LEVEL <= .3) continue;
+      if (solid.woken || solid.clutter || solid.shape || solid.under !== undefined || solid.top - PAVEMENT_LEVEL <= .3) continue;
       // (a centimeter to spare, for the rounding of the points along the way)
       const dx = Math.max(minX - solid.x, 0, solid.x - maxX), dz = Math.max(minZ - solid.z, 0, solid.z - maxZ), reach = solid.reach + radius + .01;
       if (dx * dx + dz * dz < reach * reach) colliders.push(solid);

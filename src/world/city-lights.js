@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { PAVEMENT_LEVEL } from './city-route.js';
 import { LANTERN_HEIGHT } from './city-assets.js';
 import { randomAt } from './route.js';
+import { roomColour } from './city-glass.js';
 import { HAZE_AMOUNT } from '../player-fog.js';
 
 // The city's lights from far off, the way GTA draws its distant lights: every
@@ -56,6 +57,8 @@ const RECORD = 10;
 // for the windows, with a warmer and a cooler room now and then.
 const shown = hex => new THREE.Color(hex).getRGB({}, THREE.SRGBColorSpace);
 const LAMP_COLOR = shown('#ffc679'), WINDOW_COLORS = ['#e3c38d', '#f0b673', '#e4dcc6'].map(shown);
+// An ordinary lit pane's color as its instance holds it (see edgeWindows)
+const LIT_PANE = new THREE.Color('#e3c38d'), tone = new THREE.Color();
 
 const vertexShader = /* glsl */`
   uniform vec2 strength;
@@ -169,21 +172,25 @@ export class CityLights {
     const bright = (lantern ? .6 : .75) + hashAt(x, z, 5113) * .3, size = (lantern ? LANTERN_SIZE : LAMP_SIZE) * (.9 + hashAt(x, z, 5119) * .2);
     list.push(x, y, z, LAMP_COLOR.r * bright, LAMP_COLOR.g * bright, LAMP_COLOR.b * bright, size, 0, 0, 1);
   }
-  // A skyline chunk has just been built: its lit panes (the distant-lit
-  // items of city-building-parts.js), read from its instances now, since the
-  // far city may let the chunk go
+  // A skyline chunk has just been built: its lit panes (the distant-lit items
+  // of city-building-parts.js, which draw with its glass: see joinRooms in
+  // citydriver-world.js), read from its instances now, since the far city may
+  // let the chunk go
   add(chunk) {
     if (!chunk.distant) return;
     const windows = [];
     for (const mesh of chunk.group.children) {
-      if (!mesh.isInstancedMesh || !mesh.name.endsWith('distant-lit')) continue;
+      const first = mesh.name.endsWith('distant-lit') ? 0 : mesh.name.endsWith('distant-glass') ? mesh.userData.rooms : undefined;
+      if (!mesh.isInstancedMesh || first === undefined) continue;
       const m = mesh.instanceMatrix.array, ox = chunk.east + mesh.position.x, oy = mesh.position.y, oz = -chunk.start + mesh.position.z;
-      for (let i = 0; i < mesh.count; i++) {
+      for (let i = first; i < mesh.count; i++) {
         const k = i * 16, x = m[k + 12] + ox, y = m[k + 13] + oy, z = m[k + 14] + oz;
         const width = Math.hypot(m[k], m[k + 1], m[k + 2]), height = Math.hypot(m[k + 4], m[k + 5], m[k + 6]);
         const out = Math.hypot(m[k + 8], m[k + 10]) || 1;
         const tint = hashAt(x, z + y, 7211), bright = .62 + hashAt(x + y, z, 7213) * .38;
-        const color = WINDOW_COLORS[tint < .12 ? 1 : tint > .9 ? 2 : 0];
+        // (a lamp of its own color, a mast's red one say, keeps it)
+        const own = mesh.instanceColor && roomColour(tone.fromArray(mesh.instanceColor.array, i * 3)), lamp = own && Math.abs(own.r - LIT_PANE.r) + Math.abs(own.g - LIT_PANE.g) + Math.abs(own.b - LIT_PANE.b) > .05;
+        const color = lamp ? own.getRGB({}, THREE.SRGBColorSpace) : WINDOW_COLORS[tint < .12 ? 1 : tint > .9 ? 2 : 0];
         windows.push(x, y, z, color.r * bright, color.g * bright, color.b * bright, Math.sqrt(width * height) * PANE_GLOW, m[k + 8] / out, m[k + 10] / out, 0);
       }
     }

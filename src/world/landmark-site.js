@@ -5,8 +5,17 @@ import { offsetPolygon, dedupePolygon, signedArea, calcPolygonArea, fitRectangle
 // is on the street the landmark faces.
 // The site: the lot's main street edge and a rectangle square to it. The
 // main edge is the longest street edge, or the one `front(a, b)` scores
-// highest.
+// highest. (Each round of dealing the venues asks for the same lots' sites
+// again: one with no `front` is found once, until they are dealt.)
+let found = new Map();
+export const forgetSites = () => { found = new Map(); };
 export function landmarkSite(lot, front = null) {
+  if (front) return findSite(lot, front);
+  let kept = found.get(lot.polygon);
+  if (!kept || kept.edges !== lot.edges) found.set(lot.polygon, kept = { edges: lot.edges, site: findSite(lot, null) });
+  return kept.site;
+}
+function findSite(lot, front) {
   let polygon = dedupePolygon(lot.polygon), kinds = lot.edges?.length === polygon.length ? lot.edges : null;
   if (signedArea(polygon) < 0) { polygon = polygon.slice().reverse(); kinds = null; }
   const n = polygon.length;
@@ -38,12 +47,17 @@ export const VENUE_SIZE = {
   depot: [20, 24, 36, 52], market: [20, 22, 34, 44], farmersmarket: [20, 20, 34, 40], cinema: [16, 16, 28, 28],
   music: [16, 15, 26, 26], observatory: [16, 16, 26, 26], sports: [24, 28, 40, 48], firehouse: [16, 14, 26, 22],
   donut: [14, 12, 22, 20], clock: [16, 16, 30, 30], art: [16, 16, 32, 32], garden: [18, 16, 34, 26],
+  // (the tall landmarks)
+  church: [16, 24, 19, 34], campanile: [11, 11, 14, 15], gate: [22, 16, 34, 20], courts: [32, 28, 42, 34], college: [34, 30, 44, 38],
+  opera: [32, 36, 40, 50], powerhouse: [32, 26, 44, 32], gasholder: [26, 28, 34, 36], docktower: [20, 13, 30, 18], watertower: [11, 11, 18, 18],
+  windmill: [20, 18, 32, 24], pagoda: [16, 16, 20, 20], lookout: [18, 18, 20, 20], radio: [17, 17, 26, 26], emporium: [26, 24, 48, 36],
 };
-const FORECOURT = { cityhall: 9, museum: 8, library: 7, postoffice: 6, hospital: 7, bathhouse: 6, station: 8, hotel: 5, observatory: 5, firehouse: 7 };
+const FORECOURT = { cityhall: 9, museum: 8, library: 7, postoffice: 6, hospital: 7, bathhouse: 6, station: 8, hotel: 5, observatory: 5, firehouse: 7,
+  church: 7, campanile: 1.5, gate: 4, courts: 8, college: 7, opera: 8, powerhouse: 7, gasholder: 5, docktower: 3, watertower: 2.5, windmill: 6, pagoda: 7, lookout: 6, radio: 2.5, emporium: 3 };
 // The districts whose lots have no lawns (see INSETS in city-buildings.js).
 // A venue on a lot there has paved grounds, and a cinema, club or hotel
 // stands nearer its street, closer to the building line either side of it.
-export const PAVED_DISTRICTS = new Set(['Old town', 'Market district', 'Midtown', 'Warehouse district']);
+export const PAVED_DISTRICTS = new Set(['Old town', 'Market district', 'Downtown', 'Midtown', 'Warehouse district']);
 const TIGHT_FORECOURT = { cinema: 1, music: 1, hotel: 2.5 };
 export const venueFits = (site, type) => Boolean(site) && site.width >= (VENUE_SIZE[type]?.[0] ?? 14) && site.depth >= (VENUE_SIZE[type]?.[1] ?? 12);
 // The building's rectangle on its site: centered on it along the street, set

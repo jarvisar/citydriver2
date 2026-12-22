@@ -291,8 +291,11 @@ test('the world holds what never moves, its residents aside, and says when it ch
     const lamp = chunks.flatMap(chunk => chunk.features.colliders).find(c => c.prop?.ready && c.prop.pieces.some(piece => piece.kind === 'lamp'));
     statics.dirty = false; lamp.prop.hide(true); assert.equal(statics.dirty, true, 'knocked'); lamp.prop.hide(false);
     statics.dirty = false; world.setShadowDetail(false); assert.equal(statics.dirty, true, 'low detail'); world.setShadowDetail(true);
-    const region = (x, z) => new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().makeOrthographic(x - 100, x + 100, 1000, -1000, z - 100, z + 100)
-      .multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2).invert()));
+    const region = (x, z) => {
+      const sun = new THREE.OrthographicCamera(-100, 100, 100, -100, 0, 2000);
+      sun.position.set(x, 1000, z); sun.up.set(0, 0, -1); sun.lookAt(x, 0, z); sun.updateMatrixWorld();
+      return new THREE.Frustum().setFromProjectionMatrix(new THREE.Matrix4().multiplyMatrices(sun.projectionMatrix, sun.matrixWorldInverse));
+    };
     const chunk = chunks[0], middle = new THREE.Vector3(chunk.east + 80, 0, -chunk.start - 80);
     statics.frustum = region(middle.x + 5000, middle.z); statics.dirty = false;
     world.castersMoved(chunk); assert.equal(statics.dirty, false, 'far from the region');

@@ -1,11 +1,12 @@
 import { CITY, cityDistrict, cityCell, cityStyleDistrict } from './world/city.js';
 import { lanePose, nearestLanePose, waterAt } from './world/city-route.js';
 import { navGraph } from './world/nav-graph.js';
-import { CITY_PLACES, PLACE_TYPES, LANDMARK_TYPES, SPACE_NAMES, VENUE_DISTRICTS, NOT_IN_GARDENS } from './world/city-places.js';
+import { CITY_PLACES, PLACE_TYPES, LANDMARK_TYPES, SPACE_NAMES, TALL_PLACES, VENUE_DISTRICTS, NOT_IN_GARDENS } from './world/city-places.js';
 import { placeName } from './world/city-businesses.js';
 import { randomAt } from './world/route.js';
-import { landmarkSite, venueFits, venueFootprint, VENUE_SIZE, PAVED_DISTRICTS } from './world/landmark-site.js';
+import { landmarkSite, forgetSites, venueFits, venueFootprint, VENUE_SIZE, PAVED_DISTRICTS } from './world/landmark-site.js';
 import { cityParks } from './world/city-parks.js';
+import { dealTall } from './tall-sites.js';
 import { averagePoint, calcPolygonArea, polygonCentroid, interiorPoint, insidePolygon, distanceToPolyline } from './mapgen/polygon-util.js';
 
 // Places worth a taxi ride. The open-air ones are the city's parks and
@@ -20,6 +21,7 @@ export const BLOCK_VENUES = new Set(['cityhall', 'museum', 'station', 'hospital'
 const BLOCK_SPACING = 380, LOT_SPACING = 300, EACH = 2;
 let places = null;
 const apart = (a, b) => Math.hypot(a.centre.x - b.centre.x, a.centre.y - b.centre.y);
+const within = (a, b, reach) => Math.abs(a.centre.x - b.centre.x) < reach && apart(a, b) < reach;
 
 // The curbside lane of the street nearest `p` (not a park walk), running so
 // that `toward` is on the driver's right, a little way along the street if
@@ -45,7 +47,7 @@ function entranceFacing(p, toward, radius = 60, normal = null) {
 // stretch of that. The longest side alone is most often a side street: three
 // in four venues with a block to themselves had their fronts round the corner
 // from an avenue running down their flank.
-const STREET_RANK = { main: 3, ring: 3, major: 2, coast: 2, riverbank: 2 };
+const STREET_RANK = { main: 3, ring: 3, major: 2, riverbank: 2 };
 function busiest(polygon) {
   let longest = 0;
   for (let i = 0; i < polygon.length; i++) longest = Math.max(longest, polygon[i].distanceTo(polygon[(i + 1) % polygon.length]));
@@ -69,8 +71,11 @@ function facingBusiest(site, type) {
 // between two of them is all a circus has room for.
 function squareDoor(entry, centre) {
   const ring = entry.park.polygon, score = busiest(ring);
+  // (the busiest side with a walk out to it, if any has one)
+  const mouths = entry.walks.filter(walk => walk.length === 2).map(walk => walk[0]), sides = ring.map((p, i) => [p, ring[(i + 1) % ring.length]]);
+  const walked = line => mouths.some(p => distanceToPolyline(p, line) < 30), open = sides.some(walked);
   let side = 0, best = -Infinity;
-  for (let i = 0; i < ring.length; i++) { const value = score(ring[i], ring[(i + 1) % ring.length]); if (value > best) { side = i; best = value; } }
+  sides.forEach((line, i) => { const value = !open || walked(line) ? score(...line) : -Infinity; if (value > best) { side = i; best = value; } });
   const a = ring[side], b = ring[(side + 1) % ring.length], middle = { x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 };
   const ends = entry.walks.filter(walk => walk.length === 2).map(walk => walk[0]);
   if (entry.circus) {
@@ -129,7 +134,7 @@ function spread(candidates, target, taken, least, floor = least) {
   const pick = spacing => {
     const chosen = [];
     for (const site of candidates) {
-      if (taken.some(other => apart(other, site) < Math.min(least, spacing)) || chosen.some(other => apart(other, site) < spacing)) continue;
+      if (taken.some(other => within(other, site, Math.min(least, spacing))) || chosen.some(other => within(other, site, spacing))) continue;
       chosen.push(site);
     }
     return chosen;
@@ -205,13 +210,15 @@ function buildPlaces() {
   // The venues. City Hall has the best block near downtown; the other grand
   // venues blocks well apart across the city, and the rest lots between them.
   const blockTypes = LANDMARK_TYPES.filter(type => type !== 'cityhall' && BLOCK_VENUES.has(type) && !open.has(type));
-  const lotTypes = LANDMARK_TYPES.filter(type => !BLOCK_VENUES.has(type));
+  const lotTypes = LANDMARK_TYPES.filter(type => !BLOCK_VENUES.has(type) && !TALL_PLACES[type]);
   const blocks = blockCandidates().sort((a, b) => b.score - a.score || a.salt - b.salt);
   const downtown = site => Math.hypot(site.centre.x - CITY.downtown.u, site.centre.y - CITY.downtown.s);
   let hall = null, hallScore = -Infinity;
-  for (const site of blockCandidates({ most: 16000, fill: .5, squares: true })) {
+  // (on a block with room for its fountains, if there is one)
+  const halls = blockCandidates({ most: 16000, fill: .5, squares: true }).filter(site => venueFits(site.site, 'cityhall'));
+  for (const roomy of [true, false]) if (!hall) for (const site of halls) {
     const score = site.score - downtown(site) / 30;
-    if (venueFits(site.site, 'cityhall') && score > hallScore) { hall = site; hallScore = score; }
+    if ((!roomy || calcPolygonArea(site.polygon) > 5000) && score > hallScore) { hall = site; hallScore = score; }
   }
   const taken = hall ? [hall] : [];
   const grand = spread(blocks.filter(site => site.block !== hall?.block), EACH * blockTypes.length, taken, BLOCK_SPACING);
@@ -240,6 +247,8 @@ function buildPlaces() {
       if (site) { kinds.set(site, type); break; }
     }
   }
+  // Then the tall landmarks, on what the others left (see tall-sites.js)
+  for (const [site, type] of dealTall([...kinds.keys()], out.map(place => ({ centre: { x: place.u, y: place.s } })))) kinds.set(site, type);
   for (const [site, type] of kinds) {
     const variant = type === 'cityhall' ? 0 : nextVariant(type), whole = site.block !== undefined, footprint = venueFootprint(facingBusiest(site, type), type, whole, !whole && PAVED_DISTRICTS.has(site.district));
     // The drop-off is in the curbside lane of the street the landmark faces,
@@ -251,6 +260,7 @@ function buildPlaces() {
       ...(whole ? { block: site.block } : { lot: site.lot }), polygon: site.polygon, footprint });
   }
   namePlazas(out);
+  forgetSites();
   return out;
 }
 // A fountain square takes its name from what is round it: Station Square by

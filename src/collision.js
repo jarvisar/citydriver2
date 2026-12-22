@@ -260,6 +260,17 @@ const CLEAR = 2.2, CLOSE = .5, SPREAD = .22, FOOT = .22;
 const WALL = .2;
 // Room for a camera's near plane in any look direction. Keep the same allowance
 // for eaves and awnings as the chase sight line, including above a roof.
+// Whether something reaching up to `top` goes under a solid that has an
+// underside: the wall over an archway (`under`, the height it starts at)
+export const passesUnder = (solid, top) => solid.under !== undefined && top <= solid.under;
+// The lowest underside over a footprint (as sceneryContacts takes it) that was
+// over `head` before it rose, or Infinity: a ceiling to whatever rises under
+// it. Met as a wall it threw them out sideways, through the piers.
+export function lidOver(chunks, car, head) {
+  let lid = Infinity;
+  sceneryContacts(() => car, chunks, (contact, solid) => { if (solid.under >= head - .01) lid = Math.min(lid, solid.under); });
+  return lid;
+}
 export function cameraClearance(chunks, point, origin = 0) {
   const radius = 1 + CLEAR, circle = { x: point.x, z: point.z - origin, radius };
   let room = radius;
@@ -269,7 +280,7 @@ export function cameraClearance(chunks, point, origin = 0) {
       || circle.z + radius < bounds.minZ || circle.z - radius > bounds.maxZ) continue;
     for (const solid of chunk.features.colliders) {
       if (solid.shape) continue;
-      const above = Math.max(0, point.y - (solid.ridge ?? solid.top ?? Infinity));
+      const above = Math.max(0, point.y - (solid.ridge ?? solid.top ?? Infinity), (solid.under ?? -Infinity) - point.y);
       if (above >= room || Math.abs(circle.x - solid.x) > solid.reach + radius || Math.abs(circle.z - solid.z) > solid.reach + radius) continue;
       const contact = circleContact(circle, solid);
       if (contact) room = Math.min(room, Math.hypot(Math.max(0, radius - contact.depth), above));
@@ -316,7 +327,7 @@ export class CameraSight {
           const pieces = [];
           for (let j = first; colliders[j]?.hull === hull; j++) pieces.push(colliders[j]);
           blocks.push({ pieces, top: solid.ridge ?? solid.top, car: false }); first = -1;
-        } else blocks.push({ pieces: [solid], top: car ? cars.ground + (solid.height ?? ROOF) : solid.ridge ?? solid.top, car: Boolean(car) });
+        } else blocks.push({ pieces: [solid], top: car ? cars.ground + (solid.height ?? ROOF) : solid.ridge ?? solid.top, under: solid.under, car: Boolean(car) });
       }
     }
     for (const body of cars?.bodies ?? []) {
@@ -327,7 +338,7 @@ export class CameraSight {
   // Whether a point is in a building or, with `cars`, a car, or all but against its side
   holds(point, cars = true) {
     const x = point.x, z = point.z - this.origin;
-    return this.blocks.some(({ pieces, top, car }) => (cars || !car) && point.y < top + WALL && pieces.some(piece => lineThrough(piece, x, z, 0, 0, car ? WALL / 2 : WALL) !== null));
+    return this.blocks.some(({ pieces, top, under = -Infinity, car }) => (cars || !car) && point.y < top + WALL && point.y > under - WALL && pieces.some(piece => lineThrough(piece, x, z, 0, 0, car ? WALL / 2 : WALL) !== null));
   }
   // How far along the line from `from`, over whoever it follows, to `to`,
   // where the camera would be, it first comes too near a building below its
@@ -337,7 +348,7 @@ export class CameraSight {
     const x = from.x, z = from.z - this.origin, dx = to.x - from.x, dz = to.z - from.z, dy = to.y - from.y;
     const near = this.near, spread = hard ? 0 : SPREAD * Math.hypot(dx, dz);
     let open = 1;
-    for (const { pieces, top, car } of this.blocks) {
+    for (const { pieces, top, under, car } of this.blocks) {
       // A footprint in pieces (see footprintSolids in world/colliders.js) is
       // one building: those the line runs through one into the next are one
       // stretch of it. Piece by piece, a camera following a car along its
@@ -355,6 +366,13 @@ export class CameraSight {
         if (Math.abs(dy) < 1e-9) { if (from.y >= ceiling) continue; }
         else if (dy < 0) enter = Math.max(enter, (ceiling - from.y) / dy);
         else leave = Math.min(leave, (ceiling - from.y) / dy);
+        // (and through an archway it is clear until it rises to the wall over it)
+        if (under !== undefined) {
+          const lintel = under - CLOSE;
+          if (Math.abs(dy) < 1e-9) { if (from.y <= lintel) continue; }
+          else if (dy > 0) enter = Math.max(enter, (lintel - from.y) / dy);
+          else leave = Math.min(leave, (lintel - from.y) / dy);
+        }
         // If the player starts inside the actual volume there is nowhere better
         // along this ray; a roof entry from above still has a positive fraction.
         if (enter >= 0 && enter <= Math.min(leave, 1) && enter < open) open = enter;
@@ -449,19 +467,35 @@ export function roofUnder(chunks, points, below, machine = false) {
   return machine && held !== (1 << points.length) - 1 ? -Infinity : best;
 }
 // How high a building's roof is at p ({ x, z }), for someone standing on it:
-// a flat roof at its top, a pitched one on its slope (`pitch`, see roofPitch
-// in city-buildings.js), from its ridge down to its eaves. A ramp or a mound
-// (`shape`, see shapeHeight) is its own slope.
+// a flat roof at its top, a pitched one on its slope. Its `pitch` is the
+// faces it was laid in (see facesHeight), or of a plain gabled or hipped one
+// the ridge (`from`, `to`), how far it is from there to the eaves (`run`),
+// their height and whether it ends in gables. A ramp or a mound (`shape`,
+// see shapeHeight) is its own slope.
 export function roofSurface(solid, p) {
   if (solid.shape) return shapeHeight(solid.shape, p);
   const pitch = solid.pitch;
   if (!pitch) return solid.ridge ?? solid.top;
+  if (pitch.faces) return facesHeight(pitch, p);
   const { from: a, to: b, run, eaves, gable } = pitch, dx = b.x - a.x, dz = b.z - a.z, length = dx * dx + dz * dz;
   const t = length > 1e-9 ? ((p.x - a.x) * dx + (p.z - a.z) * dz) / length : 0;
   // (across from the ridge's line, and on a hip past its ends: each face is
   // a plane, and measured straight from the ridge they sank into the hips)
   const across = Math.hypot(p.x - a.x - dx * t, p.z - a.z - dz * t), past = gable ? 0 : Math.max(0, -t, t - 1) * Math.sqrt(length);
   return eaves + (solid.ridge - eaves) * Math.max(0, 1 - Math.max(across, past) / run);
+}
+// How high the faces of a roof are over p, the highest where they lap, or its
+// eaves where there is none (`faces`: x, height and z of each one's corners in
+// turn, as RoofFaces in city-roof-forms.js keeps them as it lays them)
+function facesHeight({ faces, eaves }, p) {
+  let best = -Infinity;
+  for (let o = 0; o < faces.length; o += 9) {
+    const ax = faces[o], az = faces[o + 2], ux = faces[o + 3] - ax, uz = faces[o + 5] - az, vx = faces[o + 6] - ax, vz = faces[o + 8] - az, px = p.x - ax, pz = p.z - az;
+    const area = ux * vz - uz * vx, s = (px * vz - pz * vx) / area, t = (ux * pz - uz * px) / area;
+    if (s < -1e-3 || t < -1e-3 || s + t > 1 + 1e-3) continue;
+    best = Math.max(best, faces[o + 1] + (faces[o + 4] - faces[o + 1]) * s + (faces[o + 7] - faces[o + 1]) * t);
+  }
+  return best > -Infinity ? best : eaves;
 }
 // A ramp or a mound to drive over (see city-jumps.js), as its collider's
 // `shape`. A ramp climbs `rise` over `run` from its foot (`x`, `z`, the middle

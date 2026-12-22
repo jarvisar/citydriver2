@@ -89,8 +89,10 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   scene.onBeforeRender = (renderer, scene, camera) => {
     // (not in a pass that draws the scene again in one material, the soft
     // shading's depth: it follows a render through the same lens, and a
-    // culler showing a mesh again would undo what that pass hides)
-    if (!cullers.size || scene.overrideMaterial) return;
+    // culler showing a mesh again would undo what that pass hides: only what
+    // was shown for the sun alone goes again)
+    if (scene.overrideMaterial) { shadowCache.statics.showUnseen(false); return; }
+    if (!cullers.size) return;
     sun.shadow.updateMatrices(sun);
     const shadow = renderer.shadowMap.enabled && sun.castShadow ? sun.shadow.getFrustum() : null;
     for (const cull of cullers) cull(camera, shadow, scene.fog);

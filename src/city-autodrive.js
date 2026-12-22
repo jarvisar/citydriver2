@@ -61,7 +61,7 @@ export class CityAutodrive {
   // junction with theirs (see city-junctions.js), as this driver
   reset() { this.path = null; this.next = null; this.driver = { claim: null, leaving: null, stopWait: 0 }; }
   toggle() { this.enabled = !this.enabled; this.reset(); return this.enabled; }
-  canStart(player) { return Boolean(onRoadAt(player.s, player.u)); }
+  canStart(player) { return onRoadAt(player.s, player.u); }
   update(player, traffic, speedLimit = player.stats.topSpeed, dt = 1 / 60) {
     const nav = navGraph(), fresh = !this.path;
     if (!this.path) {

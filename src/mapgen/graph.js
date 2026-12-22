@@ -57,6 +57,7 @@ export function findIntersections(segments, cellSize = 40) {
     segment.index = index;
     const x0 = Math.floor(Math.min(segment.from.x, segment.to.x) / cellSize), x1 = Math.floor(Math.max(segment.from.x, segment.to.x) / cellSize);
     const y0 = Math.floor(Math.min(segment.from.y, segment.to.y) / cellSize), y1 = Math.floor(Math.max(segment.from.y, segment.to.y) / cellSize);
+    segment.x0 = x0; segment.x1 = x1; segment.y0 = y0; segment.y1 = y1;
     for (let cx = x0; cx <= x1; cx++) for (let cy = y0; cy <= y1; cy++) {
       const key = cellKey(cx, cy);
       let cell = cells.get(key);
@@ -67,9 +68,13 @@ export function findIntersections(segments, cellSize = 40) {
   const seen = new Set(), out = [], count = segments.length;
   for (const cell of cells.values()) {
     for (let i = 0; i < cell.length; i++) for (let j = i + 1; j < cell.length; j++) {
-      const a = cell[i], b = cell[j], key = a.index < b.index ? a.index * count + b.index : b.index * count + a.index;
-      if (seen.has(key)) continue;
-      seen.add(key);
+      const a = cell[i], b = cell[j];
+      // (a pair that shares more than this one cell comes up again in the others)
+      if (Math.min(a.x1, b.x1) > Math.max(a.x0, b.x0) || Math.min(a.y1, b.y1) > Math.max(a.y0, b.y0)) {
+        const key = a.index < b.index ? a.index * count + b.index : b.index * count + a.index;
+        if (seen.has(key)) continue;
+        seen.add(key);
+      }
       if (a.from === b.from || a.from === b.to || a.to === b.from || a.to === b.to) continue;
       const point = segmentIntersection(a.from, a.to, b.from, b.to, 1e-9);
       if (point) out.push({ point, segments: [a, b] });
@@ -80,7 +85,7 @@ export function findIntersections(segments, cellSize = 40) {
 
 export default class Graph {
   // Builds a graph from streamlines: finds every intersection and links the
-  // nodes in order along each polyline. edgeRoads maps "a:b" node ids to the
+  // nodes in order along each polyline. edgeRoads maps two nodes' edgeKey to the
   // index of the streamline that joins them.
   constructor(streamlines, dstep, deleteDangling = false) {
     let nextId = 0;
@@ -129,7 +134,17 @@ export default class Graph {
     this.nodes = index.data();
     this.restoreAdjacency();
   }
-  static edgeKey(a, b) { return a.id < b.id ? `${a.id}:${b.id}` : `${b.id}:${a.id}`; }
+  // The same graph less its dead ends, as deleteDangling makes it
+  trimmed() {
+    const graph = Object.create(Graph.prototype), copies = new Map(this.nodes.map(n => [n, new Node(n.value, n.id)])), left = new Set(copies.values());
+    for (const [n, copy] of copies) for (const neighbor of n.neighbors) copy.neighbors.add(copies.get(neighbor));
+    for (const n of copies.values()) graph.deleteDanglingNodes(n, { remove: gone => left.delete(gone) });
+    graph.edgeRoads = this.edgeRoads; graph.nodes = [...left];
+    graph.restoreAdjacency();
+    return graph;
+  }
+  // (a number, for up to 2^26 nodes)
+  static edgeKey(a, b) { return a.id < b.id ? a.id * 0x4000000 + b.id : b.id * 0x4000000 + a.id; }
   // Each node's neighbors as a list, for PolygonFinder
   restoreAdjacency() { for (const n of this.nodes) n.adj = Array.from(n.neighbors); }
   // Remove dead ends so polygon finding is not confused by them
@@ -156,7 +171,7 @@ export default class Graph {
         closest = index.find(x, y, radius + step / 2);
       }
       // Order by progress along the segment, not by closeness to the step point
-      toAdd.sort((a, b) => (a.value.x - start.x) * difference.x + (a.value.y - start.y) * difference.y
+      if (toAdd.length > 1) toAdd.sort((a, b) => (a.value.x - start.x) * difference.x + (a.value.y - start.y) * difference.y
         - (b.value.x - start.x) * difference.x - (b.value.y - start.y) * difference.y);
       along.push(...toAdd);
     }

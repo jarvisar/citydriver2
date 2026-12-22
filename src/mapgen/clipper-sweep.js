@@ -1,6 +1,6 @@
 // Clipper sweeps a boolean scanbeam by scanbeam, and at each one goes over
 // every edge crossing it several times, though all but a few only pass
-// through. Three of its methods are replaced here by the same steps with
+// through. Four of its methods are replaced here by the same steps with
 // less work in them. The results are the library's own, point for point
 // (tests/clipper-sweep.test.js runs a city's booleans both ways), in about
 // half the time. They are written against one version of the library, and
@@ -11,9 +11,23 @@ export function quickenSweep(ClipperLib) {
   const topX = ClipperLib.Clipper.TopX, round = ClipperLib.Clipper.Round;
   const isHorizontal = ClipperLib.ClipperBase.IsHorizontal, slopesEqual = ClipperLib.ClipperBase.SlopesEqual5;
 
-  // (The library emptied the ghost joins before every scanbeam, a slow call
-  // even on a list that is nearly always empty.)
+  // Where the sweep last meets a path of each type (it runs from the greatest Y to the least)
+  const { AddPath } = sweep, { ctIntersection, ctDifference } = ClipperLib.ClipType, { ptSubject, ptClip } = ClipperLib.PolyType;
+  sweep.AddPath = function (path, type, closed) {
+    const ends = this.ends ??= { [ptSubject]: Infinity, [ptClip]: Infinity };
+    for (const { Y } of path) ends[type] = Math.min(ends[type], Y);
+    return AddPath.call(this, path, type, closed);
+  };
+
+  // (The library swept on to the last edge of all. Past the last of the
+  // subject, a difference or an intersection has nothing more to add, nor an
+  // intersection past the last of the clip: a tile of ground less every road
+  // that crosses it is done at the tile's edge, not the roads' far ends. And
+  // it emptied the ghost joins before every scanbeam, a slow call even on a
+  // list that is nearly always empty.)
   sweep.ExecuteInternal = function () {
+    const { [ptSubject]: subject, [ptClip]: clip } = this.ends ?? {};
+    const end = this.m_ClipType === ctDifference ? subject : this.m_ClipType === ctIntersection ? Math.max(subject, clip) : -Infinity;
     try {
       this.Reset();
       this.m_SortedEdges = null; this.m_Maxima = null;
@@ -26,6 +40,7 @@ export function quickenSweep(ClipperLib) {
         if (!this.ProcessIntersections(topY.v)) return false;
         this.ProcessEdgesAtTopOfScanbeam(topY.v);
         botY.v = topY.v;
+        if (botY.v < end) break;
         this.InsertLocalMinimaIntoAEL(botY.v);
       }
       for (let i = 0, n = this.m_PolyOuts.length; i < n; i++) {

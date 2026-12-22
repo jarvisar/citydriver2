@@ -146,7 +146,7 @@ function signedWall(type, span, floors, upstairs, plots = []) {
     box(x, y, s, w, h, d, colour, kind) { (kind === 'glass' || kind === 'lit' ? windows : pieces).push({ x, y, s, w, h, d }); },
     signFace() {}, doubleSign(key, sign, x, y, s, yaw, w, h) { hung.push({ sign, x, y, s, w, h }); } };
   const f = edgeFacade(c, { x: 5, y: 9 }, { x: 5 + span * .8, y: 9 - span * .6 }), b = { type, variation: 1, accent: '#386f73' };
-  f.street = true; f.plots = plots;
+  f.street = true; f.plots = () => plots;
   const bottom = G + 5.4, top = bottom + floors * 3.6;
   upstairsSign(c, f, upstairs, windowBays(b, f), 1, bottom, top);
   edgeWindows(c, b, f, bottom, floors, seededRandom(7));
@@ -196,9 +196,12 @@ test('a name on the roof stands on a frame behind the parapet, as wide as the fr
     assert.ok(face.y - face.h / 2 > parapet && face.outward < -.3, `${sign.name} stands over and behind the parapet`);
     assert.ok(Math.abs(face.w / face.h - sign.aspect) < 1e-9 && face.h >= 1.2);
     assert.equal(face.back === null, Boolean(sign.letters), 'a board has its back, cut-out letters none');
-    const legs = posts.filter(p => p.h > 1).map(p => ({ ...p, ...f.local(p.x, p.s) }));
+    const legs = posts.filter(p => p.h > 1 && p.w < .2).map(p => ({ ...p, ...f.local(p.x, p.s) }));
     assert.ok(legs.length >= 2 && legs.every(p => Math.abs(p.y - p.h / 2 - roof) < 1e-9 && p.outward < face.outward), 'posts stand on the roof behind the board');
     assert.ok(legs.every(p => Math.abs(p.offset) < face.w / 2), 'posts stay behind the board');
+    const back = posts.filter(p => p.h > 1 && p.w > 1).map(p => ({ ...p, ...f.local(p.x, p.s) }));
+    assert.equal(back.length, sign.letters ? 0 : 1, 'a board is backed, cut-out letters are not');
+    assert.ok(back.every(p => p.w <= face.w && p.h <= face.h && p.outward < face.outward - face.back), 'by a panel no bigger than it, behind its edge');
     // (the strip kept clear of chimneys covers the frame)
     for (const p of [...legs, face]) assert.ok(insidePolygon({ x: p.x, y: p.s }, strip), 'the frame is inside the strip kept clear');
   }

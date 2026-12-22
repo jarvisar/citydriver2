@@ -65,12 +65,12 @@ try {
       check(game.currentMenuModel().items.find(item => item.id === 'offer-buy').disabled, 'it can\'t be bought without the money');
       game.currentMenuModel().items.find(item => item.label === 'Back').activate();
       check(game.currentMenuModel().id === 'car-dialog', 'back to the garage from an offer');
-      game.taxi.fleet.credit(12000);
+      const held = game.taxi.fleet.balance; game.taxi.fleet.credit(12000);
       game.currentMenuModel().items.find(item => item.id === 'sports').activate();
       const bought = closed('car-dialog');
       game.currentMenuModel().items.find(item => item.id === 'offer-buy').activate();
       await bought;
-      check(game.carId === 'sports' && game.taxi.fleet.owned.has('sports') && game.taxi.fleet.balance === 0, 'buying a car puts the player in it');
+      check(game.carId === 'sports' && game.taxi.fleet.owned.has('sports') && game.taxi.fleet.balance === held, 'buying a car puts the player in it');
       check(!game.paused, 'a car just bought goes straight to the drive');
       await game.action('pause'); await row('garage').activate();
       const garageClosed = closed('car-dialog');
@@ -83,7 +83,7 @@ try {
       check(game.paused && game.currentMenuModel().id === 'pause', 'and Back goes back to the pause menu');
       // (the cabs are the garage's too)
       await row('taxi').activate(); await game.action('pause'); await row('garage').activate();
-      game.taxi.fleet.credit(10000);
+      const saved = game.taxi.fleet.balance; game.taxi.fleet.credit(10000);
       document.querySelector('#garage-wallet').textContent = '$999999';
       document.querySelector('[data-car="taxiGT"]').disabled = true;
       const cab = game.currentMenuModel().items.find(item => item.id === 'taxiGT');
@@ -92,7 +92,7 @@ try {
       cab.activate(); check(game.currentMenuModel().id === 'car-offer', 'an unowned cab opens its offer');
       const cabBought = closed('car-dialog');
       game.currentMenuModel().items.find(item => item.id === 'offer-buy').activate(); await cabBought;
-      check(game.taxi.fleet.balance === 0 && game.taxi.fleet.selected === 'taxiGT' && game.vehicle.carId === 'taxiGT', 'a cab bought in free drive is driven, and drives the shifts');
+      check(game.taxi.fleet.balance === saved && game.taxi.fleet.selected === 'taxiGT' && game.vehicle.carId === 'taxiGT', 'a cab bought in free drive is driven, and drives the shifts');
       await game.action('pause');
       check(game.paused && game.currentMenuModel().id === 'pause', 'back to the pause menu');
       // The shift starts with its first fare: the cab stopped in a ring

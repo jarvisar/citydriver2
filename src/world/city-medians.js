@@ -2,7 +2,7 @@ import { CITY, PolygonIndex } from './city.js';
 import { navGraph } from './nav-graph.js';
 import { junctionGeometry, CROSSWALK } from './junction-geometry.js';
 import { offsetPolyline, offsetPolygon } from '../mapgen/polygon-util.js';
-import { intersection, region } from '../mapgen/booleans.js';
+import { intersection, regionNear, region } from '../mapgen/booleans.js';
 
 // The raised medians down the middle of the boulevards and the ring's
 // parkway: one strip along each street between its junctions, its rounded
@@ -49,7 +49,7 @@ export function roundedStrip(points, halfWidth, steps = 5) {
 let medians = null;
 export function cityMedians(nav = navGraph()) {
   if (medians?.nav === nav) return medians;
-  const geometry = junctionGeometry(nav), list = [], index = new PolygonIndex(24);
+  const geometry = junctionGeometry(nav), list = [], index = new PolygonIndex(24), land = region(CITY.land);
   for (const edge of nav.edges) {
     const profile = edge.profile;
     if (!profile.median || edge.kind === 'path') continue;
@@ -62,7 +62,7 @@ export function cityMedians(nav = navGraph()) {
     // Grass stops at the abutments; over water the same raised separator is
     // stone. Clip the whole lawn, including where one edge crosses a bank.
     const lawn = offsetPolygon(polygon, -.3);
-    const lawns = lawn.length >= 3 ? intersection([lawn], region(CITY.land)) : [];
+    const lawns = lawn.length >= 3 ? intersection([lawn], regionNear(land, lawn)) : [];
     const median = { edge, points, polygon, lawns, halfWidth: profile.median, planted: Boolean(profile.trees) };
     list.push(median);
     index.add(polygon, median);

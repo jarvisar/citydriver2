@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { carEntry } from './cars.js';
-import { collideScenery, roofAt, roofSurface, sceneryContacts } from './collision.js';
+import { collideScenery, passesUnder, roofAt, roofSurface, sceneryContacts } from './collision.js';
 import { rock, rockFrom } from './impact.js';
 import { BUS_MODEL, BUS_DOORS } from './traffic-models.js';
 import { parkedSpec } from './special-models.js';
@@ -522,7 +522,7 @@ export class OnFoot {
     let blocked = false;
     // (the roof they would stand on is no wall)
     if (chunks) sceneryContacts(() => ({ x, z, heading: 0, halfWidth: r, halfLength: r, radius: r }), chunks.values(), (contact, solid) => {
-      if (solid.top === undefined || floor < roofSurface(solid, at) - STEP) blocked = true;
+      if (solid.top === undefined || (floor < roofSurface(solid, at) - STEP && !passesUnder(solid, floor + 2))) blocked = true;
     });
     if (blocked) return NaN;
     const traffic = this.traffic, cars = [...(traffic.enabled ? [...traffic.vehicles, ...traffic.woken.filter(car => car.parked)] : []), ...(this.parked ? [this.parked] : [])];

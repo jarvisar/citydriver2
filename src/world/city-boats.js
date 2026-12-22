@@ -18,6 +18,8 @@ import { stableShadowDepth } from './shadow-depth.js';
 // view is long, each batch was three draws a frame for nothing that shows.
 const MODELS = ['launch', 'work'], SPEED = { launch: 4.2, work: 3.1 }, RANGE = 480, NEAR = 180;
 const HULLS = { launch: [6, 2.3], work: [7.6, 2.7] };
+// How far a boat and its wake reach from its middle (m)
+const BOAT = 12;
 
 // Its wake, flat on the water a little above it (the boat rises and falls
 // less than that): a foam patch behind the stern, the two arms of a V
@@ -84,7 +86,7 @@ export class HarbourBoats {
     }
     scene.add(this.group);
     this.matrix = new THREE.Matrix4(); this.position = new THREE.Vector3(); this.rotation = new THREE.Quaternion(); this.scale = new THREE.Vector3(1, 1, 1); this.up = new THREE.Vector3(0, 1, 0);
-    this.eye = new THREE.Vector3();
+    this.eye = new THREE.Vector3(); this.sphere = new THREE.Sphere(); this.near = false;
   }
   update(time, camera = null, reach = 0) {
     const counts = {}, range = Math.max(RANGE, reach || 0);
@@ -114,7 +116,17 @@ export class HarbourBoats {
         mesh.instanceMatrix.needsUpdate = true;
         mesh.computeBoundingSphere();
       }
+      this.near = near;
       if (count) paint.instanceColor.needsUpdate = true;
+    }
+  }
+  // Before each render: boats all over the harbor share a draw, and one sphere
+  // round them is always in the lens's frustum. `near` ones may still cast.
+  cull(view) {
+    for (const { paint, detail } of Object.values(this.meshes)) {
+      let seen = this.near && paint.count > 0;
+      for (let i = 0; i < paint.count && !seen; i++) { paint.getMatrixAt(i, this.matrix); seen = view.intersectsSphere(this.sphere.set(this.position.setFromMatrixPosition(this.matrix), BOAT)); }
+      paint.visible = detail.visible = seen;
     }
   }
   dispose() {

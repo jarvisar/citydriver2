@@ -49,8 +49,11 @@ test('every junction is controlled and the signal cycle alternates', () => {
     assert.ok(node.edges.length >= 3);
     for (const [edge, approach] of control.approaches) {
       assert.ok(['signal', 'stop', 'yield', 'priority'].includes(approach.kind));
-      // The stop line stands behind the crosswalk, which starts where the road leaves the junction
-      assert.ok(approach.clear >= 1 && approach.clear <= 34 && approach.clear <= edge.length * .45 + 1e-9, `clear ${approach.clear} on a ${Math.round(edge.length)} m street`);
+      // The stop line stands behind the crosswalk, which starts where the
+      // road leaves the junction: under half its street, or what the junction
+      // at the street's other end and a car waiting at this one leave of it
+      const far = controls.get(nav.nodes[edge.a === node.id ? edge.b : edge.a])?.approaches.get(edge)?.clear ?? 0;
+      assert.ok(approach.clear >= 1 && approach.clear <= 34 && (approach.clear <= edge.length * .45 + 1e-9 || approach.clear + far + 8 <= edge.length + 1e-9), `clear ${approach.clear} on a ${Math.round(edge.length)} m street`);
       assert.ok(approach.stopDistance > approach.clear + 3 && (!approach.link || approach.kind === 'priority'));
       if (approach.kind === 'signal') signals++; else if (approach.kind === 'stop') stops++; else priority++;
     }
@@ -211,15 +214,17 @@ test('autodrive never loses its way: it never whips round, circles on the spot o
 // Cars pinned to a long, plain street near the start (with no median, or
 // one that `where` picks), the rest out of the way: [along, speed, model
 // name, lane (its curb lane), direction (1)] each
-function pinnedStreet(player, cars, where = e => !e.profile.median) {
+function pinnedStreet(player, cars, where = e => !e.profile.median, reach = 100) {
   const traffic = new CityTraffic(new THREE.Scene(), player.route, player.s, 'city', player.u), start = journeyStart();
-  // (plain: straight over its first 100 m, within a meter, so no car slows
-  // there for a bend and meets a blow late)
-  const straight = e => {
-    const a = traffic.nav.pose(e, 0, 1, 0), b = traffic.nav.pose(e, 100, 1, 0), l = Math.hypot(b.u - a.u, b.s - a.s) || 1;
-    return Array.from({ length: 11 }, (_, k) => traffic.nav.pose(e, k * 10, 1, 0)).every(p => Math.abs((p.u - a.u) * (b.s - a.s) - (p.s - a.s) * (b.u - a.u)) / l < 1);
+  // (plain: straight over its first 100 m, or as far as the test stages cars,
+  // within a meter, so no car slows there for a bend and meets a blow late; or
+  // the nearest to that the city has)
+  const straight = (e, within) => {
+    const a = traffic.nav.pose(e, 0, 1, 0), b = traffic.nav.pose(e, reach, 1, 0), l = Math.hypot(b.u - a.u, b.s - a.s) || 1;
+    return Array.from({ length: reach / 10 + 1 }, (_, k) => traffic.nav.pose(e, k * 10, 1, 0)).every(p => Math.abs((p.u - a.u) * (b.s - a.s) - (p.s - a.s) * (b.u - a.u)) / l < within);
   };
-  const edge = traffic.nav.edges.filter(e => e.kind !== 'path' && e.length > 160 && where(e) && straight(e)).sort((a, b) => {
+  const long = traffic.nav.edges.filter(e => e.kind !== 'path' && e.length > Math.max(160, reach) && where(e)), plain = [1, 2, 4, 8].map(within => long.filter(e => straight(e, within))).find(list => list.length) ?? [];
+  const edge = plain.sort((a, b) => {
     const m = e => e.points[Math.floor(e.points.length / 2)];
     return Math.hypot(m(a).y - start.s, m(a).x - start.u) - Math.hypot(m(b).y - start.s, m(b).x - start.u);
   })[0];
@@ -532,8 +537,11 @@ const apart = (a, b) => { const contact = trafficContact(box(a), box(b)); return
 // How far `b` is ahead of `a`, along `a`'s way
 const aheadOf = (a, b) => (b.u - a.u) * Math.sin(a.laneHeading ?? a.heading) + (b.s - a.s) * Math.cos(a.laneHeading ?? a.heading);
 // Send a car straight on into the next boulevard, or round a real turn off it
+const wayOn = (edge, direction, straight) => navGraph().choices(edge, direction).find(c => c.edge !== edge && (straight ? Math.abs(c.turn) < .35 && c.edge.profile.divider : Math.abs(c.turn) > .6));
+// (a two-lane street that carries straight on into another, for a car to go straight on into)
+const carriesStraightOn = e => e.profile.divider && Boolean(wayOn(e, 1, true));
 function headFor(traffic, car, straight) {
-  const next = traffic.nav.choices(car.edge, car.direction).find(c => c.edge !== car.edge && (straight ? Math.abs(c.turn) < .35 && c.edge.profile.divider : Math.abs(c.turn) > .6));
+  const next = wayOn(car.edge, car.direction, straight);
   if (!next) return false;
   Object.assign(car, { next, turn: turnPath(traffic.nav, car.edge, car.direction, next), after: null });
   return true;
@@ -542,7 +550,9 @@ function headFor(traffic, car, straight) {
 test('a car left standing across the lane is waited behind, driven round once the oncoming lane is clear, and the driver goes back to its lane', () => {
   const start = journeyStart(), side = e => e.profile.kind === 'side' && !e.profile.parking && !e.profile.narrow;
   // (a pickup square across the lane, its nose at the center line: nothing smaller fills a side street's lane, and a car gets by a hatchback without leaving its own half)
-  const { traffic, edge, pinned: [wreck, follower, coming] } = pinnedStreet({ route: citydriverRoute, s: start.s, u: start.u }, [[80, 0, 'pickup', 2], [30, 8], [0, 8, 'hatchback', undefined, -1]], side);
+  // (straight as far as the car coming the other way starts: oncoming cars are
+  // judged where they are, not where their lane is, and a bend shifts them)
+  const { traffic, edge, pinned: [wreck, follower, coming] } = pinnedStreet({ route: citydriverRoute, s: start.s, u: start.u }, [[80, 0, 'pickup', 2], [30, 8], [0, 8, 'hatchback', undefined, -1]], side, 170);
   try {
     // A car knocked across its lane and left there, and another coming the other way, 85 m past it
     Object.assign(wreck, { loose: { vx: 0, vz: 0, spin: 0 }, stranded: 1e9 }); wreck.heading += Math.PI / 2; traffic.pose(wreck);
@@ -592,10 +602,10 @@ test('traffic held up by the player stopped in the lane sounds the horn, then dr
 
 test('on a boulevard a car catching a slower one pulls out by the median, passes it and, keeping right, moves back over', () => {
   const start = journeyStart();
-  const { traffic, edge, pinned: [slow, fast] } = pinnedStreet({ route: citydriverRoute, s: start.s, u: start.u }, [[45, 5], [5, 15]], e => e.profile.divider);
+  const { traffic, edge, pinned: [slow, fast] } = pinnedStreet({ route: citydriverRoute, s: start.s, u: start.u }, [[45, 5], [5, 15]], carriesStraightOn);
   try {
     // (both going straight on, so neither must keep to the curb lane for a turn)
-    for (const car of [slow, fast]) headFor(traffic, car, true);
+    for (const car of [slow, fast]) assert.ok(headFor(traffic, car, true), 'straight on into another two-lane street');
     traffic.random = (car, salt) => (salt === 41 ? 0 : CityTraffic.prototype.random.call(traffic, car, salt));
     const watcher = onlooker(traffic, edge, 80), [kerb, median] = lanesOf(edge.profile);
     let out = false, passed = false, back = false;
@@ -614,12 +624,12 @@ test('on a boulevard a car catching a slower one pulls out by the median, passes
 
 test('on a boulevard a car by the median that must turn gets over in time, let in by the curb lane, or else goes straight on', () => {
   const start = journeyStart();
-  const { traffic, edge, pinned: [merger, ...stream] } = pinnedStreet({ route: citydriverRoute, s: start.s, u: start.u }, [[62, 10], [60, 10], [49, 10], [38, 10], [27, 10]], e => e.profile.divider);
+  const { traffic, edge, pinned: [merger, ...stream] } = pinnedStreet({ route: citydriverRoute, s: start.s, u: start.u }, [[62, 10], [60, 10], [49, 10], [38, 10], [27, 10]], e => carriesStraightOn(e) && Boolean(wayOn(e, 1, false)));
   try {
     const [kerb, median] = lanesOf(edge.profile);
     traffic.settle(merger, median); traffic.pose(merger);
     assert.ok(headFor(traffic, merger, false), 'a turn off the boulevard');
-    for (const car of stream) headFor(traffic, car, true);
+    for (const car of stream) assert.ok(headFor(traffic, car, true), 'the curb lane going straight on');
     const planned = merger.next.edge, watcher = onlooker(traffic, edge, 100);
     let waitedToMerge = false, turnedFromMedian = false, onto = null;
     for (let i = 0; i < 60 * 40; i++) {
@@ -706,7 +716,7 @@ test('with the siren on behind it, a car pulls over toward the curb and slows to
     headFor(traffic, car, false) || traffic.choose(car);
     const home = edge.profile.lane, player = { along: 5, speed: 13 };
     traffic.siren = true;
-    let widest = 0, slowest = Infinity, passed = false, watcher = null;
+    let widest = 0, slowest = Infinity, passed = false, regained = 0, watcher = null;
     for (let i = 0; i < 60 * 25; i++) {
       // Up the middle of the street, past the car, then off out of the way, the siren off
       player.along += player.speed / 60;
@@ -714,6 +724,7 @@ test('with the siren on behind it, a car pulls over toward the curb and slows to
       traffic.update(1 / 60, me);
       if (car.edge === edge) widest = Math.max(widest, car.lane - home);
       if (!passed) slowest = Math.min(slowest, car.speed);
+      if (passed && !car.yielding && car.lane === car.edge.profile.lane) regained = Math.max(regained, car.speed);
       if (!passed && aheadOf(car, me) > 15) { passed = true; traffic.siren = false; watcher = onlooker(traffic, edge, car.along); }
       assert.ok(car.speed * Math.abs(Math.sin(car.heading - car.laneHeading)) < 2.05, 'a gentle pull over');
       // (the player keeps to the middle of the street, a little over its lane: the car must pull over for them)
@@ -723,7 +734,7 @@ test('with the siren on behind it, a car pulls over toward the curb and slows to
     assert.ok(widest > 1 && home + widest + car.spec.width / 2 < edge.profile.halfWidth - .2, `pulled over ${widest.toFixed(2)} m, short of the curb`);
     assert.ok(slowest < 4.5 && slowest > 3, `eased off to ${slowest.toFixed(1)} m/s, never stopping`);
     assert.ok(passed, 'and the player got by');
-    assert.ok(!car.yielding && car.lane === car.edge.profile.lane && car.speed > 7, `back in its lane at ${car.speed.toFixed(1)} m/s`);
+    assert.ok(regained > 7, `back in its lane at ${regained.toFixed(1)} m/s`);
   } finally { traffic.dispose(); }
 });
 
@@ -739,21 +750,22 @@ test('a minute and a half of autodriving a fire engine with its siren on: traffi
     // (the autodrive alone may meet nobody going its way on some cities)
     const stage = () => {
       const hit = traffic.nav.nearest(player.s, player.u);
-      if (!hit || hit.edge.kind === 'path') return;
+      if (!hit || hit.edge.kind === 'path') return false;
       const edge = hit.edge, direction = Math.sin(player.heading) * hit.tx + Math.cos(player.heading) * hit.ty >= 0 ? 1 : -1;
       const along = (direction > 0 ? hit.along : edge.length - hit.along) + 30, pose = traffic.nav.pose(edge, along, direction, edge.profile.lane);
-      if (along > edge.length - 45 || traffic.vehicles.some(other => other.edge && Math.hypot(other.s - pose.s, other.u - pose.u) < 14)) return;
+      if (along > edge.length - 45 || traffic.vehicles.some(other => other.edge && Math.hypot(other.s - pose.s, other.u - pose.u) < 14)) return false;
       const far = other => Math.hypot(other.s - player.s, other.u - player.u);
       const car = traffic.vehicles.filter(other => other.edge && !other.service && !other.duty && !other.loose && !other.recover).sort((a, b) => far(b) - far(a))[0];
       traffic.junctions.release(car);
       Object.assign(car, { edge, direction, along, next: null, turn: null, after: null, stopWait: 0, claim: null, leaving: null, pending: null, speed: 6 });
       traffic.settle(car, edge.profile.lane); traffic.choose(car); traffic.pose(car);
       car.previousPosition.copy(car.position); car.previousQuaternion.copy(car.quaternion);
+      return true;
     };
     const still = new Map(), gave = new Set();
-    let longest = 0, offRoad = 0;
+    let longest = 0, offRoad = 0, next = 60 * 4;
     for (let f = 0; f < 60 * 90; f++) {
-      if (f % (60 * 8) === 60 * 4) stage();
+      if (f >= next && f % 30 === 0 && stage()) next = f + 60 * 8;
       player.update(1 / 60, autodrive.update(player, traffic, player.stats.topSpeed, 1 / 60));
       traffic.update(1 / 60, player);
       const cars = traffic.vehicles.filter(car => car.edge && car.car.visible);
@@ -772,4 +784,12 @@ test('a minute and a half of autodriving a fire engine with its siren on: traffi
     assert.ok(offRoad < 30, `${offRoad} car steps off the road`);
     assert.ok(player.distance > 300, `drove ${player.distance.toFixed(0)} m`);
   } finally { traffic.dispose(); player.disposeModel(); }
+});
+
+test('a lane says nothing of a junction claimed ahead, from a street its driver is not on yet', () => {
+  // (a truck holding the junction past a short street kept the car standing at that street's line from it for good)
+  const { acrossLanes } = JunctionTraffic.prototype, street = {}, before = {}, straight = { edge: street, direction: 1, kind: 0 }, left = { edge: street, direction: 1, kind: 2 };
+  assert.equal(acrossLanes({ edge: street, lane: 6.4 }, left, { edge: street, lane: 2.1 }, straight), true, 'a left turn from the curb lane beside a car going on');
+  assert.equal(acrossLanes({ edge: before, lane: 8.7 }, left, { edge: street, lane: 2.6 }, straight), false);
+  assert.equal(acrossLanes({ edge: street, lane: 2.6 }, straight, { edge: before, lane: 8.7 }, left), false);
 });

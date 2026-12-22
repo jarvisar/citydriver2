@@ -25,7 +25,7 @@ test('every kind of place in the notebook is somewhere in the city, each under i
   for (const place of venues) counts.set(place.type, (counts.get(place.type) ?? 0) + 1);
   for (const [type, count] of counts) assert.ok(count <= 2, `${count} ${type}`);
   assert.equal(counts.get('cityhall'), 1);
-  assert.ok(places.length >= 25 && places.length <= 50, `${places.length} places`);
+  assert.ok(places.length >= 35 && places.length <= 80, `${places.length} places`);
 });
 
 test('venues are spread over the city, the grand ones in a block of their own', () => {
@@ -211,7 +211,7 @@ test('a square\'s riders get out at a way in, and a venue faces the busiest stre
     assert.ok(mouth < 45, `${place.name}: its drop-off is ${mouth.toFixed(0)} m from any of its walks`);
   }
   // (a side street's rank is 1, a major road's 2, a main or ring road's 3)
-  const RANK = { main: 3, ring: 3, major: 2, coast: 2, riverbank: 2 };
+  const RANK = { main: 3, ring: 3, major: 2, riverbank: 2 };
   const rankAt = (x, y, reach) => { const hit = CITY.roadIndex.nearest(x, y, reach, (segment, distance) => segment.road.kind === 'path' ? Infinity : distance); return hit ? RANK[hit.road.kind] ?? 1 : 0; };
   const grand = venues.filter(place => place.block !== undefined);
   const facing = grand.filter(place => {

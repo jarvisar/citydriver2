@@ -7,12 +7,14 @@ import { Grid } from '../src/mapgen/basis-field.js';
 import { RoadIndex } from '../src/mapgen/road-index.js';
 import { deepestPoint } from '../src/mapgen/park-paths.js';
 import { mulberry32 } from '../src/mapgen/random.js';
-import { insidePolygon, insideIndexed, polygonBounds, calcPolygonArea, offsetPolygon } from '../src/mapgen/polygon-util.js';
-import { intersection } from '../src/mapgen/booleans.js';
+import { insidePolygon, insideIndexed, polygonBounds, calcPolygonArea, offsetPolygon, distanceToPolyline } from '../src/mapgen/polygon-util.js';
+import { intersection, region, regionNear } from '../src/mapgen/booleans.js';
+import Graph from '../src/mapgen/graph.js';
 import { Surface, setColor } from '../src/world/surface.js';
 import { CITY } from '../src/world/city.js';
 import { wallHasOutlook } from '../src/world/city-buildings.js';
 import { navGraph } from '../src/world/nav-graph.js';
+import { boundInstances } from '../src/world/citydriver-world.js';
 import { turnPath, turnPathSteps, bendSpeed, isLink } from '../src/world/lane-paths.js';
 
 // The city is built through a few shortcuts: indexes, caches and early
@@ -195,7 +197,87 @@ test('a tensor\'s angle, worked out when first asked for, is the one it had when
     const r = random() < .1 ? 0 : random() * 3, matrix = [random() * 2 - 1, random() * 2 - 1];
     assert.equal(new Tensor(r, matrix.slice()).theta, r === 0 ? 0 : Math.atan2(matrix[1] / r, matrix[0] / r) / 2);
     const grid = new Grid(new Vector(0, 0), 100, 1, random() * Math.PI);
-    for (let twice = 0; twice < 2; twice++) assert.deepEqual(grid.getTensor().matrix, [Math.cos(2 * grid._theta), Math.sin(2 * grid._theta)]);
+    for (let twice = 0; twice < 2; twice++) assert.deepEqual(grid.getMatrix(), [Math.cos(2 * grid._theta), Math.sin(2 * grid._theta)]);
+  }
+});
+
+test('a quad is cut into the triangles ear clipping makes of it', () => {
+  const random = mulberry32(21);
+  let bent = 0;
+  for (let k = 0; k < 4000; k++) {
+    const x = random() * 3000 - 1500, y = random() * 3000 - 1500, turn = random() * 7, wide = random() * 12 + .05, deep = random() * 2 + .05, bend = k % 3 ? 0 : random() * 8;
+    let quad = [[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b], i) => { const u = a * wide + (i === 2 ? bend - 4 : 0), v = b * deep + (i === 2 ? bend - 4 : 0); return { x: x + u * Math.cos(turn) - v * Math.sin(turn), y: y + u * Math.sin(turn) + v * Math.cos(turn) }; });
+    if (k % 2) quad.reverse();
+    if (k % 50 === 0) quad[1] = { ...quad[0] };
+    const quick = new Surface(), plain = new Surface();
+    quick.polygon(quad, 24, '#a4a69b');
+    // (a ring that repeats its first point is the same one, and no quad)
+    plain.polygon([...quad, { ...quad[0] }], 24, '#a4a69b');
+    assert.deepEqual(quick.positions, plain.positions);
+    if (quad.some((p, i) => insidePolygon(p, quad.filter((_, j) => j !== i)))) bent++;
+  }
+  assert.ok(bent > 50 && bent < 2000, `${bent} with a corner turned in`);
+});
+
+test('the shore near a ring cuts it as the whole shore does', () => {
+  const random = mulberry32(33), land = region(CITY.land), b = polygonBounds(CITY.land[0].outer), kinds = { whole: 0, box: 0, none: 0 };
+  for (let k = 0; k < 240; k++) {
+    const x = b.minX + random() * (b.maxX - b.minX), y = b.minY + random() * (b.maxY - b.minY), turn = k % 3 ? random() * 7 : 0, w = 2 + random() * 60, d = 1 + random() * 20;
+    const ring = Array.from({ length: 9 }, (_, i) => { const a = i / 9 * Math.PI * 2, u = Math.cos(a) * w, v = Math.sin(a) * d; return { x: x + u * Math.cos(turn) - v * Math.sin(turn), y: y + u * Math.sin(turn) + v * Math.cos(turn) }; });
+    const near = regionNear(land, ring);
+    kinds[near === land ? 'whole' : near.length ? 'box' : 'none']++;
+    assert.deepEqual(intersection([ring], near), intersection([ring], land));
+    assert.deepEqual(intersection(near, [ring]), intersection(land, [ring]));
+  }
+  assert.ok(kinds.box > 50 && kinds.none > 10, JSON.stringify(kinds));
+});
+
+test('a street graph with its dead ends trimmed is the one built without them', () => {
+  const lines = CITY.roads.map(road => road.points), step = 2, whole = new Graph(lines, step), plain = new Graph(lines, step, true), trimmed = whole.trimmed();
+  const shape = graph => graph.nodes.map(n => [n.id, n.value.x, n.value.y, n.adj.map(next => next.id)]);
+  assert.ok(whole.nodes.length > plain.nodes.length);
+  assert.deepEqual(shape(trimmed), shape(plain));
+  assert.deepEqual([...trimmed.edgeRoads], [...plain.edgeRoads]);
+});
+
+test('the least distances found without working out the rest are the least of them all', () => {
+  const random = mulberry32(17);
+  for (const n of [2, 5, 40, 400]) {
+    const line = jaggedRing(n, random);
+    for (let k = 0; k < 300; k++) {
+      // (a point on the line now and then, or beyond one of its corners)
+      const p = k % 10 ? { x: random() * 800 - 400, y: random() * 800 - 400 } : { x: line[k % n].x, y: line[k % n].y + (k % 20 ? 0 : 3) };
+      let least = Infinity;
+      for (let i = 1; i < n; i++) {
+        const a = line[i - 1], b = line[i], dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+        least = Math.min(least, Math.hypot(p.x - a.x - t * dx, p.y - a.y - t * dy));
+      }
+      assert.equal(distanceToPolyline(p, line), least);
+      const any = CITY.roadIndex.some(p.x, p.y, 20, (segment, distance) => distance < segment.road.profile.halfWidth);
+      let found = false;
+      CITY.roadIndex.each(p.x, p.y, 20, (segment, distance) => { found ||= distance < segment.road.profile.halfWidth; });
+      assert.equal(any, found);
+    }
+  }
+});
+
+test('an instanced mesh is bounded round every corner of its instances, hardly wider than three bounds it', () => {
+  const random = mulberry32(41), place = new THREE.Object3D(), material = new THREE.MeshBasicMaterial();
+  for (const geometry of [new THREE.BoxGeometry(1, 1, 1), new THREE.PlaneGeometry(1, 1).translate(.3, 2, 0)]) for (const count of [1, 2, 30, 600]) {
+    const mesh = new THREE.InstancedMesh(geometry, material, count);
+    for (let i = 0; i < count; i++) {
+      place.position.set(random() * 160, random() * 40, -random() * 160); place.rotation.set(0, random() * 7, random()); place.scale.set(random() * 9, random() * 20, i % 9 ? random() : 0);
+      if (i % 11 === 1) place.position.set(80, 0, -80);
+      place.updateMatrix(); mesh.setMatrixAt(i, place.matrix);
+    }
+    boundInstances(mesh);
+    const { boundingSphere: sphere, boundingBox: box } = mesh, p = geometry.attributes.position, corner = new THREE.Vector3();
+    for (let i = 0; i < count; i++) for (let k = 0; k < p.count; k++) {
+      mesh.getMatrixAt(i, place.matrix); corner.fromBufferAttribute(p, k).applyMatrix4(place.matrix);
+      assert.ok(corner.distanceTo(sphere.center) < sphere.radius + 1e-3 && box.distanceToPoint(corner) < 1e-3);
+    }
+    mesh.boundingSphere = null; mesh.computeBoundingSphere();
+    assert.ok(sphere.radius < mesh.boundingSphere.radius * 1.05, `${sphere.radius} against ${mesh.boundingSphere.radius}`);
   }
 });
 

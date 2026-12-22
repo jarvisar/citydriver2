@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { clamp } from './world/route.js';
 import { collisionImpulse, leadingPoint, rock, rockFrom, SCENERY_SURFACE } from './impact.js';
-import { roofUnder, sceneryContacts } from './collision.js';
+import { passesUnder, roofUnder, sceneryContacts } from './collision.js';
 import { propTop } from './loose-props.js';
 import { PLANE_SHAPE } from './plane-model.js';
-import { landward, meetPiers } from './helicopter.js';
+import { keepUnder, landward, meetPiers, slidesOff } from './helicopter.js';
 
 // How the plane flies: an arcade toy, as the helicopter is. Hands off in the
 // air it levels its wings and cruises at CRUISE, holding its height; forward
@@ -154,8 +154,8 @@ export class Plane {
   // furniture, or anything else once it is well off the street. Anything
   // standing on a bridge it is under is over its head. (Its wings meet only
   // buildings: see `wings`.)
-  passes(solid) {
-    if (solid.top !== undefined) return this.y >= (solid.ridge ?? solid.top) - STEP;
+  passes(solid, contact) {
+    if (solid.top !== undefined) return this.y >= (solid.ridge ?? solid.top) - STEP || passesUnder(solid, this.y + TOP) || slidesOff(this, solid, contact, STEP);
     if ((solid.base ?? this.vehicle.route.height(-solid.z, solid.x)) > this.y + TOP) return true;
     if (solid.prop) return this.y >= propTop(solid);
     return this.vehicle.airborne;
@@ -175,7 +175,7 @@ export class Plane {
   update(dt, input) {
     const v = this.vehicle, stats = v.stats, telemetry = v.audioTelemetry, top = stats.topSpeed;
     v.copyPose(v.previousPose, v.currentPose);
-    this.time += dt;
+    this.time += dt; this.fromY = this.y;
     let forward = clamp(Number(input.forward) || 0, 0, 1), back = clamp(Number(input.brake) || 0, 0, 1);
     let steering = clamp((Number(input.right) || 0) - (Number(input.left) || 0), -1, 1);
     let climb = clamp(Number(input.climb) || 0, 0, 1), descend = clamp(Number(input.descend) || 0, 0, 1);
@@ -292,6 +292,7 @@ export class Plane {
       this.speed *= .4; this.slide.x *= .5; this.slide.z *= .5;
     }
     this.below = floor;
+    keepUnder(this, TOP);
     // Under a bridge it flies no higher than the deck, and out from under it, a word
     if (this.y > this.ceiling) {
       if (dt && this.vy > 3) this.strike(0, 0, 0, this.vy);
@@ -392,11 +393,11 @@ export class Plane {
   // chord, below a roof. A wingtip clipping a wall swings it round.
   wings() {
     const v = this.vehicle, lean = v.bodyRoll, half = PLANE_SHAPE.span / 2;
-    const reach = Math.max(v.spec.width / 2, half * Math.abs(Math.cos(lean))), low = this.y + WING.y - half * Math.abs(Math.sin(lean));
+    const reach = Math.max(v.spec.width / 2, half * Math.abs(Math.cos(lean))), tilt = half * Math.abs(Math.sin(lean)), low = this.y + WING.y - tilt;
     const fx = Math.sin(v.heading), fz = -Math.cos(v.heading);
     const box = () => ({ x: v.groundedPosition.x + fx * WING.along, z: v.groundedPosition.z + fz * WING.along, heading: v.heading, halfWidth: reach, halfLength: WING.chord / 2 });
     sceneryContacts(box, v.scenery.values(), (contact, solid) => {
-      if (solid.top === undefined || low >= (solid.ridge ?? solid.top)) return;
+      if (solid.top === undefined || low >= (solid.ridge ?? solid.top) || passesUnder(solid, this.y + WING.y + tilt)) return;
       this.resolveSceneryCollision(contact.x, contact.z, contact.depth, contact.point);
     });
   }

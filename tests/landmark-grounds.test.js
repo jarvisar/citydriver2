@@ -24,7 +24,7 @@ function recorder(distant = false) {
   return {
     seen, solids, east: 0, start: 0, distant, bodies: new Surface(), materials: { solid: {}, glass: {}, props: {} }, features: { buildings: [], shopLights: [] }, grassAreas: null,
     box(x, y, s, w, h, d, colour) { seen.add(`colour ${colour}`); return {}; }, item(key) { seen.add(`item ${key.replace(/-(#?[0-9a-f]{6}|\d+(\.\d+)?)$/, '')}`); return {}; },
-    prop(name) { seen.add(`prop ${name}`); return {}; }, polygon() {}, tree() {}, post() {}, signFace() {}, standingSign() {},
+    prop(name) { seen.add(`prop ${name}`); return {}; }, trees: [], polygon() {}, tree(x, y, scale) { this.trees.push([x, y, scale].map(n => n.toFixed(3)).join()); }, post() {}, signFace() {}, standingSign() {},
     polygonSolid(points, top) { const made = { points, top }; solids.push(made); return made; },
     solid(x, s, w, d) { const made = { x, s, w, d }; solids.push(made); return made; },
     parkedCar(model) { seen.add(`parked ${model}`); return {}; },
@@ -69,4 +69,25 @@ test("a portico's steps and floor are steps up, on foot or in a car", () => {
     const tops = new Set(c.solids.filter(solid => solid.top !== undefined && !solid.points).map(solid => (solid.top - PAVEMENT_LEVEL).toFixed(2)));
     for (const rise of [.2, .5, .8]) assert.ok([...tops].some(top => Math.abs(Number(top) - rise) < .01), `${place.name}: no step ${rise} m up`);
   }
+});
+
+test("a hospital's helipad stands clear of its own roof, for a helicopter to come down on", () => {
+  const hospitals = cityPlaces().filter(place => place.footprint && place.type === 'hospital');
+  assert.ok(hospitals.length > 0);
+  for (const place of hospitals) {
+    const c = recorder();
+    buildLandmark(c, { polygon: place.polygon, seed: 123 }, place);
+    const solids = c.solids.filter(solid => solid.points && solid.top > PAVEMENT_LEVEL + 6), roof = solids.reduce((a, b) => b.points.length === 4 && b.top < a.top ? b : a);
+    const pads = solids.filter(solid => solid.points.length === 20 && Math.abs(solid.top - roof.top - .75) < .01);
+    assert.equal(pads.length, 1, `${place.name}: pads ${solids.map(solid => `${solid.points.length} at ${solid.top.toFixed(1)}`).join(', ')}`);
+  }
+});
+
+test('a venue has the same trees from afar as close to', () => {
+  let planted = 0;
+  for (const place of cityPlaces().filter(place => place.footprint && SIGNATURES[place.type])) {
+    const [near, far] = [false, true].map(distant => { const c = recorder(distant); buildLandmark(c, { polygon: place.polygon, seed: 123 }, place); return c.trees; });
+    assert.deepEqual(far, near, place.name); planted += near.length;
+  }
+  assert.ok(planted > 300, `${planted} trees`);
 });

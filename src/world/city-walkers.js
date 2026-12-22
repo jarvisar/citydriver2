@@ -1056,6 +1056,7 @@ const FACES_BY = {
 // indices, beside the common ones), what is carried and worn on the head
 const COMMON = Array.from({ length: 24 }, (_, i) => i);
 const DISTRICTS = {
+  Downtown: { outfits: [[14, 8], [3, 3], [8, 2], [0, 2], [9, 2], [12, 1]], looks: [24, 25, 26, 16, 10, 7, 15, 20], gear: [[0, 5], [2, 3], [3, 4], [1, 1]] },
   Midtown: { outfits: [[14, 6], [3, 3], [8, 3], [0, 2], [9, 2], [6, 1], [12, 1]], looks: [24, 25, 26, 16, 10, 7, 15, 20], gear: [[0, 6], [2, 3], [3, 3], [1, 1]] },
   'Civic quarter': { outfits: [[14, 3], [3, 3], [0, 3], [11, 2], [9, 2], [6, 2], [12, 2], [5, 1]], looks: [24, 26], gear: [[0, 6], [2, 3], [3, 2], [1, 1]] },
   'Old town': { outfits: [[0, 3], [3, 3], [4, 3], [8, 3], [11, 3], [6, 2], [12, 2], [5, 1]], looks: [], gear: [[0, 7], [2, 3], [3, 2]], hats: [[13, 3], [9, 2]] },

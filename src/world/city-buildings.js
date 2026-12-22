@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import { seededRandom, randomAt } from './route.js';
 import { PAVEMENT_LEVEL as G } from './city-route.js';
 import { CITY, cityStyleDistrict } from './city.js';
-import { buildingSignage, shopSigns, upstairsSign, crownSign, lobbySign, worksSign, COMMERCIAL } from './city-building-signs.js';
+import { buildingSignage, shopSigns, upstairsSign, lobbySign, worksSign, COMMERCIAL } from './city-building-signs.js';
 import { SIGNS_BY_USE } from './city-signs.js';
 import { grassArea } from './city-grass.js';
 import { placeForLot, placeForBlock } from '../city-exploration.js';
 import { buildLandmarkSteps } from './city-landmarks.js';
-import { creamTrim, ccw, edgeFacade, bayLayout, windowBays, edgeWindows, shopAwning, cornice, exitDistance } from './city-building-parts.js';
+import { pick, integer, edgeLength, cornerAngle, insidePoint, creamTrim, ccw, edgeFacade, bayLayout, windowBays, shownBays, edgeWindows, shopAwning, exitDistance } from './city-building-parts.js';
+import { lotFloors, lotRelief, settle } from './city-relief.js';
+import { drawTop, planTop, oddOutline, buildTopSteps } from './city-rooftops.js';
+import { inCentre, centrePlan } from './city-towers.js';
 import { footprintSolids } from './colliders.js';
 import { averagePoint, insidePolygon, polygonBounds, offsetPolygon, offsetPolygonMapped, calcPolygonArea, signedArea, distanceToPolyline, dedupePolygon, isSimple, fitRectangle } from '../mapgen/polygon-util.js';
 import { union, intersection } from '../mapgen/booleans.js';
@@ -24,22 +27,20 @@ import { nightLit } from './city-glass.js';
 // garden gap at the sides by district, and a yard behind so the building is
 // only as deep as its kind of building is. Facades bend with the streets and
 // corner buildings wrap their corners.
-const pick = (items, random) => items[Math.floor(random() * items.length)];
-const integer = (random, min, max) => min + Math.floor(random() * (max - min + 1));
 const ACCENTS = ['#386f73', '#a9503e', '#cc9a48', '#456282', '#687b59'];
 const LAWN = '#7f9a5e';
-const ROOFS = ['#647c7a', '#667789', '#987463', '#758a7d', '#8b8874'];
+const BASE_STONE = new THREE.Color('#6f6c64');
 // Each district's building kinds (for narrow and for wide frontages), walls,
 // share of shopfronts, and the stories its street walls rise to
 const STYLES = {
   'Old town': { narrow: ['townhouse', 'townhouse', 'brick', 'shop'], wide: ['brick', 'deco', 'apartment'], walls: ['#c88368', '#d4bb91', '#a65e52', '#ead2b0', '#7b9d95'], shops: .75, floors: [3, 5] },
   'Garden quarter': { narrow: ['townhouse', 'pavilion', 'townhouse'], wide: ['apartment', 'townhouse', 'pavilion'], walls: ['#cbd6b5', '#86b1a1', '#e6d1ad', '#d5a998', '#9daec1'], shops: .12, floors: [1, 3] },
-  Midtown: { narrow: ['deco', 'office', 'apartment'], wide: ['office', 'atrium', 'deco', 'office'], walls: ['#8eafb9', '#accad0', '#ded0b4', '#7897a7', '#b4aaa3'], shops: .7, floors: [6, 12] },
+  Midtown: { narrow: ['deco', 'office', 'apartment'], wide: ['office', 'atrium', 'deco', 'office'], walls: ['#8eafb9', '#accad0', '#ded0b4', '#7897a7', '#b4aaa3'], shops: .7, floors: [5, 10] },
+  Downtown: { narrow: ['office', 'deco', 'office'], wide: ['office', 'atrium', 'office', 'deco'], walls: ['#7f9fb0', '#9fbccb', '#d3cab6', '#6c8799', '#a9b3ba', '#c2ccd0'], shops: .8, floors: [8, 13] },
   'Warehouse district': { narrow: ['loft', 'brick', 'loft'], wide: ['warehouse', 'loft', 'warehouse', 'pavilion'], walls: ['#b7795b', '#cfac84', '#87a19a', '#a67b69', '#c8b58c'], shops: .3, floors: [1, 4] },
   'Market district': { narrow: ['shop', 'townhouse', 'brick'], wide: ['apartment', 'shop', 'brick', 'pavilion'], walls: ['#d08a70', '#dec29a', '#74a39a', '#d6ab7d', '#859aaf'], shops: .85, floors: [2, 4] },
   'Civic quarter': { narrow: ['brick', 'deco', 'townhouse'], wide: ['deco', 'brick', 'apartment', 'deco', 'atrium'], walls: ['#dbcfb8', '#a1b8bc', '#c99a83', '#ddc19e', '#afc8b4'], shops: .4, floors: [3, 6] },
 };
-const HEIGHTS = { brick: [2, 6], apartment: [3, 8], shop: [1, 2], warehouse: [1, 3], office: [6, 18], deco: [4, 12], townhouse: [2, 4], loft: [3, 5], pavilion: [1, 2], atrium: [5, 12] };
 // How a building stands on its lot: its step back from the pavement, the gap
 // to each neighbor (a hair for a party wall), how deep the building itself
 // is, the least yard behind it, and whether its plot is a garden.
@@ -47,6 +48,7 @@ const INSETS = {
   'Old town': { front: .45, side: .08, depth: [11, 15], rear: 1.5, lawn: false },
   'Market district': { front: .6, side: .08, depth: [12, 16], rear: 1.5, lawn: false },
   Midtown: { front: 1.2, side: .1, depth: [20, 30], rear: 1.2, lawn: false },
+  Downtown: { front: 1.6, side: .1, depth: [24, 34], rear: 1.2, lawn: false },
   'Warehouse district': { front: 1.6, side: .9, depth: [18, 28], rear: 2, lawn: false },
   'Garden quarter': { front: 4.5, side: 2.4, depth: [9, 13], rear: 3, lawn: true },
   'Civic quarter': { front: 2.4, side: 1.1, depth: [13, 19], rear: 2.5, lawn: true },
@@ -56,31 +58,7 @@ export const frontSetback = district => (INSETS[district] ?? INSETS.Midtown).fro
 // The biggest tree (its scale) whose crown only brushes a wall `room` meters
 // from its trunk (see city-assets.js: the widest cluster on the widest tree)
 export const treeRoom = room => (room + .9) / .52;
-// The share of a district's plain four-sided buildings under a pitched roof:
-// the old streets' terraces each have their own, and the warehouses a low one
-// along their length. Downtown's and the civic quarter's are mostly flat.
-const PITCHED = { 'Old town': .75, 'Market district': .45, 'Garden quarter': .5, 'Civic quarter': .12, 'Warehouse district': .55, Midtown: 0 };
-const PITCHED_TYPES = new Set(['townhouse', 'brick', 'shop', 'apartment', 'loft', 'warehouse', 'pavilion']);
-// Tiles for a pitched roof: terracotta in the old streets, slate or sheet
-// metal where the town is newer or works for its living
-const TILES = {
-  'Old town': ['#a35f4a', '#ad6c51', '#8f5445', '#a35f4a', '#6d7277'],
-  'Market district': ['#a35f4a', '#6d7277', '#96634e', '#5f676e'],
-  'Garden quarter': ['#8a6555', '#6d7277', '#987463', '#5f676e', '#a35f4a'],
-  'Civic quarter': ['#5f676e', '#6d7277', '#737a70'],
-  'Warehouse district': ['#8b9396', '#7c8688', '#948f86'],
-};
 const local = (polygon, c) => polygon.map(p => ({ x: p.x - c.east, y: p.y - c.start }));
-const edgeLength = (polygon, i) => Math.hypot(polygon[(i + 1) % polygon.length].x - polygon[i].x, polygon[(i + 1) % polygon.length].y - polygon[i].y);
-export function insidePoint(polygon, random, tries = 24, holes = []) {
-  if (polygon.length < 3) return null;
-  const bounds = polygonBounds(polygon);
-  for (let i = 0; i < tries; i++) {
-    const p = { x: bounds.minX + random() * (bounds.maxX - bounds.minX), y: bounds.minY + random() * (bounds.maxY - bounds.minY) };
-    if (insidePolygon(p, polygon) && !holes.some(hole => insidePolygon(p, hole))) return p;
-  }
-  return null;
-}
 // Which edges of a lot face the street, when the lot does not say: those on
 // its block's inner edge, or failing that its longest edge
 function streetEdges(polygon, block) {
@@ -96,13 +74,6 @@ function streetEdges(polygon, block) {
   }
   return kinds;
 }
-// The interior angle at each corner of an anticlockwise polygon
-const cornerAngle = (polygon, i) => {
-  const n = polygon.length, a = polygon[(i - 1 + n) % n], p = polygon[i], b = polygon[(i + 1) % n];
-  const ux = a.x - p.x, uy = a.y - p.y, vx = b.x - p.x, vy = b.y - p.y;
-  const angle = Math.acos(Math.max(-1, Math.min(1, (ux * vx + uy * vy) / ((Math.hypot(ux, uy) * Math.hypot(vx, vy)) || 1))));
-  return (p.x - a.x) * (b.y - p.y) - (p.y - a.y) * (b.x - p.x) >= 0 ? angle : Math.PI * 2 - angle;
-};
 const SHARP = 70 * Math.PI / 180;
 
 // How a building sits on an awkward lot. Real buildings are wings a room or
@@ -177,41 +148,10 @@ function massBuilding(footprint, wallKinds, depth) {
   return { footprint: shape, wallKinds: kinds };
 }
 
-// Which wall of a four-sided building a pitched roof's eave runs along (the
-// other eave is the wall across from it), or -1 where a pitched roof would
-// not sit: a shape far from a rectangle, a span too deep to roof, or gables
-// too narrow. A terrace's ridge runs along its street and its gables stand on
-// the party walls; a shed's runs the length of the shed.
-function pitchedEaves(footprint, street, shed) {
-  if (footprint.length !== 4) return -1;
-  if (footprint.some((p, i) => Math.abs(cornerAngle(footprint, i) - Math.PI / 2) > .6)) return -1;
-  const length = i => edgeLength(footprint, i % 4);
-  let eave;
-  if (shed) eave = length(0) + length(2) >= length(1) + length(3) ? 0 : 1;
-  else {
-    eave = -1;
-    for (let i = 0; i < 4; i++) if (street[i] && (eave < 0 || length(i) > length(eave))) eave = i;
-    if (eave < 0) return -1;
-  }
-  // Opposite eaves near parallel, the gables wide enough and the span not too deep
-  const direction = i => { const a = footprint[i % 4], b = footprint[(i + 1) % 4], l = length(i) || 1; return { x: (b.x - a.x) / l, y: (b.y - a.y) / l }; };
-  const d0 = direction(eave), d2 = direction(eave + 2);
-  if (d0.x * -d2.x + d0.y * -d2.y < Math.cos(.35)) return -1;
-  const span = Math.min(length(eave + 1), length(eave + 3));
-  if (span < 4.5 || Math.max(length(eave + 1), length(eave + 3)) > (shed ? 42 : 18) || Math.min(length(eave), length(eave + 2)) < 3.5) return -1;
-  return eave;
-}
-
 const convex = polygon => polygon.every((p, i) => {
   const a = polygon[(i - 1 + polygon.length) % polygon.length], b = polygon[(i + 1) % polygon.length];
   return (p.x - a.x) * (b.y - p.y) - (p.y - a.y) * (b.x - p.x) >= -1e-6;
 });
-// Stories a block's street walls rise to, shared by its buildings
-function blockFloors(block, style) {
-  const random = seededRandom((block * 7919 + CITY.seed * 31) >>> 0);
-  return integer(random, style.floors[0], style.floors[1]);
-}
-
 // Which of its block's lots a lot is, counting round the block, so the block
 // can deal its buildings their signs in turn (see dealSign in city-signs.js)
 let firstLots = null;
@@ -233,7 +173,7 @@ export function wallHasOutlook(ring, i, neighbours) {
   if (length < 3.2) return false;
   const tx = (b.x - a.x) / length, ty = (b.y - a.y) / length;
   const at = (along, out) => ({ x: a.x + tx * along + ty * out, y: a.y + ty * along - tx * out });
-  const strip = [at(.6, .05), at(length - .6, .05), at(length - .6, 3), at(.6, 3)], bounds = polygonBounds(strip);
+  const strip = [at(.6, .05), at(length - .6, .05), at(length - .6, 3), at(.6, 3)], bounds = polygonBounds(strip), middle = at(length / 2, 1.5);
   return [ring, ...neighbours].every(polygon => {
     const other = polygonBounds(polygon);
     if (other.maxX < bounds.minX || other.minX > bounds.maxX || other.maxY < bounds.minY || other.minY > bounds.maxY) return true;
@@ -245,30 +185,36 @@ export function wallHasOutlook(ring, i, neighbours) {
       first = Math.min(first, along); last = Math.max(last, along); near = Math.min(near, out); far = Math.max(far, out);
     }
     if (last < .6 - .002 || first > length - .6 + .002 || far < .05 - .002 || near > 3 + .002) return true;
+    // (and one that takes in the strip's middle and the ground round it is
+    // in the way: a neighbor's lot across the lot line, as most are)
+    if (insidePolygon(middle, polygon) && distanceToPolyline(middle, [...polygon, polygon[0]]) > .2) return false;
     return !intersection([strip], [polygon]).some(piece => calcPolygonArea(piece.outer) > .01);
   });
 }
 // A lot as the world builds it, by its index in CITY.lots
+const lotSeed = centre => Math.floor(randomAt(Math.round(centre.x), Math.round(centre.y) + 7102, CITY.seed) * 0xffffffff) >>> 0;
 export function cityLot(index) {
   const polygon = CITY.lots[index], centre = averagePoint(polygon);
   return { polygon, index, block: CITY.lotBlocks?.[index] ?? -1, edges: CITY.lotEdges?.[index] ?? null, depth: CITY.lotDepths?.[index] ?? 0, centre, area: calcPolygonArea(polygon),
-    seed: Math.floor(randomAt(Math.round(centre.x), Math.round(centre.y) + 7102, CITY.seed) * 0xffffffff) >>> 0 };
+    seed: lotSeed(centre) };
 }
 let plotsByBlock = null;
-// A block's lots: each one's polygon and index
+// A block's lots: each one's polygon, its bounds, and index
 function blockPlots(block) {
   if (!plotsByBlock) {
     plotsByBlock = new Map();
     CITY.lots.forEach((polygon, index) => {
       const block = CITY.lotBlocks[index];
       if (!plotsByBlock.has(block)) plotsByBlock.set(block, []);
-      plotsByBlock.get(block).push({ polygon, index });
+      plotsByBlock.get(block).push({ polygon, index, bounds: polygonBounds(polygon) });
     });
   }
   return plotsByBlock.get(block) ?? [];
 }
-function neighboursOf(lot) {
-  return blockPlots(lot.block).filter(p => p.index !== lot.index).map(p => p.polygon);
+// The block's other lots whose bounds come within `reach` meters of those of `points`
+function neighboursOf(lot, points, reach) {
+  const b = polygonBounds(points);
+  return blockPlots(lot.block).filter(({ index, bounds: q }) => index !== lot.index && q.maxX > b.minX - reach && q.minX < b.maxX + reach && q.maxY > b.minY - reach && q.minY < b.maxY + reach);
 }
 // Whether wall i of the building planned on a lot (its footprint `ring`) has
 // an outlook (see wallHasOutlook), found once a lot: a lot is planned for the
@@ -279,22 +225,81 @@ function outlook(lot, ring, i) {
   if (!outlooks || outlooks.city !== CITY.lots) { outlooks = new Map(); outlooks.city = CITY.lots; }
   let walls = outlooks.get(lot.index);
   if (!walls) outlooks.set(lot.index, walls = []);
-  return walls[i] ??= wallHasOutlook(ring, i, neighboursOf(lot));
+  return walls[i] ??= wallHasOutlook(ring, i, neighboursOf(lot, [ring[i], ring[(i + 1) % ring.length]], 3.2).map(plot => plot.polygon));
+}
+
+// Where a wall that something stands before for part of its length looks out
+// over the yard or a garden lot: the stretches of it, along the wall from its
+// middle, clear for 3 m out, or null. A long hall between its neighbors' yards
+// had a whole bare side.
+function wallGaps(lot, ring, i) {
+  const a = ring[i], b = ring[(i + 1) % ring.length], length = edgeLength(ring, i);
+  if (length < 8) return null;
+  const tx = (b.x - a.x) / length, ty = (b.y - a.y) / length;
+  const near = [ring, ...neighboursOf(lot, [a, b], 3.2).map(plot => builtOn(plot.index)).filter(Boolean)].map(polygon => ({ polygon, bounds: polygonBounds(polygon) }));
+  const clear = t => [.9, 2, 3].every(out => {
+    const x = a.x + tx * t + ty * out, y = a.y + ty * t - tx * out;
+    return !near.some(({ polygon, bounds: q }) => x >= q.minX && x <= q.maxX && y >= q.minY && y <= q.maxY && insidePolygon({ x, y }, polygon));
+  });
+  const steps = Math.ceil(length / 1.2), gaps = [];
+  for (let k = 0, from = null; k <= steps + 1; k++) {
+    const t = Math.min(length - .3, Math.max(.3, k * length / steps)), open = k <= steps && clear(t);
+    if (open && from === null) from = t;
+    if (!open && from !== null) { const to = (k - 1) * length / steps; if (to - from > 4.5) gaps.push([from - length / 2, to - length / 2]); from = null; }
+  }
+  return gaps.length ? gaps : null;
+}
+let gapsByLot = null, outlines = null;
+function gapsBefore(lot, ring, i) {
+  if (!gapsByLot || gapsByLot.city !== CITY.lots) { gapsByLot = new Map(); gapsByLot.city = CITY.lots; }
+  let walls = gapsByLot.get(lot.index);
+  if (!walls) gapsByLot.set(lot.index, walls = []);
+  if (walls[i] === undefined) walls[i] = wallGaps(lot, ring, i);
+  return walls[i];
+}
+// The outline of what stands on a lot: its building's, the whole of a
+// landmark's lot, or null for a garden. (A lot stepped in for this before it
+// is planned waits in `stepped` for its plan.)
+const stepped = new Map();
+function builtOn(index) {
+  if (!outlines || outlines.city !== CITY.lots) { outlines = new Map(); outlines.city = CITY.lots; }
+  let outline = outlines.get(index);
+  if (outline === undefined) {
+    if (placeForLot(index)) outline = CITY.lots[index];
+    else { const lot = stepIn(cityLot(index)); stepped.set(index, lot); outline = lot.footprint ?? null; }
+    outlines.set(index, outline);
+  }
+  return outline;
 }
 
 // What stands on a lot: a building shaped like the lot, or a garden where
 // the lot is too small or too awkward for one.
 export function planLot(c, lot) {
+  // (what is kept of a lot is the city's own: a test may plan one under another seed)
+  const own = lot.index !== undefined && lot.polygon === CITY.lots[lot.index] && lot.seed === lotSeed(lot.centre), plan = planFor(c, lot, own);
+  // (how high it reaches is all its neighbors ask of it: see lotTop)
+  if (own && !lotTops.has(lot.index)) lotTops.set(lot.index, topOf(plan));
+  return plan;
+}
+function planFor(c, lot, own) {
   // A place worth a taxi ride is a landmark of its own kind; one with a
   // whole block to itself stands in for the block's lots
   const place = lot.place ?? (lot.index === undefined ? null : placeForLot(lot.index));
   if (place) return { kind: 'landmark', lot, place };
   if (lot.block !== undefined && lot.block >= 0 && placeForBlock(lot.block)) return { kind: 'none', lot };
+  const laid = own && stepped.get(lot.index) || stepIn(lot);
+  if (own) stepped.delete(lot.index);
+  if (!laid.footprint) return { kind: 'garden', lot: laid.lot };
+  return planBuilding(c, laid);
+}
+// The lot stepped in edge by edge, with no `footprint` where that leaves too
+// little to build on
+function stepIn(lot) {
   // A lot that gives up a driveway to the car park behind it builds on the rest
   const rest = lot.index === undefined ? null : lotWithoutDrive(lot.index, lot.polygon);
   if (rest?.length >= 3) lot = { ...lot, polygon: rest, edges: null, area: calcPolygonArea(rest) };
   let polygon = dedupePolygon(lot.polygon);
-  if (polygon.length < 3) return { kind: 'garden', lot };
+  if (polygon.length < 3) return { lot };
   let kinds = lot.edges?.length === polygon.length ? lot.edges : null;
   if (signedArea(polygon) < 0) { polygon = polygon.slice().reverse(); kinds = null; }
   kinds ??= streetEdges(polygon, lot.block);
@@ -309,7 +314,7 @@ export function planLot(c, lot) {
   const footprint = mapped?.points ?? [];
   const area = footprint.length >= 3 ? calcPolygonArea(footprint) : 0;
   const perimeter = footprint.reduce((sum, p, i) => sum + edgeLength(footprint, i), 0);
-  if (area < 45 || area / (perimeter * perimeter) < .035) return { kind: 'garden', lot };
+  if (area < 45 || area / (perimeter * perimeter) < .035) return { lot };
   // Each wall of the footprint takes the kind of the lot edge it was stepped from
   const wallKinds = footprint.map(() => 'side');
   for (let j = 0; j < n; j++) {
@@ -346,7 +351,10 @@ export function planLot(c, lot) {
     }
   }
   // A house that could only be a wedge is a garden instead
-  if (insets.side > 1.5 && footprintOut === footprint && footprint.some((p, i) => cornerAngle(footprint, i) < SHARP)) return { kind: 'garden', lot };
+  if (insets.side > 1.5 && footprintOut === footprint && footprint.some((p, i) => cornerAngle(footprint, i) < SHARP)) return { lot };
+  return { lot, polygon, kinds, random, district, style, insets, footprint: footprintOut, wallKinds, yard: rear > 2.4 || footprintOut !== footprint };
+}
+function planBuilding(c, { lot, polygon, kinds, random, district, style, insets, footprint: footprintOut, wallKinds, yard }) {
   const street = wallKinds.map(kind => kind === 'street');
   if (!street.some(Boolean)) street[0] = true;
   const massedArea = calcPolygonArea(footprintOut);
@@ -354,20 +362,14 @@ export function planLot(c, lot) {
   const downtown = Math.hypot(lot.centre.x - CITY.downtown.u, lot.centre.y - CITY.downtown.s) / Math.max(1, CITY.downtown.radius);
   let type = pick(frontage < 16 ? style.narrow : style.wide, random);
   if (massedArea < 150 && ['office', 'atrium', 'deco', 'warehouse'].includes(type)) type = pick(['shop', 'townhouse', 'brick'], random);
-  const [low, high] = HEIGHTS[type];
-  let floors = Math.max(low, Math.min(high, blockFloors(lot.block, style) + integer(random, -1, 1)));
-  // The skyline rises toward downtown, with the odd tower above it
-  if (downtown < 1.1) floors += Math.round(Math.max(0, 1 - downtown) * 7 * random());
-  if (downtown < .55 && random() < .22) floors += integer(random, 4, 10);
   const breadth = Math.sqrt(calcPolygonArea(footprintOut));
-  // No slender towers on small footprints
-  floors = Math.max(Math.min(low, 2), Math.min(floors, Math.round(breadth * .9)));
+  let floors = lotFloors({ lot, district, type, storeys: style.floors, downtown, breadth, frontage, area: massedArea, random });
   // A small detached house has a hipped roof; a terraced one, between its
   // neighbors' party walls, takes a pitched one below
   const house = footprintOut.length === 4 && massedArea < 330 && ['townhouse', 'pavilion', 'shop', 'brick'].includes(type) && insets.side > .5 && random() < (district === 'Garden quarter' ? .9 : .5);
   // A big lot becomes a perimeter block round a courtyard; a huge one that
   // cannot is a low hall.
-  let court = [];
+  let court = [], hall = false;
   if (massedArea > 2600 && !house && type !== 'warehouse') {
     const inner = offsetPolygon(footprintOut, -Math.min(18, Math.max(11, breadth * .3)));
     if (inner.length >= 3 && calcPolygonArea(inner) > 160 && isSimple(inner)) court = inner;
@@ -375,13 +377,8 @@ export function planLot(c, lot) {
   if (court.length) {
     if (!['apartment', 'brick', 'deco', 'office'].includes(type)) type = pick(['apartment', 'brick', 'deco', 'office'], random);
     floors = Math.max(3, Math.min(floors, 8));
-  } else if (massedArea > 5000) { type = pick(['warehouse', 'pavilion'], random); floors = integer(random, 1, 2); }
-  const stepped = !house && !court.length && floors >= 6 && massedArea > 260 && (type === 'deco' || type === 'office' || type === 'atrium' || (type === 'apartment' && random() < .38));
-  // A pitched roof where the district builds them, over a plain four-sided
-  // building no taller than a pitched roof is usually put on
-  const shed = type === 'warehouse' || type === 'pavilion';
-  const eaves = !house && !stepped && !court.length && floors <= 6 && PITCHED_TYPES.has(type) ? pitchedEaves(footprintOut, street, shed) : -1;
-  const pitched = eaves >= 0 && random() < (PITCHED[district] ?? 0) * (shed || district !== 'Warehouse district' ? 1 : .35);
+  } else if (massedArea > 5000) { type = pick(['warehouse', 'pavilion'], random); floors = integer(random, 1, 2); hall = true; }
+  drawTop({ footprint: footprintOut, street, court, house, type, floors, area: massedArea, random });
   // (a shop needs a front for its window: 4 m of straight wall, or 5 m round a
   // curve. Without one its tall base stood bare, with a door and no shop.)
   const shopfront = type !== 'warehouse' && type !== 'pavilion' && random() < style.shops && shopRoom(footprintOut, street);
@@ -389,13 +386,27 @@ export function planLot(c, lot) {
   // walls, not the tall stone base of a block over shops
   const domestic = !shopfront && (house || type === 'townhouse' || (type === 'pavilion' && insets.lawn));
   // Windows on the street, on the yard when there is room behind, and on the
-  // sides only where there is a gap to look out of
-  const windows = wallKinds.map((kind, i) => street[i] || (kind === 'rear' && (rear > 2.4 || footprintOut !== footprint))
-    || (kind === 'side' && (insets.side > 1.5 || (lot.index !== undefined && outlook(lot, footprintOut, i)))));
-  const plan = { kind: 'building', lot, district, footprint: local(footprintOut, c), lotLocal: local(polygon, c), court: local(court, c), street, windows, type, floors, area: massedArea, breadth,
-    wall: pick(style.walls, random), accent: pick(ACCENTS, random), roof: pick(pitched ? TILES[district] ?? ROOFS : ROOFS, random), roofType: house ? 'hip' : pitched ? 'gable' : stepped ? 'terrace' : 'flat', eaves,
-    setbackFloors: stepped ? Math.max(2, Math.floor(floors * .57)) : floors, seed: (lot.seed + 9973) >>> 0, variation: integer(random, 0, 3),
+  // sides, or the back of a building as deep as its lot, only where there is
+  // a gap to look out of (`back`: such a back)
+  const looksOut = i => lot.index !== undefined && outlook(lot, footprintOut, i);
+  const back = wallKinds.map((kind, i) => kind === 'rear' && !street[i] && !yard && looksOut(i));
+  const windows = wallKinds.map((kind, i) => street[i] || back[i] || (kind === 'rear' && yard) || (kind === 'side' && (insets.side > 1.5 || looksOut(i))));
+  const gaps = windows.map((windowed, i) => windowed || lot.index === undefined ? null : gapsBefore(lot, footprintOut, i));
+  const wall = pick(style.walls, random), accent = pick(ACCENTS, random);
+  random(); // (once the roof's color)
+  // What was drawn so far keeps every street's shops, doors and colors where
+  // they were; how high it stands, and under what, is the relief's to say
+  const relief = lot.index === undefined ? null : lotRelief(lot.index);
+  const over = relief?.odd && !court.length && !hall ? oddOutline({ footprint: footprintOut, street, area: massedArea, free: insets.side > 1.5, seed: lot.seed }) : null;
+  const built = settle(relief, { type, floors, breadth, court: court.length > 0, hall, over });
+  ({ type, floors } = built);
+  const closed = wallKinds.map((kind, i) => kind === 'side' && !windows[i]);
+  const top = planTop({ footprint: footprintOut, street, closed, court, house, type, floors, base: built.base, area: massedArea, district, relief, seed: lot.seed });
+  const plan = { kind: 'building', lot, district, footprint: local(footprintOut, c), lotLocal: local(polygon, c), court: local(court, c), street, windows, back, gaps, type, floors, area: massedArea, breadth,
+    wall, accent, seed: (lot.seed + 9973) >>> 0, variation: integer(random, 0, 3), relief, ...top, over: built.base ? local(over.shape, c) : null,
     ...shopSlot(lot), shopfront, domestic, lawn: insets.lawn, side: insets.side, party: wallKinds.map(kind => kind === 'side'), lotStreet: kinds.map(kind => kind === 'street') };
+  // (the middle of town has a skyline of its own, over the draws made here: see city-towers.js)
+  if (inCentre(district) && !house && !court.length) Object.assign(plan, centrePlan({ lot, footprint: footprintOut, street, type, area: massedArea }));
   // (what it says on it: see city-building-signs.js)
   plan.signs = buildingSignage(plan);
   return plan;
@@ -533,7 +544,7 @@ export function groundFloor(c, b, f, base, primary, random) {
   const staff = b.type === 'warehouse' && primary && span / 2 - canopy / 2 > 3 ? staffSide * (canopy / 2 + 1.5) : null;
   // The projecting base course must stop at the threshold. Shopfronts have
   // their own continuous frames and sills, including the upstairs entrance.
-  if (!entry?.shop) {
+  if (!entry?.shop && !(f.plain && c.distant)) {
     const openings = [entry && { offset: entry.offset, width: entry.width }, staff !== null && { offset: staff, width: 1.45 }].filter(Boolean);
     const footing = { ...f, clear: [...f.clear, ...openings.map(p => ({ from: p.offset - p.width / 2, to: p.offset + p.width / 2, bottom: G - 1, top: G + .6 }))] };
     footing.add(0, G + .08, .3, span + .4, .16, .8, '#d5c19e', 'solid', true);
@@ -639,53 +650,26 @@ export function groundFloor(c, b, f, base, primary, random) {
   void random;
 }
 
-// What someone standing on a pitched roof needs of it (see roofSurface in
-// collision.js): its ridge (from, to) as the colliders lie, how far it is
-// from the ridge down to the eaves and their height, and whether the roof
-// ends in gables (the ridge runs right to the ends) rather than hips
-function roofPitch(c, from, to, run, eaves, gable) {
-  const at = p => ({ x: c.east + p.x, z: -(c.start + p.y) });
-  return { from: at(from), to: at(to), run, eaves, gable };
-}
-
-// A hipped roof over a four-sided house: an overhanging eave, two hips at the
-// short ends, a ridge along the long axis and a chimney.
-function hipRoof(c, b, bodies, ring, top, solids) {
-  const trim = '#e6dcc4', colour = b.variation % 2 ? '#8a6555' : b.roof;
-  const eave = offsetPolygon(ring, .5), quad = eave.length === 4 ? eave : ring;
-  bodies.prism(quad, top - .3, top + .06, trim);
-  if (eave.length === 4) for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    bodies.flat(ring[i], ring[j], eave[j], top - .3, trim, null, false); bodies.flat(ring[i], eave[j], eave[i], top - .3, trim, null, false);
-  }
-  const length = i => edgeLength(quad, i);
-  const longFirst = length(0) + length(2) >= length(1) + length(3), s0 = longFirst ? 1 : 0, s1 = longFirst ? 3 : 2;
-  const short = (length(s0) + length(s1)) / 2, long = (length((s0 + 1) % 4) + length((s1 + 1) % 4)) / 2;
-  const rise = Math.min(4.2, Math.max(1.6, short * .42)), centre = averagePoint(quad), k = Math.min(.92, short / Math.max(short, long));
-  const mid = i => ({ x: (quad[i].x + quad[(i + 1) % 4].x) / 2, y: (quad[i].y + quad[(i + 1) % 4].y) / 2 });
-  const ridge = [s0, s1].map(i => { const m = mid(i); return { x: m.x + (centre.x - m.x) * k, y: m.y + (centre.y - m.y) * k }; });
-  const y0 = top + .06, y1 = top + .06 + rise, l0 = (s0 + 1) % 4, l1 = (s1 + 1) % 4;
-  if (solids.length) { const pitch = roofPitch(c, ridge[0], ridge[1], short / 2, y0, false); for (const solid of solids) { solid.ridge = y1; solid.pitch = pitch; } }
-  bodies.slope(quad[s0], y0, quad[(s0 + 1) % 4], y0, ridge[0], y1, colour);
-  bodies.slope(quad[s1], y0, quad[(s1 + 1) % 4], y0, ridge[1], y1, colour);
-  bodies.slope(quad[l0], y0, quad[(l0 + 1) % 4], y0, ridge[1], y1, colour); bodies.slope(quad[l0], y0, ridge[1], y1, ridge[0], y1, colour);
-  bodies.slope(quad[l1], y0, quad[(l1 + 1) % 4], y0, ridge[0], y1, colour); bodies.slope(quad[l1], y0, ridge[0], y1, ridge[1], y1, colour);
-  // (square to the ridge: left square to the world it stood askew on most houses)
-  const x = ridge[0].x + (ridge[1].x - ridge[0].x) * .3, s = ridge[0].y + (ridge[1].y - ridge[0].y) * .3, along = Math.atan2(ridge[1].y - ridge[0].y, ridge[1].x - ridge[0].x);
-  c.box(x, y1 - .3, s, .9, 1.7, .9, '#8c6a5a', 'solid', along);
-  c.box(x, y1 + .61, s, 1.06, .12, 1.06, '#6f5a4e', 'solid', along);
-  chimneyPots(c, bodies, x, s, y1 + .67, along, .9);
-}
-// A pair of round pots on a chimney stack's cap at `top`, `length` along it
-function chimneyPots(c, bodies, x, s, top, yaw, length) {
-  if (c.distant) return;
-  const ux = Math.cos(yaw), uy = Math.sin(yaw);
-  for (const side of [-1, 1]) {
-    const px = x + ux * side * length * .25, ps = s + uy * side * length * .25;
-    const ring = Array.from({ length: 6 }, (_, k) => ({ x: px + Math.cos(yaw + k * Math.PI / 3) * .12, y: ps + Math.sin(yaw + k * Math.PI / 3) * .12 }));
-    bodies.prism(ring, top - .02, top + .42, '#a8674f');
-    bodies.polygon(ring, top + .42, '#3b322e');
-  }
+// The ground floor at the back, on the yard: a door under the windows of the
+// floors above, or a works' loading door, and windows in the other bays. Flat
+// in the body's own faces, since it is mostly seen from the air.
+const BACK_DOORS = ['#4f6a64', '#6d4a3c', '#55636c', '#7b6a4c'];
+function backDoors(c, b, f, base) {
+  if (c.distant || f.span < 3.2 || b.type === 'office' || b.type === 'atrium') return;
+  const works = b.type === 'warehouse', { bays, windowWidth } = shownBays(b, f), shown = bays.filter(bay => bay.offset !== null), frame = b.type === 'brick' || b.type === 'townhouse' ? '#e0ccab' : '#b3c5bc';
+  const pick = randomAt(b.seed >>> 6, 7480, CITY.seed), door = f.span > 5 ? Math.floor(pick * shown.length) : -1, low = base < 4, sill = low ? 1.1 : 1.3, h = low ? 1.7 : 2.3;
+  shown.forEach(({ offset }, k) => {
+    const w = Math.min(works ? 2.4 : windowWidth, f.span - .6);
+    if (k === door) {
+      const wide = works ? Math.min(3.6, f.span - 1.4) : 1.15, high = works ? 3.4 : 2.35, o = Math.max(-f.span / 2 + wide / 2 + .4, Math.min(f.span / 2 - wide / 2 - .4, offset));
+      f.add(o, G + high / 2 + .1, .1, wide + .36, high + .2, .06, works ? '#85968f' : creamTrim, 'inlay');
+      f.add(o, G + high / 2, .13, wide, high, .06, works ? '#77868c' : BACK_DOORS[Math.floor(pick * 97) % 4], 'inlay');
+      return;
+    }
+    if (w < .8) return;
+    f.add(offset, G + sill + h / 2, .1, w + .26, h + .26, .06, frame, 'inlay');
+    f.add(offset, G + sill + h / 2, .13, w, h, .06, '#33474f', 'inlay');
+  });
 }
 
 // The front of a building that stands back behind a garden: a paved path
@@ -769,206 +753,21 @@ function frontGarden(c, b, ring, primary, random, runs = []) {
   }
 }
 
-// A vertical face in the plane of a wall, turned to look away from `inside`:
-// points are map points with their heights
-function wallFace(bodies, points, inside, colour) {
-  const [a, b, d] = points.map(([p, y]) => [p.x, y, -p.y]);
-  const ux = b[0] - a[0], uy = b[1] - a[1], uz = b[2] - a[2], vx = d[0] - a[0], vy = d[1] - a[1], vz = d[2] - a[2];
-  const nx = uy * vz - uz * vy, nz = ux * vy - uy * vx, m = points[0][0], ox = m.x - inside.x, oz = -(m.y - inside.y);
-  if (nx * ox + nz * oz >= 0) bodies.face(...a, ...b, ...d, colour);
-  else bodies.face(...a, ...d, ...b, colour);
-}
-// A pitched roof over a four-sided building: an eave along the wall `eaves`
-// and the one across from it, a ridge between them and a gable over each of
-// the other two walls. A terrace's chimneys stand on its gables, where its
-// party walls are; a shed's roof is low, with a vent along its ridge.
-function gableRoof(c, b, bodies, ring, top, random, solids) {
-  const shed = b.type === 'warehouse' || b.type === 'pavilion', trim = '#e2d6bd';
-  const w = [0, 1, 2, 3].map(k => ring[(b.eaves + k) % 4]);
-  // The eaves overhang their walls, and the verges the gables no further than
-  // halfway to the house next door, so two roofs of a terrace never overlap
-  const verge = Math.max(0, Math.min(.25, b.side - .02)), overhang = [.55, verge, .55, verge], mapped = offsetPolygonMapped(w, (p, q, k) => overhang[k]);
-  const e = mapped?.points.length === 4 ? mapped.points : w;
-  bodies.prism(e, top - .3, top + .06, trim);
-  if (e !== w) for (let i = 0; i < 4; i++) {
-    const j = (i + 1) % 4;
-    bodies.flat(w[i], w[j], e[j], top - .3, trim, null, false); bodies.flat(w[i], e[j], e[i], top - .3, trim, null, false);
-  }
-  const mid = (p, q) => ({ x: (p.x + q.x) / 2, y: (p.y + q.y) / 2 });
-  const span = (Math.hypot(e[2].x - e[1].x, e[2].y - e[1].y) + Math.hypot(e[0].x - e[3].x, e[0].y - e[3].y)) / 4;
-  const pitch = shed ? .22 : .56 + (b.variation % 3) * .06, y0 = top + .06, y1 = y0 + Math.min(shed ? 3.4 : 5.4, span * Math.tan(pitch));
-  const r0 = mid(e[3], e[0]), r1 = mid(e[1], e[2]);
-  if (solids.length) { const pitch = roofPitch(c, r0, r1, span, y0, true); for (const solid of solids) { solid.ridge = y1; solid.pitch = pitch; } }
-  bodies.slope(e[0], y0, e[1], y0, r1, y1, b.roof); bodies.slope(e[0], y0, r1, y1, r0, y1, b.roof);
-  bodies.slope(e[2], y0, e[3], y0, r0, y1, b.roof); bodies.slope(e[2], y0, r0, y1, r1, y1, b.roof);
-  // Each gable in the plane of its wall, from the top of the wall to the roof
-  // above it (the roof over the wall is higher than at the eave by its overhang)
-  // (a deep roof's ridge is kept down, so its slope is its rise over its span)
-  const centre = averagePoint(w), atWall = y0 + overhang[0] * (y1 - y0) / span;
-  for (const [p, q] of [[w[1], w[2]], [w[3], w[0]]]) {
-    const apex = mid(p, q), wallHigh = Math.min(atWall, y1);
-    wallFace(bodies, [[p, top], [q, top], [q, wallHigh]], centre, b.wall); wallFace(bodies, [[p, top], [q, wallHigh], [p, wallHigh]], centre, b.wall);
-    wallFace(bodies, [[p, wallHigh], [q, wallHigh], [apex, y1]], centre, b.wall);
-  }
-  if (c.distant) return;
-  const along = { x: r1.x - r0.x, y: r1.y - r0.y }, length = Math.hypot(along.x, along.y) || 1, ux = along.x / length, uy = along.y / length, yaw = Math.atan2(uy, ux);
-  if (shed) {
-    // A vent along the ridge of most sheds
-    if (random() < .6 && length > 12) {
-      const m = mid(r0, r1);
-      c.box(m.x, y1 + .25, m.y, length * .6, .7, 1.3, '#9da4a4', 'solid', yaw);
-      c.box(m.x, y1 + .64, m.y, length * .6 + .2, .1, 1.9, b.roof, 'solid', yaw);
-    }
-    return;
-  }
-  // Chimney stacks on the gables, straddling the ridge just inside each party wall
-  const g0 = mid(w[3], w[0]), g1 = mid(w[1], w[2]);
-  for (const [g, sign] of [[g0, 1], [g1, -1]]) {
-    if (random() > .55) continue;
-    const x = g.x + ux * sign * .55, y = g.y + uy * sign * .55, height = 1.1 + random() * .7;
-    c.box(x, y1 + height / 2 - .5, y, .8, height + 1, 1.5, '#8a6353', 'solid', yaw);
-    c.box(x, y1 + height + .02, y, 1, .14, 1.7, '#6f5a4e', 'solid', yaw);
-    // (the stack is .8 along the ridge and 1.5 across it: its pots stand across)
-    chimneyPots(c, bodies, x, y, y1 + height + .09, yaw + Math.PI / 2, 1.5);
-  }
-}
-
-// What stands on a flat roof follows what the building is: a lift overrun and
-// plant on the offices, skylights down a shed, a stair head and chimney stacks
-// on the flats and houses, the odd water tank on old brick and a roof garden
-// on a few blocks of flats.
-const BASE_STONE = new THREE.Color('#6f6c64');
-const TANK_DISTRICTS = new Set(['Old town', 'Warehouse district', 'Market district']);
-function roofDetails(c, b, deck, top, random, holes = [], keep = []) {
-  const blocked = holes.map(hole => offsetPolygon(hole, 1.8));
-  // A deco tower steps up to a crown; a low deco block keeps its tall parapet
-  if (b.type === 'deco' && !holes.length && b.floors >= 7) {
-    const crown = offsetPolygon(deck, -b.breadth * .28);
-    if (crown.length >= 3) {
-      blocked.push(offsetPolygon(crown, 3));
-      c.bodies.prism(crown, top, top + 3, b.wall); c.bodies.polygon(crown, top + 3, '#d1c5ac');
-      footprintSolids(c, crown, top + 3);
-      if (b.variation === 0) { const p = averagePoint(crown); c.box(p.x, top + 7, p.y, .2, 8, .2, '#b0b7ae'); }
-    }
-  }
-  if (c.distant) return;
-  // Everything on the roof lines up with the building's longest wall
-  let longest = 0;
-  for (let i = 1; i < deck.length; i++) if (edgeLength(deck, i) > edgeLength(deck, longest)) longest = i;
-  const a = deck[longest], q = deck[(longest + 1) % deck.length], yaw = Math.atan2(q.y - a.y, q.x - a.x), ux = Math.cos(yaw), uy = Math.sin(yaw);
-  const clear = blocked.filter(hole => hole.length >= 3), placed = [];
-  // A spot for something `w` along the wall by `d` across, clear of the
-  // parapet, any courtyard and whatever already stands on the roof
-  const spot = (w, d, margin = 1.2) => {
-    const r = Math.hypot(w, d) / 2, room = offsetPolygon(deck, -(margin + r));
-    if (room.length < 3) return null;
-    for (let i = 0; i < 12; i++) {
-      const p = insidePoint(room, random, 6, clear);
-      if (p && placed.every(o => Math.hypot(o.x - p.x, o.y - p.y) > o.r + r + .6)) { placed.push({ ...p, r }); return p; }
-    }
-    return null;
-  };
-  const box = (p, y, w, h, d, colour, kind = 'solid', along = 0, across = 0) => c.box(p.x + ux * along - uy * across, top + y, p.y + uy * along + ux * across, w, h, d, colour, kind, yaw);
-  // (and what someone on the roof walks into or climbs onto, `h` tall: see roofUnder's `clutter`)
-  const solid = (p, w, d, h, turn = yaw) => {
-    const cos = Math.cos(turn), sin = Math.sin(turn);
-    const made = c.polygonSolid([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([s, t]) => [p.x + cos * s * w / 2 - sin * t * d / 2, p.y + sin * s * w / 2 + cos * t * d / 2]), top + h);
-    if (made) made.clutter = true;
-  };
-  // A plant unit with its fan deck on top, two fans in their shrouds
-  const plant = size => {
-    const p = spot(size * 1.15, size);
-    if (!p) return;
-    box(p, .3 + size * .33, size * 1.15, size * .66, size, '#919b9b'); box(p, .365 + size * .66, size * 1.15 + .1, .13, size + .1, '#58656d');
-    const deck = top + .43 + size * .66;
-    for (const side of [-1, 1]) {
-      const x = p.x + ux * side * size * .29, s = p.y + uy * side * size * .29;
-      const ring = Array.from({ length: 8 }, (_, k) => ({ x: x + Math.cos(k * Math.PI / 4) * size * .25, y: s + Math.sin(k * Math.PI / 4) * size * .25 }));
-      c.bodies.prism(ring, deck - .02, deck + .12, '#7d898b'); c.bodies.polygon(ring, deck + .12, '#2b3336');
-    }
-    solid(p, size * 1.15 + .1, size + .1, .43 + size * .66);
-  };
-  // A door in the long side of a stair head or lift overrun `d` deep, at
-  // one end, on the roof deck (.18 over `top`: see cornice)
-  const door = (p, w, d) => {
-    box(p, 1.21, 1.1, 2.06, .05, '#c9c1b0', 'solid', w * .3, d / 2 + .015);
-    box(p, 1.16, .9, 1.96, .05, '#4a5456', 'solid', w * .3, d / 2 + .035);
-  };
-  const trim = b.type === 'office' ? '#b8cccd' : '#d6c9b1';
-  if (COMMERCIAL.has(b.type) || b.floors >= 8) {
-    // A lift overrun, and the offices' plant
-    if (b.area > 260 && random() < .8) {
-      const p = spot(4.4, 3.4);
-      if (p) { box(p, 1.5, 4.4, 3, 3.4, b.type === 'office' ? '#9fb1b3' : b.wall); box(p, 3.06, 4.7, .12, 3.7, trim); door(p, 4.4, 3.4); solid(p, 4.7, 3.7, 3.12); }
-    }
-    for (let i = integer(random, 1, b.area > 600 ? 4 : b.area > 300 ? 3 : 2); i > 0; i--) plant(1.4 + random() * 1.2);
-    return;
-  }
-  if (b.type === 'warehouse' || b.type === 'pavilion') {
-    // A row of skylights down the middle of a shed, and a vent or two
-    const centre = averagePoint(deck), room = offsetPolygon(deck, -2.6), count = Math.max(1, Math.min(5, Math.floor(edgeLength(deck, longest) / 9)));
-    for (let k = 0; k < count; k++) {
-      const along = (k - (count - 1) / 2) * 8, p = { x: centre.x + ux * along, y: centre.y + uy * along };
-      const corners = [[-1.9, -1], [1.9, -1], [1.9, 1], [-1.9, 1]].map(([s, t]) => ({ x: p.x + ux * s - uy * t, y: p.y + uy * s + ux * t }));
-      if (room.length < 3 || !corners.every(corner => insidePolygon(corner, room))) continue;
-      placed.push({ ...p, r: 2.2 });
-      box(p, .2, 3.8, .4, 2, '#d0cbbd'); box(p, .42, 3.4, .06, 1.6, '#6f8f98', 'glass');
-    }
-    for (let i = integer(random, 0, 2); i > 0; i--) plant(1.1 + random() * .6);
-    return;
-  }
-  // Flats, houses and shops: a stair head, chimney stacks along the walls in
-  // the older districts, and now and then a water tank or a roof garden
-  if (b.area > 110 && random() < .6) {
-    const p = spot(3.2, 2.4);
-    if (p) { box(p, 1.25, 3.2, 2.5, 2.4, b.wall); box(p, 2.56, 3.5, .12, 2.7, trim); door(p, 3.2, 2.4); solid(p, 3.5, 2.7, 2.62); }
-  }
-  if (b.district !== 'Midtown' && b.type !== 'loft') {
-    for (let i = integer(random, 0, 2); i > 0; i--) {
-      const k = Math.floor(random() * deck.length), p0 = deck[k], p1 = deck[(k + 1) % deck.length], length = edgeLength(deck, k);
-      if (length < 4) continue;
-      const t = .2 + random() * .6, nx = -(p1.y - p0.y) / length, ny = (p1.x - p0.x) / length;
-      const p = { x: p0.x + (p1.x - p0.x) * t + nx * .75, y: p0.y + (p1.y - p0.y) * t + ny * .75 };
-      if (clear.some(hole => insidePolygon(p, hole)) || keep.some(strip => insidePolygon(p, strip)) || placed.some(o => Math.hypot(o.x - p.x, o.y - p.y) < o.r + 1)) continue;
-      const along = Math.atan2(p1.y - p0.y, p1.x - p0.x), height = 1.2 + random() * .8;
-      c.box(p.x, top + height / 2, p.y, 1.5, height, .75, '#8a6353', 'solid', along); c.box(p.x, top + height + .07, p.y, 1.7, .14, .95, '#6f5a4e', 'solid', along);
-      chimneyPots(c, c.bodies, p.x, p.y, top + height + .14, along, 1.5);
-      solid(p, 1.7, .95, height + .14, along);
-    }
-  }
-  if ((b.type === 'brick' || b.type === 'loft') && TANK_DISTRICTS.has(b.district) && random() < .3) {
-    const p = spot(3.4, 3.4, .8);
-    if (p) { c.prop('tank', p.x, p.y, yaw, top + .28); solid(p, 3, 3, 6.2); }
-  } else if (b.type === 'apartment' && b.variation === 3 && b.district !== 'Warehouse district' && random() < .6) {
-    // A roof garden: a planted deck under a pergola
-    const p = spot(5.6, 4.6);
-    if (p) {
-      box(p, .34, 5.6, .28, 4.6, '#b2a993'); box(p, .51, 5, .08, 4, '#829768');
-      for (const along of [-2.5, 2.5]) for (const across of [-2, 2]) box(p, 1.8, .17, 3, .17, '#baa27f', 'solid', along, across);
-      for (let i = 0; i < 5; i++) box(p, 3.32, .25, .2, 4.8, '#d7c3a0', 'solid', -2.5 + i * 1.25);
-    }
-  } else if (b.type === 'shop' && random() < .5) plant(1.1 + random() * .5);
-}
-
 // How high whatever stands on a lot reaches beside its party walls, above
 // the pavement: a building's walls and its roof (a pitched roof's gable
 // stands on the party wall), nothing for a garden, and no limit for a
-// landmark, whose walls nothing is painted over. Worked out once a lot.
-let lotTops = null;
-export const VENUE_WALLS = { cinema: 13, music: 13, hotel: 9, firehouse: 9, postoffice: 12.5, donut: 5 };
+// landmark, whose walls nothing is painted over. Kept from whenever a lot is
+// first planned.
+const lotTops = new Map();
+export const VENUE_WALLS = { cinema: 13, music: 13, hotel: 9, firehouse: 9, postoffice: 12.5, donut: 5, campanile: 6, watertower: 5, docktower: 7 };
 function lotTop(index) {
-  if (!lotTops || lotTops.city !== CITY.lots) { lotTops = new Map(); lotTops.city = CITY.lots; }
-  let top = lotTops.get(index);
-  if (top === undefined) {
-    const b = planLot({ east: 0, start: 0 }, cityLot(index));
-    // (a venue next door: the height of its walls, so a wall standing over
-    // its grounds may be painted too; they were all left blank)
-    top = b.kind === 'landmark' ? VENUE_WALLS[placeForLot(index)?.type] ?? Infinity : b.kind !== 'building' ? 0
-      : baseHeight(b) + (b.roofType === 'terrace' ? b.floors : b.setbackFloors) * 3.6 + ({ gable: 5.8, hip: 4.4 }[b.roofType] ?? 1.4);
-    lotTops.set(index, top);
-  }
-  return top;
+  if (!lotTops.has(index)) planLot({ east: 0, start: 0 }, cityLot(index));
+  return lotTops.get(index);
 }
+// (a venue's is the height of its walls, so a wall standing over its grounds
+// may be painted too; they were all left blank)
+const topOf = b => b.kind === 'landmark' ? VENUE_WALLS[b.place.type] ?? Infinity : b.kind !== 'building' ? 0
+  : baseHeight(b) + (b.tower ? b.setbackFloors : b.floors) * 3.6 + b.rise + .4;
 // A party wall that stands well clear of the building next door is painted
 // as city firewalls are, with an advert for one of the city's businesses on
 // a panel of flat paint, or a mural of low-poly triangles in one palette's
@@ -981,20 +780,35 @@ const AD_SIGNS = [...new Set([...SIGNS_BY_USE.shop, ...SIGNS_BY_USE.works])].fil
 // Whether a party wall is painted, and the band it may have: { ad, bottom,
 // ceiling } in meters above the pavement, or null
 export function wallPainting(c, b, ring, i, top) {
+  const pick = randomAt(b.seed >>> 8, 7460 + i, CITY.seed), band = pick > .5 ? null : bareBand(c, b, ring, i, top);
+  return band && { ad: pick < .3, ...band, pick };
+}
+// The band of a party wall that stands clear of the lot next door, or null
+// where it is too low or too short to have anything on it
+function bareBand(c, b, ring, i, top) {
   const a = ring[i], q = ring[(i + 1) % ring.length], span = edgeLength(ring, i);
   if (span < 7) return null;
-  const pick = randomAt(b.seed >>> 8, 7460 + i, CITY.seed);
-  if (pick > .5) return null;
   // (the lot the wall looks onto, a pace out from its middle)
   const nx = (q.y - a.y) / span, ny = -(q.x - a.x) / span, probe = { x: c.east + (a.x + q.x) / 2 + nx * 1.2, y: c.start + (a.y + q.y) / 2 + ny * 1.2 };
   const across = blockPlots(b.lot.block).find(plot => plot.index !== b.lot.index && insidePolygon(probe, plot.polygon));
   // (and above the ground floor, whose stone base stands out from the wall)
   const bottom = Math.max((across ? lotTop(across.index) : 0) + .8, baseHeight(b) + .5), ceiling = top - .9;
-  return ceiling - bottom < 3.2 ? null : { ad: pick < .3, bottom, ceiling, pick };
+  return ceiling - bottom < 3.2 ? null : { bottom, ceiling };
+}
+// One left unpainted has a few small high windows, as such walls do: a
+// landing's or a bathroom's
+function lotLineWindows(c, b, ring, i, top) {
+  const band = bareBand(c, b, ring, i, top);
+  if (!band) return;
+  const f = edgeFacade(c, ring[i], ring[(i + 1) % ring.length]), count = Math.max(1, Math.round(f.span / 6.5));
+  for (let k = 0; k < count; k++) for (let y = baseHeight(b) + 2.35; y + .8 < band.ceiling + .5; y += 3.6) if (y - .85 > band.bottom) {
+    const offset = ((k + .5) / count - .5) * f.span;
+    f.add(offset, G + y, .05, 1.4, 1.7, 0, '#d9ccb0', 'inlay'); f.add(offset, G + y, .08, 1.14, 1.44, 0, '#33474f', 'inlay');
+  }
 }
 function paintWall(c, b, ring, i, top) {
   const paint = wallPainting(c, b, ring, i, top);
-  if (!paint) return;
+  if (!paint) { lotLineWindows(c, b, ring, i, top); return; }
   const a = ring[i], q = ring[(i + 1) % ring.length], span = edgeLength(ring, i), { bottom, ceiling, pick } = paint;
   const f = edgeFacade(c, a, q), mid = (bottom + ceiling) / 2, room = ceiling - bottom, wide = span - 1.8;
   if (paint.ad) {
@@ -1174,10 +988,11 @@ function* buildBuildingSteps(c, b) {
   const baseColour = b.type === 'office' ? '#839b9e' : b.type === 'warehouse' ? '#8e8a7d' : b.shopfront || COMMERCIAL.has(b.type) ? '#a4a69b' : `#${new THREE.Color(b.wall).lerp(BASE_STONE, .45).getHexString()}`;
   const court = b.court, courts = court.length ? [court] : [];
   bodies.prism(ring, G, lowerTop, b.wall);
-  // (a house stands on a low stone plinth, a string course over its ground floor)
+  // (a house stands on a low stone plinth, a string course over its ground floor.
+  // Far off their tops are left out: all but a hand's breadth is inside the walls)
   const plinth = offsetPolygon(ring, .08), courtPlinth = court.length ? offsetPolygon(court, -.08) : [], plinthTop = b.domestic ? .7 : base;
-  if (plinth.length >= 3) { bodies.prism(plinth, G, G + plinthTop, baseColour); bodies.polygon(plinth, G + plinthTop, baseColour, null, true, courtPlinth.length >= 3 ? [courtPlinth] : courts); }
-  if (b.domestic && plinth.length >= 3) { bodies.prism(plinth, G + base - .22, G + base, creamTrim); bodies.polygon(plinth, G + base, creamTrim); }
+  if (plinth.length >= 3) { bodies.prism(plinth, G, G + plinthTop, baseColour); if (!c.distant) bodies.polygon(plinth, G + plinthTop, baseColour, null, true, courtPlinth.length >= 3 ? [courtPlinth] : courts); }
+  if (b.domestic && plinth.length >= 3) { bodies.prism(plinth, G + base - .22, G + base, creamTrim); if (!c.distant) bodies.polygon(plinth, G + base, creamTrim); }
   if (court.length) {
     bodies.wall(ccw(court), lowerTop, G, b.wall, true);
     if (courtPlinth.length >= 3) bodies.wall(ccw(courtPlinth), G + base, G, baseColour, true);
@@ -1217,8 +1032,10 @@ function* buildBuildingSteps(c, b) {
   // (however short: a street's curve is drawn in 2 m chords, and a curved
   // corner of a tower left out as short walls stood blank all the way up)
   const runs = facadeRuns(ring, k => b.windows[k], k => b.street[k]), joins = runJoins(ring, runs);
-  // (what a sign standing out from a wall has to keep clear of)
-  const plots = c.distant ? [] : [ring, ...(b.lot?.index === undefined ? [] : neighboursOf(b.lot).map(plot => local(plot, c)))];
+  // (what a sign standing out from a wall has to keep clear of, of the
+  // block's lots those near this one: worked out for the first sign that asks)
+  let around = null;
+  const plots = () => around ??= c.distant ? [] : [ring, ...(b.lot?.index === undefined ? [] : neighboursOf(b.lot, b.lot.polygon, 5).map(plot => local(plot.polygon, c)))];
   for (let i = 0; i < n; i++) {
     const f = edgeFacade(c, ring[i], ring[(i + 1) % n]), run = runs[i];
     f.plots = plots;
@@ -1233,39 +1050,21 @@ function* buildBuildingSteps(c, b) {
     // (a detached house's ground floor is a story like the others, windowed
     // round its garden)
     const garden = b.domestic && b.lawn && !f.street;
-    if (b.windows[i]) edgeWindows(c, b, f, garden ? G : G + base, garden ? lower + 1 : lower, random);
+    // (a deep building's back has a stream of its own: its windows came later,
+    // and the others keep theirs)
+    f.gaps = b.gaps?.[i];
+    const later = b.back?.[i] || f.gaps;
+    f.plain = Boolean(later || (!f.street && !garden && !b.party[i]));
+    if ((b.windows[i] || f.gaps) && (garden || lower)) edgeWindows(c, b, f, garden ? G : G + base, garden ? lower + 1 : lower, later ? seededRandom((b.seed ^ Math.imul(i + 1, 0x2f6b1d35)) >>> 0) : random);
+    if ((b.windows[i] || f.gaps) && !f.street && !garden) backDoors(c, b, f, base);
     if (i === primary && b.windows[i]) fireEscape(c, b, f, G + base, lower);
     yield;
   }
   if (b.lawn && !c.distant) frontGarden(c, b, ring, primary, random, runs);
   // (a party wall standing clear of the house next door: see paintWall)
-  if (!c.distant && b.lot?.index !== undefined) for (let i = 0; i < n; i++) if (!b.street[i] && !b.windows[i]) paintWall(c, b, ring, i, lowerTop - G);
+  if (!c.distant && b.lot?.index !== undefined) for (let i = 0; i < n; i++) if (!b.street[i] && !b.windows[i] && !b.gaps[i]) paintWall(c, b, ring, i, lowerTop - G);
   yield;
-  if (b.roofType === 'hip') { hipRoof(c, b, bodies, ring, lowerTop, solids); return; }
-  if (b.roofType === 'gable') { gableRoof(c, b, bodies, ring, lowerTop, random, solids); return; }
-  const trim = b.type === 'office' ? '#b8cccd' : '#d6c9b1';
-  const reach = k => b.party?.[k] && b.side < .32 ? b.side : .32;
-  const parapet = b.type === 'deco' ? 1.2 : .65;
-  let { deck, holes } = cornice(bodies, ring, lowerTop, trim, b.roof, b.wall, parapet, courts, reach, b.lotLocal), top = lowerTop;
-  // (a name on the roof over the main front, see crownSign)
-  const crown = primary >= 0 && b.signs?.crown ? crownSign(c, edgeFacade(c, ring[primary], ring[(primary + 1) % n]), b.signs.crown, lowerTop + .18, lowerTop + .12 + parapet) : null;
-  if (lower < b.floors) {
-    const inset = Math.min(4, b.breadth * .15), upper = offsetPolygon(ring, -inset);
-    if (upper.length >= 3 && calcPolygonArea(upper) > 50) {
-      const upperTop = G + height, wall = b.type === 'office' ? '#7898a6' : b.wall;
-      bodies.prism(upper, lowerTop + .12, upperTop, wall);
-      for (let i = 0; i < upper.length; i++) {
-        const f = edgeFacade(c, upper[i], upper[(i + 1) % upper.length]);
-        f.street = true;
-        if (f.span >= 2.5) { edgeWindows(c, b, f, lowerTop + .12, b.floors - lower, random); yield; }
-      }
-      ({ deck, holes } = cornice(bodies, upper, upperTop, trim, b.roof, wall, .85)); top = upperTop;
-      // (the podium's roof, round the tower, is lower: someone up there stood on air over it)
-      for (const solid of solids) solid.top = lowerTop;
-      footprintSolids(c, upper, upperTop);
-    }
-  }
-  roofDetails(c, b, deck, top, random, holes, crown ? [crown] : []);
+  yield* buildTopSteps(c, b, { ring, lowerTop, height, primary, solids, courts, random, runs });
 }
 
 // A lot with no room for a building. Where the houses have gardens it is one

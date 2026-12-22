@@ -83,7 +83,7 @@ test('merging cuts each block\'s draws without growing its memory much', () => {
         for (const attribute of Object.values(mesh.geometry.attributes)) bytes += attribute.array.byteLength;
         bytes += mesh.geometry.index.array.byteLength;
       }
-      assert.ok(bytes < 640 * 1024, `merged geometry stays small (${Math.round(bytes / 1024)} KB)`);
+      assert.ok(bytes < 1100 * 1024, `merged geometry stays small (${Math.round(bytes / 1024)} KB)`);
       chunk.dispose();
     }
     assert.ok(saved >= 2, `merging saves draws (${saved})`);

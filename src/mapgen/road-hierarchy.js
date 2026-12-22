@@ -1,3 +1,5 @@
+import { SURELY } from './polygon-util.js';
+
 // Every road takes the profile of its class, and some roads are more than
 // their class. The longest avenues through the middle of town are made
 // boulevards, so every city has a few however its field fell; the ring road
@@ -47,7 +49,7 @@ export const RESERVE = .5;
 export const reserved = profile => profile.kind === 'path' ? profile.halfWidth : profile.halfWidth + RESERVE;
 // The profile each class of road takes unless something says otherwise
 export const CLASS_PROFILES = Object.freeze({
-  main: PROFILES.boulevard, major: PROFILES.avenue, ring: PROFILES.parkway, coast: PROFILES.avenue,
+  main: PROFILES.boulevard, major: PROFILES.avenue, ring: PROFILES.parkway,
   riverbank: PROFILES.riverbank, minor: PROFILES.side, path: PROFILES.path,
 });
 
@@ -78,7 +80,7 @@ function samplesAlong(points, step) {
   }
   return out;
 }
-const ARTERIAL = new Set(['main', 'major', 'ring', 'coast', 'riverbank']);
+const ARTERIAL = new Set(['main', 'major', 'ring', 'riverbank']);
 
 // The collectors: long side streets that run well away from every avenue and
 // every other collector alongside them, the longest first, so they fall
@@ -87,7 +89,7 @@ const ARTERIAL = new Set(['main', 'major', 'ring', 'coast', 'riverbank']);
 // that leaves under `least` of the side streets' length as collectors, more
 // are chosen a little nearer them, so every city has its through streets.
 export function chooseCollectors(roads, { gap = 210, minLength = 380, share = .6, step = 20, least = .02, nearer = .85 } = {}) {
-  const cell = 70, reach = Math.ceil(gap / cell), grid = new Map(), key = (x, y) => `${x},${y}`;
+  const cell = 70, reach = Math.ceil(gap / cell), grid = new Map(), key = (x, y) => x * 65536 + y;
   const add = samples => {
     for (const p of samples) {
       const k = key(Math.floor(p.x / cell), Math.floor(p.y / cell));
@@ -98,10 +100,11 @@ export function chooseCollectors(roads, { gap = 210, minLength = 380, share = .6
   // How far a point is from the nearest road running alongside it
   const clearance = p => {
     const cx = Math.floor(p.x / cell), cy = Math.floor(p.y / cell);
-    let best = Infinity;
+    let best = Infinity, beyond = Infinity;
     for (let dx = -reach; dx <= reach; dx++) for (let dy = -reach; dy <= reach; dy++) for (const q of grid.get(key(cx + dx, cy + dy)) ?? []) {
-      if (Math.abs(q.tx * p.tx + q.ty * p.ty) < .8) continue;
-      best = Math.min(best, Math.hypot(q.x - p.x, q.y - p.y));
+      const x = q.x - p.x, y = q.y - p.y;
+      if (x * x + y * y > beyond || Math.abs(q.tx * p.tx + q.ty * p.ty) < .8) continue;
+      best = Math.min(best, Math.hypot(x, y)); beyond = best * best * SURELY;
     }
     return best;
   };

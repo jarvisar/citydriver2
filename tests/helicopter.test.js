@@ -380,3 +380,24 @@ test('like the truck, it smashes through street trees, up in the crown too, and 
     }
   } finally { props.dispose(); world.dispose(); }
 });
+
+test('let down on what cannot hold it, it rests there and slides off, and rising under an arch it stops below it', () => {
+  for (const kind of ['helicopter', 'plane']) for (const [u, extra] of [[1, { clutter: true }], [9.4, {}]]) {
+    const vehicle = new DrivingController(flat, { s: 60, u, heading: 0 }, kind), chunks = new Map([[0, block(GROUND + 20, -60, extra)]]);
+    vehicle.freeDriving = true; vehicle.scenery = chunks; vehicle.pilot.y = GROUND + 21.5; vehicle.pilot.landed = false;
+    let most = 0;
+    for (let i = 0; i < 120 * 8; i++) {
+      vehicle.update(1 / 120, kind === 'plane' ? { brake: 1, descend: 1 } : { descend: 1 });
+      const { x, z } = vehicle.groundedPosition;
+      collideScenery(vehicle, chunks, 1 / 120);
+      most = Math.max(most, Math.hypot(vehicle.groundedPosition.x - x, vehicle.groundedPosition.z - z));
+    }
+    assert.ok(most < .3, `${kind}${extra.clutter ? ' on a chimney' : ' on an edge'}: ${most.toFixed(2)} m aside in a step`);
+  }
+  const heli = helicopter({ s: 60, u: 0, heading: 0 }), chunks = new Map([[0, block(GROUND + 20, -60, { under: GROUND + 8 })]]);
+  heli.scenery = chunks;
+  let top = 0;
+  for (let i = 0; i < 120 * 6; i++) { heli.update(1 / 120, { climb: 1 }); collideScenery(heli, chunks, 1 / 120); top = Math.max(top, height(heli)); }
+  assert.ok(Math.abs(heli.s - 60) < .01 && Math.abs(heli.u) < .01, 'not thrown out from under it');
+  assert.ok(top > 4.5 && top <= 5, `up to ${top.toFixed(2)} m under an arch 8 m high`);
+});

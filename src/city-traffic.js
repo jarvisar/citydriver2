@@ -472,7 +472,7 @@ export class CityTraffic {
   hitScenery(car, chunks) {
     const halfWidth = car.spec.width / 2, halfLength = car.spec.length / 2;
     sceneryContacts(() => ({ x: car.u, z: -car.s, heading: car.heading, halfWidth, halfLength }), chunks.values(), (contact, solid) => {
-      if (solid.parked && this.wake(solid, car)) return;
+      if (solid.under !== undefined || (solid.parked && this.wake(solid, car))) return;
       // (and furniture it slides into flies, taking a little of its speed: see LooseProps)
       const knocked = solid.prop && this.props?.knock(solid, contact, { ...this.motion(car), y: car.position.y, height: car.profile.height });
       if (knocked) { this.strike(car, knocked.x, knocked.z, knocked.spin); return; }

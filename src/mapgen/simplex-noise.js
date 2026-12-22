@@ -1,5 +1,5 @@
 // 2D simplex noise after Stefan Gustavson's public-domain description, with a
-// seeded permutation so a city's park paths and coast bends are reproducible.
+// seeded permutation so a city's park paths and shores are reproducible.
 const F2 = .5 * (Math.sqrt(3) - 1), G2 = (3 - Math.sqrt(3)) / 6;
 const GRAD = [[1, 1], [-1, 1], [1, -1], [-1, -1], [1, 0], [-1, 0], [1, 0], [-1, 0], [0, 1], [0, -1], [0, 1], [0, -1]];
 

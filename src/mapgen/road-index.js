@@ -28,13 +28,16 @@ export class RoadIndex {
     });
   }
   // Calls visit(segment, distance, t) for every segment within radius of the point
-  each(x, y, radius, visit) {
+  each(x, y, radius, visit) { this.#walk(x, y, radius, visit, false); }
+  // Whether test(segment, distance, t) holds for any of them, asking no further than the first it does
+  some(x, y, radius, test) { return this.#walk(x, y, radius, test, true); }
+  #walk(x, y, radius, visit, any) {
     const x0 = Math.floor((x - radius) / this.cellSize), x1 = Math.floor((x + radius) / this.cellSize);
     const y0 = Math.floor((y - radius) / this.cellSize), y1 = Math.floor((y + radius) / this.cellSize);
     const depth = this.#depth++, segments = this.segments, bounds = this.#bounds, seen = this.#seen[depth] ??= new Uint32Array(segments.length);
     // (a micrometer beyond the radius, so no rounding in the distance can
     // bring a segment passed over back within it)
-    const reach = radius + 1e-6;
+    const reach = radius + 1e-6, far = reach * reach;
     let stamp = this.#stamps[depth] = (this.#stamps[depth] ?? 0) + 1;
     if (stamp === 0xffffffff) { seen.fill(0); stamp = this.#stamps[depth] = 1; }
     try {
@@ -50,11 +53,14 @@ export class RoadIndex {
           const segment = segments[id];
           let t = ((x - segment.ax) * segment.dx + (y - segment.ay) * segment.dy) / (segment.length * segment.length);
           t = t < 0 ? 0 : t > 1 ? 1 : t;
-          const distance = Math.hypot(x - segment.ax - segment.dx * t, y - segment.ay - segment.dy * t);
-          if (distance <= radius) visit(segment, distance, t);
+          const ex = x - segment.ax - segment.dx * t, ey = y - segment.ay - segment.dy * t;
+          if (ex * ex + ey * ey > far) continue;
+          const distance = Math.hypot(ex, ey);
+          if (distance <= radius && visit(segment, distance, t) && any) return true;
         }
       }
     } finally { this.#depth--; }
+    return false;
   }
   // The segment with the lowest score within radius; score defaults to the
   // distance, so roads of different widths can pass (distance - halfWidth).

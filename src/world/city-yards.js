@@ -2,6 +2,7 @@ import { CITY } from './city.js';
 import { seededRandom } from './route.js';
 import { placeForBlock, placeForLot } from '../city-exploration.js';
 import { clean, difference, intersection, solids } from '../mapgen/booleans.js';
+import { PAVEMENT_LEVEL } from './city-route.js';
 import { offsetPolygon, insidePolygon, calcPolygonArea, signedArea } from '../mapgen/polygon-util.js';
 
 // The paved yards behind the offices and warehouses are car parks: rows of
@@ -9,7 +10,7 @@ import { offsetPolygon, insidePolygon, calcPolygonArea, signedArea } from '../ma
 // more than half of them taken, and a driveway in from the street between two
 // of the buildings round it. Laid out once per block, for the ground, the
 // buildings, the street furniture and the cars alike.
-const PARKED_YARDS = new Set(['Midtown', 'Warehouse district']);
+const PARKED_YARDS = new Set(['Downtown', 'Midtown', 'Warehouse district']);
 // What stands in the parking bays, commonest first
 export const PARKED_MODELS = ['sedan', 'hatchback', 'wagon', 'sedan', 'hatchback', 'pickup', 'van'];
 export const YARD_BAY = { width: 2.7, depth: 5.2, aisle: 6.4, margin: 1.4 };
@@ -17,9 +18,30 @@ export const YARD_BAY = { width: 2.7, depth: 5.2, aisle: 6.4, margin: 1.4 };
 export const DRIVE_WIDTH = 7;
 const DRIVE_REACH = 80;
 
+// What the ground inside a block is: lawns where the houses have gardens,
+// paving elsewhere. A car park and its drive are asphalt between the offices
+// and concrete behind the warehouses.
+const LAWNS = new Set(['Garden quarter', 'Civic quarter']);
+export const onLawns = block => LAWNS.has(block.style);
+export const blockGround = block => onLawns(block) ? '#86a263' : block.style === 'Warehouse district' ? '#a8a598' : '#b3b2a5';
+export const yardPaving = block => block.style === 'Warehouse district' ? '#9e9b8e' : '#808483';
+
+// A yard's floor, clear enough of the ground under it that the two never
+// flicker from the air: a centimeter and a half apart, as a drive's still is,
+// they did from 100 m up with the lens's near plane pulled in
+export const YARD_LEVEL = PAVEMENT_LEVEL + .065;
+
 const carParkYard = block => PARKED_YARDS.has(block.style) && block.yard?.length >= 3 && calcPolygonArea(block.yard) >= 450 && !placeForBlock(block.index);
 
 let lotsByBlock = null;
+// The indices of a block's lots
+export function blockLots(index) {
+  if (!lotsByBlock) {
+    lotsByBlock = new Map();
+    (CITY.lotBlocks ?? []).forEach((b, i) => { if (!lotsByBlock.has(b)) lotsByBlock.set(b, []); lotsByBlock.get(b).push(i); });
+  }
+  return lotsByBlock.get(index) ?? [];
+}
 const drives = new Map();
 // The driveway into a block's car park: a strip across one of its street
 // lots, at the end of the frontage beside its neighbor, from the pavement
@@ -32,12 +54,8 @@ export function yardDrive(index) {
   drives.set(index, null);
   const block = CITY.blocks[index];
   if (!block || !carParkYard(block)) return null;
-  if (!lotsByBlock) {
-    lotsByBlock = new Map();
-    (CITY.lotBlocks ?? []).forEach((b, i) => { if (!lotsByBlock.has(b)) lotsByBlock.set(b, []); lotsByBlock.get(b).push(i); });
-  }
   let best = null;
-  for (const i of lotsByBlock.get(index) ?? []) {
+  for (const i of blockLots(index)) {
     let lot = CITY.lots[i], kinds = CITY.lotEdges?.[i];
     if (!kinds || kinds.length !== lot.length || placeForLot(i)) continue;
     if (signedArea(lot) < 0) { lot = lot.slice().reverse(); kinds = kinds.slice(0, -1).reverse().concat(kinds.slice(-1)); }

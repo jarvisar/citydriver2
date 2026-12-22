@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { clamp } from './world/route.js';
-import { roofSurface, shapeSlope, surfacesUnder } from './collision.js';
+import { passesUnder, roofSurface, shapeSlope, surfacesUnder } from './collision.js';
 import { propTop } from './loose-props.js';
 
 // A car on its wheels, up and down (see ActorMotion): it keeps to the ground
@@ -419,7 +419,7 @@ export class CarAir {
     const p = m.groundedPosition, along = (at.x - p.x) * Math.sin(m.heading) - (at.z - p.z) * Math.cos(m.heading);
     const bottom = m.y + clamp(along, -this.wheelbase, this.wheelbase) * Math.sin(m.pitch);
     if (solid.top !== undefined) {
-      if (bottom >= roofSurface(solid, at) - STEP) return true;
+      if (bottom >= roofSurface(solid, at) - STEP || passesUnder(solid, m.y + (m.spec.height ?? 2))) return true;
       // (on it already: up a ramp, over a mound)
       return Boolean(solid.shape) && this.on(solid);
     }

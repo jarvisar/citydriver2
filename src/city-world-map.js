@@ -8,34 +8,30 @@ import { CITY_PLACES } from './world/city-places.js';
 // streets, water, parks and venues' grounds come from the street map's cached
 // paths.
 export const DISTRICT_COLORS = {
-  'Old town': '#c9785b', 'Market district': '#d9a441', 'Garden quarter': '#86b35e',
-  'Warehouse district': '#9a93ad', 'Civic quarter': '#d9cfae', Midtown: '#6fa2d8',
+  Downtown: '#4a76c2', Midtown: '#6fa2d8', 'Old town': '#c9785b', 'Market district': '#d9a441', 'Garden quarter': '#86b35e',
+  'Warehouse district': '#9a93ad', 'Civic quarter': '#d9cfae',
 };
 const MARGIN = 60;
 // How wide the pause menu's small map is drawn, in CSS pixels
 const TILE_WIDTH = 420;
 
-// Where the HUD says Downtown (see cityDistrict)
-const DOWNTOWN = .558;
 // Where to name each district: on the block nearest the middle of its
 // blocks (the middle itself can be in the river), for any big enough to
-// read, and downtown the same way. `blocks` counts each one's blocks.
+// read. `blocks` counts each one's blocks; downtown's name is marked.
 export function worldMapLabels(city = CITY, minBlocks = 3) {
-  const groups = new Map(), core = { style: 'Midtown', centres: [] };
+  const groups = new Map();
   for (const block of city.blocks) {
     if (!block.style || block.sidewalk.length < 3) continue;
     const c = centre(block.sidewalk), index = city.neighbourhoodAt(c.x, c.y);
-    const group = city.downtownDistance(c) < DOWNTOWN ? core : groups.get(index) ?? { style: city.districts[index]?.style ?? block.style, centres: [] };
+    const group = groups.get(index) ?? { style: city.districts[index]?.style ?? block.style, centres: [] };
     group.centres.push(c);
-    if (group !== core) groups.set(index, group);
+    groups.set(index, group);
   }
   const place = ({ style, centres }, extra = {}) => {
     const middle = centre(centres), at = centres.reduce((best, c) => Math.hypot(c.x - middle.x, c.y - middle.y) < Math.hypot(best.x - middle.x, best.y - middle.y) ? c : best);
     return { name: style, style, x: at.x, y: at.y, blocks: centres.length, ...extra };
   };
-  const labels = [...groups.values()].filter(group => group.centres.length >= minBlocks).map(group => place(group));
-  if (core.centres.length) labels.push(place(core, { name: 'Downtown', downtown: true }));
-  return labels;
+  return [...groups.values()].filter(group => group.centres.length >= minBlocks).map(group => place(group, group.style === 'Downtown' ? { downtown: true } : {}));
 }
 function centre(points) {
   let x = 0, y = 0;

@@ -3,8 +3,7 @@ import Vector from './vector.js';
 // Polygon and polyline geometry for the map generator. MapGenerator used jsts
 // buffers, PolyK slices and isect sweeps here; these small routines cover the
 // cases the generator actually needs: point tests, insetting a block into
-// lots, buffering a river line, slicing a lot in two and closing a coastline
-// against the domain rectangle.
+// lots, buffering a river line and slicing a lot in two.
 
 export function signedArea(polygon) {
   let total = 0;
@@ -94,9 +93,14 @@ function bandEdges(polygon) {
   return { n, minY, maxY, scale, last, starts, list, edges };
 }
 
+// Math.hypot is slow, and most distances are only compared with another. One
+// whose square is over this many times the other's is the greater, however
+// either is rounded, and need not be worked out.
+export const SURELY = 1 + 1e-9;
+
 // Drops repeated consecutive vertices, including a closing repeat of the first.
 export function dedupePolygon(polygon, minDistance = 1e-6) {
-  const out = [], apart = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) > minDistance;
+  const out = [], apart = (a, b) => Math.abs(a.x - b.x) > minDistance || Math.abs(a.y - b.y) > minDistance || Math.hypot(a.x - b.x, a.y - b.y) > minDistance;
   for (const p of polygon) if (!out.length || apart(out[out.length - 1], p)) out.push(p);
   while (out.length > 1 && !apart(out[0], out[out.length - 1])) out.pop();
   return out;
@@ -129,11 +133,13 @@ export function isSimple(polygon) {
 }
 
 export function distanceToPolyline(point, points) {
-  let closest = Infinity;
+  let closest = Infinity, beyond = Infinity;
   for (let i = 1; i < points.length; i++) {
     const a = points[i - 1], b = points[i], dx = b.x - a.x, dy = b.y - a.y;
     const t = Math.max(0, Math.min(1, ((point.x - a.x) * dx + (point.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
-    closest = Math.min(closest, Math.hypot(point.x - a.x - t * dx, point.y - a.y - t * dy));
+    const x = point.x - a.x - t * dx, y = point.y - a.y - t * dy, square = x * x + y * y;
+    if (square > beyond) continue;
+    closest = Math.min(closest, Math.hypot(x, y)); beyond = closest * closest * SURELY;
   }
   return closest;
 }
@@ -232,8 +238,9 @@ export function offsetPolygonMapped(polygon, distance) {
     }
     return new Vector(x, y);
   };
-  let verts = polygon.map((p, i) => meet(edges[(i - 1 + n) % n], edges[i], p)), edgeList = edges.slice();
-  let owners = polygon.map((p, i) => [i]);
+  const verts = polygon.map((p, i) => meet(edges[(i - 1 + n) % n], edges[i], p)), edgeList = edges.slice();
+  // (which vertices each has become, once any have run together)
+  let owners = null;
   // An edge that now runs backwards has collapsed: its two ends become the one
   // point where its neighbors' offset lines meet.
   for (let guard = 0; guard < n; guard++) {
@@ -245,6 +252,7 @@ export function offsetPolygonMapped(polygon, distance) {
       if ((b.x - a.x) * edgeList[k].dx + (b.y - a.y) * edgeList[k].dy < 0) { flipped = k; break; }
     }
     if (flipped < 0) break;
+    owners ??= polygon.map((p, i) => [i]);
     if (flipped === m - 1) { verts.push(verts.shift()); edgeList.push(edgeList.shift()); owners.push(owners.shift()); flipped = m - 2; }
     const middle = new Vector((verts[flipped].x + verts[flipped + 1].x) / 2, (verts[flipped].y + verts[flipped + 1].y) / 2);
     verts.splice(flipped, 2, meet(edgeList[(flipped - 1 + m) % m], edgeList[(flipped + 1) % m], middle));
@@ -252,12 +260,16 @@ export function offsetPolygonMapped(polygon, distance) {
     edgeList.splice(flipped, 1);
   }
   // Merge coincident neighbors, keeping every owner
+  // (most often there are none, and each vertex is still its own)
+  const same = (a, b) => Math.abs(a.x - b.x) <= 1e-6 && Math.abs(a.y - b.y) <= 1e-6 && Math.hypot(a.x - b.x, a.y - b.y) <= 1e-6;
+  if (!owners && !verts.some((v, k) => same(verts[(k || n) - 1], v))) return signedArea(verts) <= 0 || !isSimple(verts) ? null : { points: verts, source: verts.map((v, k) => k) };
+  owners ??= polygon.map((p, i) => [i]);
   const points = [], merged = [];
   verts.forEach((v, k) => {
-    if (points.length && Math.hypot(points[points.length - 1].x - v.x, points[points.length - 1].y - v.y) <= 1e-6) merged[merged.length - 1].push(...owners[k]);
+    if (points.length && same(points[points.length - 1], v)) merged[merged.length - 1].push(...owners[k]);
     else { points.push(v); merged.push(owners[k].slice()); }
   });
-  while (points.length > 1 && Math.hypot(points[0].x - points[points.length - 1].x, points[0].y - points[points.length - 1].y) <= 1e-6) { merged[0].push(...merged.pop()); points.pop(); }
+  while (points.length > 1 && same(points[0], points[points.length - 1])) { merged[0].push(...merged.pop()); points.pop(); }
   if (points.length < 3 || signedArea(points) <= 0 || !isSimple(points)) return null;
   const source = new Array(n);
   merged.forEach((list, index) => { for (const k of list) source[k] = index; });
@@ -330,59 +342,6 @@ export function subdividePolygon(p, minArea, random = Math.random) {
   return divided;
 }
 
-// The point where the segment from an inside point to an outside point leaves
-// the rectangle.
-function rectangleExit(inside, outside, minX, minY, maxX, maxY) {
-  const dx = outside.x - inside.x, dy = outside.y - inside.y;
-  let t = 1;
-  if (dx > 0) t = Math.min(t, (maxX - inside.x) / dx); else if (dx < 0) t = Math.min(t, (minX - inside.x) / dx);
-  if (dy > 0) t = Math.min(t, (maxY - inside.y) / dy); else if (dy < 0) t = Math.min(t, (minY - inside.y) / dy);
-  return new Vector(Math.min(maxX, Math.max(minX, inside.x + dx * t)), Math.min(maxY, Math.max(minY, inside.y + dy * t)));
-}
-
-// The smaller of the two regions a polyline cuts the rectangle into: the sea
-// side of a coastline. The line is expected to enter and leave the rectangle;
-// any excursion outside it in between is flattened onto the boundary. Given
-// `side`, the region on the line's left (+1) or right (-1) instead.
-export function lineRectanglePolygon(origin, dimensions, line, side = 0) {
-  const minX = origin.x, minY = origin.y, maxX = origin.x + dimensions.x, maxY = origin.y + dimensions.y;
-  const inside = p => p.x > minX && p.x < maxX && p.y > minY && p.y < maxY;
-  const first = line.findIndex(inside);
-  let last = line.length - 1;
-  while (last >= 0 && !inside(line[last])) last--;
-  if (first < 0 || last < first) return [];
-  const clamp = p => new Vector(Math.min(maxX, Math.max(minX, p.x)), Math.min(maxY, Math.max(minY, p.y)));
-  const entry = first > 0 ? rectangleExit(line[first], line[first - 1], minX, minY, maxX, maxY) : clamp(line[0]);
-  const exit = last < line.length - 1 ? rectangleExit(line[last], line[last + 1], minX, minY, maxX, maxY) : clamp(line[last]);
-  const chain = [entry, ...line.slice(first, last + 1).map(clamp), exit];
-  const w = dimensions.x, h = dimensions.y, perimeter = 2 * (w + h);
-  // Distance along the boundary, counter-clockwise from the origin corner
-  const param = p => {
-    if (Math.abs(p.y - minY) < 1e-6) return p.x - minX;
-    if (Math.abs(p.x - maxX) < 1e-6) return w + (p.y - minY);
-    if (Math.abs(p.y - maxY) < 1e-6) return w + h + (maxX - p.x);
-    return 2 * w + h + (maxY - p.y);
-  };
-  const corners = [new Vector(minX, minY), new Vector(maxX, minY), new Vector(maxX, maxY), new Vector(minX, maxY)];
-  const cornerParams = [0, w, w + h, 2 * w + h];
-  const from = param(exit), to = param(entry);
-  const build = ccw => {
-    const span = ccw ? (to - from + perimeter) % perimeter : (from - to + perimeter) % perimeter;
-    const between = [];
-    for (let k = 0; k < 4; k++) {
-      const d = ccw ? (cornerParams[k] - from + perimeter) % perimeter : (from - cornerParams[k] + perimeter) % perimeter;
-      if (d > 1e-6 && d < span - 1e-6) between.push({ d, corner: corners[k] });
-    }
-    between.sort((a, b) => a.d - b.d);
-    return dedupePolygon(chain.concat(between.map(item => item.corner)));
-  };
-  // (round the boundary anticlockwise from where the line leaves, so the
-  // region is on its left)
-  if (side) return build(side > 0);
-  const a = build(true), b = build(false);
-  return calcPolygonArea(a) <= calcPolygonArea(b) ? a : b;
-}
-
 export function polylineLength(points) {
   let length = 0;
   for (let i = 1; i < points.length; i++) length += points[i].distanceTo(points[i - 1]);
@@ -453,15 +412,18 @@ export function interiorPoint(polygon, lines = 11) {
     for (let i = 0; i + 1 < crossings.length; i += 2) {
       const p = new Vector((crossings[i] + crossings[i + 1]) / 2, y);
       let distance = Infinity;
-      for (let j = 0; j < n; j++) distance = Math.min(distance, pointSegmentDistance(p, polygon[j], polygon[(j + 1) % n]));
+      // (given up on at the first edge nearer than the best so far)
+      for (let j = 0; j < n && distance > bestDistance; j++) distance = pointSegmentDistance(p, polygon[j], polygon[(j + 1) % n], distance);
       if (distance > bestDistance) { bestDistance = distance; best = p; }
     }
   }
   return best ?? averagePoint(polygon);
 }
-function pointSegmentDistance(p, a, b) {
+// How far p is from the segment, or `least` if that is less
+function pointSegmentDistance(p, a, b, least) {
   const dx = b.x - a.x, dy = b.y - a.y, length = dx * dx + dy * dy;
   const t = length ? Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / length)) : 0;
-  return Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t);
+  const x = p.x - a.x - dx * t, y = p.y - a.y - dy * t;
+  return x * x + y * y > least * least * SURELY ? least : Math.min(least, Math.hypot(x, y));
 }
 

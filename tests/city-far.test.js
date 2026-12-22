@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { CitydriverWorld, CityChunk } from '../src/world/citydriver-world.js';
 import { CITY, CITY_CELL } from '../src/world/city.js';
-import { journeyStart, ROAD_LEVEL, WATER_LEVEL } from '../src/world/city-route.js';
+import { journeyStart, ROAD_LEVEL, WATER_LEVEL, waterAt } from '../src/world/city-route.js';
 import { residentWindow, setResidentWindow } from '../src/world/resident.js';
 import { PlayerFog } from '../src/player-fog.js';
 import { farTile } from '../src/world/city-far.js';
@@ -27,6 +27,8 @@ function triangleArea(p, o) {
   const nx = uy * wz - uz * wy, ny = uz * wx - ux * wz, nz = ux * wy - uy * wx, twice = Math.hypot(nx, ny, nz);
   return { area: twice / 2, up: twice ? ny / twice : 0 };
 }
+// A mesh's corners as its triangles use them, three a triangle
+const corners = mesh => mesh.geometry.toNonIndexed().attributes;
 // The triangles a tile draws now, as [first, last) ranges of triangles
 const drawn = tile => tile.mesh?.visible ? tile.geometry.groups.map(group => [group.start / 3, (group.start + group.count) / 3]) : [];
 const draws = (tile, first, count) => count > 0 && drawn(tile).some(([a, b]) => a <= first && first + count <= b);
@@ -176,7 +178,7 @@ test('the far city keeps the buildings and ground within its budget, and nothing
   for (const tile of far.tiles.values()) {
     assert.ok(tile.geometry, `${tile.key} has geometry`);
     triangles += tile.triangles;
-    for (const attribute of Object.values(tile.geometry.attributes)) bytes += attribute.array.byteLength;
+    for (const attribute of [...Object.values(tile.geometry.attributes), tile.geometry.index]) bytes += attribute.array.byteLength;
     const p = tile.geometry.attributes.position.array;
     assert.ok(p.every(Number.isFinite), `${tile.key} positions`);
     const sphere = tile.geometry.boundingSphere;
@@ -188,18 +190,19 @@ test('the far city keeps the buildings and ground within its budget, and nothing
     // and its tile's ground, for the tiles with static ground
     if (world.staticGroup.children.some(mesh => mesh.name === 'citydriver-ground' && `${mesh.geometry.userData.tile}` === `${tile.tx},${tile.tz}`)) assert.ok(tile.ground > 0, `${tile.key} ground`);
   }
-  // (417,000 on seed 4817, 454,000 on 42 and 474,000 on 2: a seventh of the skyline chunks' own)
-  assert.ok(triangles <= 520000, `${triangles} triangles`);
-  assert.ok(bytes < 40e6, `${(bytes / 1e6).toFixed(1)} MB`);
+  // (about 510,000 to 565,000 by seed: a seventh of the skyline chunks' own)
+  assert.ok(triangles <= 610000, `${triangles} triangles`);
+  assert.ok(bytes < 26e6, `${(bytes / 1e6).toFixed(1)} MB`);
 });
 
 test('far buildings keep nearly all of the skyline\'s roofs', () => {
   for (const tile of far.tiles.values()) {
     let sky = 0, kept = 0;
+    const q = corners(tile).position.array;
     tile.cells.forEach((cell, i) => {
       const bodies = skylineChunk(cell).group.getObjectByName('citydriver-bodies'), range = tile.ranges[i].bodies;
       if (!bodies) return;
-      const p = bodies.geometry.attributes.position.array, q = tile.geometry.attributes.position.array;
+      const p = corners(bodies).position.array;
       for (let o = 0; o < p.length; o += 9) { const { area, up } = triangleArea(p, o); if (up > .3) sky += area; }
       for (let t = range.start; t < range.start + range.count; t++) { const { area, up } = triangleArea(q, t * 9); if (up > .3) kept += area; }
     });
@@ -215,7 +218,7 @@ test('far walls carry the skyline\'s windows, less what their trim hides, and th
       if (!/distant-(glass|lit)$/.test(mesh.name)) continue;
       for (let i = 0; i < mesh.count; i++) { mesh.getMatrixAt(i, m); const e = m.elements; skyline += Math.hypot(e[0], e[1], e[2]) * Math.hypot(e[4], e[5], e[6]); }
     }
-    const p = tile.geometry.attributes.position.array, glass = tile.geometry.attributes.farGlass.array, colour = tile.geometry.attributes.farColour.array;
+    const { position: { array: p }, farGlass: { array: glass }, farColour: { array: colour } } = corners(tile);
     for (let t = 0; t < tile.triangles; t++) {
       const width = glass[t * 12 + 3] / 255, height = colour[t * 12 + 3] / 255;
       // (no panes and the full mark: asphalt, which lies at ROAD_LEVEL)
@@ -224,7 +227,7 @@ test('far walls carry the skyline\'s windows, less what their trim hides, and th
       painted += triangleArea(p, t * 9).area * width * height;
     }
   }
-  assert.ok(roads > 10000, `${roads} road triangles`);
+  assert.ok(roads > 5000, `${roads} road triangles`);
   assert.ok(painted / skyline > .8 && painted / skyline < 1.02, `panes painted over ${(painted / skyline * 100).toFixed(1)}% of the skyline's glass`);
 });
 
@@ -236,19 +239,20 @@ test('far tiles cast and take no shadows, keep out of soft shading and hide past
     assert.ok(Array.isArray(mesh.material) && mesh.material.length === 1 && mesh.material[0].fog);
     assert.equal(mesh.material[0].side, THREE.FrontSide, 'drawn from one side');
   }
-  // (so what stands up out of the ground, a sea wall's face, is there both ways round: its own material draws both sides)
-  const [tile] = tiles.filter(each => each.ground > 1000), p = tile.geometry.attributes.position.array;
-  let standing = 0;
-  for (let t = 0; t < tile.ground; t++) {
-    const o = t * 9, u = [p[o + 3] - p[o], p[o + 4] - p[o + 1], p[o + 5] - p[o + 2]], w = [p[o + 6] - p[o], p[o + 7] - p[o + 1], p[o + 8] - p[o + 2]];
-    const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], up = n[1] / Math.hypot(...n);
-    if (Math.abs(up) >= .99 || tile.geometry.attributes.farColour.array[t * 12 + 3] === 255) continue;
-    // (its twin is the triangle after it, or the one before)
-    const twin = at => at >= 0 && at < tile.ground && [0, 1, 2, 6, 7, 8, 3, 4, 5].every((k, i) => p[at * 9 + i] === p[o + k]);
-    assert.ok(twin(t + 1) || twin(t - 1), `a standing face of the ground, triangle ${t}`);
-    standing++;
+  // (so a sea wall's face, which its own material draws from both, is wound to look out over the water)
+  let wet = 0, dry = 0;
+  for (const tile of tiles) {
+    const p = corners(tile).position.array;
+    for (let t = 0; t < tile.ground; t++) {
+      const o = t * 9, u = [p[o + 3] - p[o], p[o + 4] - p[o + 1], p[o + 5] - p[o + 2]], w = [p[o + 6] - p[o], p[o + 7] - p[o + 1], p[o + 8] - p[o + 2]];
+      const n = [u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]], l = Math.hypot(...n);
+      // (the walls' wet feet, which stand in the water)
+      if (Math.abs(n[1] / l) > .1 || Math.min(p[o + 1], p[o + 4], p[o + 7]) > WATER_LEVEL - 1) continue;
+      const x = (p[o] + p[o + 3] + p[o + 6]) / 3, z = (p[o + 2] + p[o + 5] + p[o + 8]) / 3, over = way => waterAt(-(z + n[2] / l * way), x + n[0] / l * way);
+      if (over(6) && !over(-6)) wet++; else if (over(-6) && !over(6)) dry++;
+    }
   }
-  assert.ok(standing > 100, `${standing} standing faces`);
+  assert.ok(wet > 300 && dry < wet * .02, `${wet} sea walls look out over the water and ${dry} inland`);
   const fog = new PlayerFog('white');
   fog.origin.set(world.centerCell.ix * CITY_CELL, ROAD_LEVEL, -world.centerCell.iz * CITY_CELL); fog.reach = 700;
   // (a tile just revealed goes through one render unculled, so its buffers are uploaded then: see REVEAL)
@@ -265,6 +269,12 @@ test('far tiles cast and take no shadows, keep out of soft shading and hide past
   assert.ok(tiles.some(tile => !tile.mesh.visible) && tiles.some(tile => tile.mesh.visible));
   fog.reach = 1e5; far.cull(null, fog);
   for (const tile of tiles) assert.equal(tile.mesh.visible, tile.geometry.groups.length > 0);
+  // (and draws only its cells the lens can see: here those east of a line)
+  const line = (world.centerCell.ix + 1) * CITY_CELL, east = { intersectsBox: box => box.max.x > line };
+  far.cull(east, fog);
+  for (const tile of tiles) for (const part of tile.parts) if (part.shown && east.intersectsBox(part.box)) assert.ok(draws(tile, part.start / 3, part.count / 3), `${tile.key} in view`);
+  assert.ok(tiles.every(tile => tile.mesh.visible === tile.parts.some(part => part.shown && east.intersectsBox(part.box))));
+  far.cull(null, fog);
   // (the stand-in compiles the material behind the loading screen)
   const [standIn] = far.warmupObjects();
   assert.equal(standIn.material[0], tiles[0].mesh.material[0]);

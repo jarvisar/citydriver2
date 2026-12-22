@@ -53,11 +53,11 @@ The haze is thinner higher up, so towers stand out of it and the view from the a
 
 ### Tiers
 
-- A detailed block is 15 to 35 draw calls and 60,000 to 120,000 triangles: buildings with all their trim, street furniture, parked cars and residents.
-- A skyline block is about 6 draw calls and 12,000 triangles: walls, roofs, broad trim, windows and trees. A block with moored boats draws them in one more.
-- A far tile is one draw call for nine blocks: walls and roofs without thin trim, the ground and roads as one layer, trees as 8-triangle shapes, and the moored boats' hulls and decks. Its shader draws the windows as a filtered grid matched to each wall's real windows, so far buildings keep their look without window geometry and never shimmer. The whole island is about 420,000 triangles in 36 tiles and 29 MB. A tile is drawn from one side, so the backs of its buildings are never shaded.
+- A detailed block is 10 to 25 draw calls and 60,000 to 120,000 triangles: buildings with all their trim, street furniture, parked cars and residents.
+- A skyline block is about 5 draw calls and 12,000 triangles: walls, roofs, broad trim, windows and trees. A block with moored boats draws them in one more.
+- A far tile is one draw call for nine blocks: walls and roofs without thin trim, the ground and roads as one layer, trees as 8-triangle shapes, and the moored boats' hulls and decks. Its shader draws the windows as a filtered grid matched to each wall's real windows, so far buildings keep their look without window geometry and never shimmer. Roads and quay walls laid every couple of meters are joined into longer pieces wherever they run straight to within 15 cm. The whole island is 510,000 to 565,000 triangles in 48 to 64 tiles and about 20 MB. A tile is drawn from one side, so the backs of its buildings are never shaded, and only its blocks in view are drawn.
 
-Far tiles are made from the skyline blocks, so they always match them. They build in the background during the first seconds, nearest first, in steps under 2 ms (about a quarter of a second of work in all), and one tile a frame is shown. Until a tile is built, only its streets are drawn.
+Far tiles are made from the skyline blocks, so they always match them. The loading screen builds only the skyline blocks near the car. The rest, and the far tiles made from them, build in the background within the frame budget, nearest first, in steps under 2 ms, and one tile a frame is shown. Until a tile is built, only its streets are drawn. The far city is complete 6 to 8 seconds after loading on a desktop, and 30 to 40 seconds after on a phone four times slower, where the nearest tiles show after about 10 seconds.
 
 Skyline blocks are kept only near their ring once the far city covers them. One the ring is coming to is built again within the frame budget. This frees about 40 to 75 MB of the 108 MB they used to hold.
 
@@ -139,8 +139,10 @@ This relies on the shadow pass of three.js r186. With any other version, or if t
 ## Rendering
 
 - The island-wide ground, roads and quay walls are split into 480 m tiles so the parts off screen can be culled.
-- A whole block is hidden when it's outside both the camera and the sun's shadow area. Skyline blocks that are out of range or under a detailed block are removed from the scene.
-- Detailed blocks instance their scenery (trees, lamps, benches, bins, signals, stops and small roof parts). Small batches of up to 32 instances that share a material merge into one mesh, up to 18,000 vertices per block. `blockBatches()` lists a block's batches.
+- A whole block is hidden when the box round it is outside the camera's view, and so is any mesh of a block in view whose own box is outside it. What the sun's shadow area still needs is shown again for the shadow pass alone. Skyline blocks that are out of range or under a detailed block are removed from the scene.
+- Detailed blocks instance their scenery (trees, lamps, benches, bins, signals, stops and small roof parts). Small batches of up to 32 instances that share a material merge into one mesh, up to 42,000 vertices per block. `blockBatches()` lists a block's batches.
+- The streets, a block's walls and roofs, and the far tiles keep a corner that triangles share once, with normals and colors in 16 bits. That is a third to a half of the memory they took, and half the corners to shade.
+- A building's lit rooms are drawn with its other windows. A mark in a pane's color tells the glass shader to show it as a plain light.
 - Parked cars share the traffic cars' bodies and ten-sided tires, at 568-640 triangles each. Pedestrians, signal lights, boats and water stay instanced because they change after building.
 - Residents, bus and taxi passengers and the walking player share one 620-triangle, 693-vertex model. Outfits, hair and hats, faces and bags are morph targets of it, mixed per person, with one instanced draw per resident chunk (and one for everyone at the bus stops) and no textures. Each vertex reads only its own part's shape, and shadows use the same shortcut. A head turning to watch a passing car costs one number per resident each frame. The walking player's own copy can also squash its body and move and tilt its head, through three uniforms only its material and shadow read.
 - Pigeons are three instanced draws (bodies, and each side's wings) for every bird near the player, with no shadows. Where each bird is comes from the clock and when its flock was last scared, so nothing is stepped. All of it, with the on-foot checks, costs a few tens of microseconds a frame.
@@ -148,7 +150,7 @@ This relies on the shadow pass of three.js r186. With any other version, or if t
 - Perspective cameras stop drawing one meter past the point where the haze closes. In VR the headset's eyes use the same far plane, in steps of 50 m.
 - Blocks and the static streets never move once placed, so the per-frame matrix update skips them. Before this it walked 1,400 to 2,500 objects every frame, most of them skyline blocks hidden by fog.
 - Static street tiles are hidden where a far tile draws their ground, so distant roads cost no extra draw calls and their lane paint can't shimmer.
-- Each block's residents are bounded by the loops they walk plus 40 m, instead of a sphere round the whole block and its neighbors. That sphere kept every block's residents drawn and animated, and stopped whole blocks from being culled.
+- Each block's residents are animated while the loops they walk, plus 40 m, are in view, and drawn while a sphere round where they are now is.
 - Window panes don't cast shadows, and in skyline blocks only buildings do.
 - Loading compiles every shader before the first frame, including stand-ins for things that aren't on screen yet, like fare markers. Compiling a shader mid-drive stalls a phone for 50-200 ms.
 - Stand-ins also draw into a tiny corner of the canvas behind loading, with and without fog. Linking alone leaves some GPU setup until the first draw, which used to hitch on the first drift, boost or debris burst.

@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { trafficContact, collideScenery, postContact, footprintContact, sightLine, cameraClearance } from '../src/collision.js';
+import { trafficContact, collideScenery, postContact, footprintContact, sightLine, cameraClearance, passesUnder } from '../src/collision.js';
 import { DrivingController } from '../src/vehicle.js';
 import { CHUNK_LENGTH } from '../src/world/route.js';
 import { solidBox, solidPost, solidSpan, solidModel, convexPieces, convexHull } from '../src/world/colliders.js';
@@ -276,6 +276,19 @@ function block(extra = {}) {
   const building = { corners: [{ x: -5, z: -25 }, { x: 5, z: -25 }, { x: 5, z: -15 }, { x: -5, z: -15 }], x: 0, z: -20, reach: Math.hypot(5, 5), top: 10, ...extra };
   return { collisionBounds: { minX: -5, maxX: 5, minZ: -25, maxZ: -15 }, features: { colliders: [building] } };
 }
+
+test('a wall over an archway is solid above its underside and open below it', () => {
+  // (6 m of wall from 6.5 m up, 4 m thick, across the way)
+  const lintel = { x: 0, z: -10, reach: 8, top: 24, under: 6.5, corners: [{ x: -7, z: -8 }, { x: 7, z: -8 }, { x: 7, z: -12 }, { x: -7, z: -12 }] };
+  assert.ok(passesUnder(lintel, 2.4) && !passesUnder(lintel, 7) && !passesUnder({ top: 24 }, 1));
+  const chunk = { collisionBounds: { minX: -8, maxX: 8, minZ: -13, maxZ: -7 }, features: { colliders: [lintel] } };
+  const line = (from, to) => sightLine([chunk], { x: 0, y: from, z: 0 }, { x: 0, y: to, z: -30 });
+  assert.equal(line(1.5, 4), 1, 'the camera follows through it');
+  assert.ok(line(1.5, 30) < 1 && line(12, 12) < 1, 'and is stopped by the wall');
+  assert.equal(line(26, 26), 1, 'over the top');
+  assert.ok(cameraClearance([chunk], { x: 0, y: 3, z: -10 }) > .5, 'room under the arch');
+  assert.ok(cameraClearance([chunk], { x: 0, y: 8, z: -10 }) <= .1, 'none in the wall');
+});
 
 test('camera sight intersects roofs in 3D, including descending from above a footprint and pitched ridges', () => {
   for (const origin of [0, 1024]) {

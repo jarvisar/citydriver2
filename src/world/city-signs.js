@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { CITY_PLACES, SPACE_NAMES } from './city-places.js';
+import { CITY_PLACES, SPACE_NAMES, TALL_PLACES } from './city-places.js';
 import { placeName } from './city-businesses.js';
 import { PLACE_SIGN_DESIGNS } from './city-place-signs.js';
 import { SHEET_SIGNS, SIGN_SHEET_URL } from './city-sign-sheet.js';
@@ -10,8 +10,11 @@ import { SHEET_SIGNS, SIGN_SHEET_URL } from './city-sign-sheet.js';
 // boards of their own, drawn here, since the sheet has nothing to stand in
 // for City Hall or the observatory. Related public signs share a design.
 export const BUSINESS_SIGNS = SHEET_SIGNS.map(sign => ({ ...sign, aspect: sign.rect[2] / sign.rect[3] }));
+// (a drawn board's height in the atlas, in pixels: a tower's name is a plaque
+// by its door, a hall's a board over its front)
+const DRAWN_HEIGHT = 104, DRAWN_SMALL = 72;
 export const DISCOVERY_SIGNS = Object.keys(CITY_PLACES).flatMap(type => SPACE_NAMES[type].map((_, variant) => ({
-  ...PLACE_SIGN_DESIGNS[type][variant], type, variant, name: placeName(type, variant),
+  ...PLACE_SIGN_DESIGNS[type][variant], type, variant, name: placeName(type, variant), drawn: TALL_PLACES[type] ? DRAWN_SMALL : DRAWN_HEIGHT,
 })));
 export const SIGN_CATALOG = [...BUSINESS_SIGNS, ...DISCOVERY_SIGNS].map((sign, tile) => Object.assign(sign, { tile }));
 export const SIGN_USES = ['shop', 'firm', 'works', 'home', 'upstairs', 'vacant', 'decal'];
@@ -36,25 +39,27 @@ export function discoverySignFor(type, variant = 0) {
 }
 
 // The atlas gives every face a rectangle at its own proportions, laid in rows,
-// tallest first. The sheet's designs go in at .42 of their size (a small
+// tallest first, each in the first row with room for it. The sheet's designs go in at .42 of their size (a small
 // sticker at up to its own), about the texels a meter a fascia needs from
-// across the street, and the drawn boards 120 px tall. Each keeps a gutter of
+// across the street, and the drawn boards as below. Each keeps a gutter of
 // its own edge pixels so that mipmaps do not bleed one face into the next.
-const ATLAS_WIDTH = 4096, GUTTER = 4, SHEET_SCALE = .42, SMALL = 20000, DRAWN_HEIGHT = 120;
+const ATLAS_WIDTH = 4096, GUTTER = 4, SHEET_SCALE = .42, SMALL = 20000;
 function faceSize(sign) {
-  if (!sign.rect) return [Math.round(DRAWN_HEIGHT * sign.aspect), DRAWN_HEIGHT];
+  if (!sign.rect) return [Math.round(sign.drawn * sign.aspect), sign.drawn];
   const [, , w, h] = sign.rect, scale = Math.min(1, Math.max(SHEET_SCALE, Math.sqrt(SMALL / (w * h))));
   return [Math.round(w * scale), Math.round(h * scale)];
 }
 function layAtlas(signs) {
-  let x = 0, y = 0, row = 0;
+  const rows = [];
+  let top = 0;
   for (const sign of signs.slice().sort((a, b) => faceSize(b)[1] - faceSize(a)[1] || a.tile - b.tile)) {
     const [w, h] = faceSize(sign);
-    if (x + w + 2 * GUTTER > ATLAS_WIDTH) { y += row; x = 0; row = 0; }
-    sign.atlas = [x + GUTTER, y + GUTTER, w, h];
-    x += w + 2 * GUTTER; row = Math.max(row, h + 2 * GUTTER);
+    let row = rows.find(each => each.x + w + 2 * GUTTER <= ATLAS_WIDTH);
+    if (!row) { rows.push(row = { x: 0, y: top }); top += h + 2 * GUTTER; }
+    sign.atlas = [row.x + GUTTER, row.y + GUTTER, w, h];
+    row.x += w + 2 * GUTTER;
   }
-  return Math.ceil((y + row) / 16) * 16;
+  return Math.ceil(top / 16) * 16;
 }
 export const SIGN_ATLAS = { width: ATLAS_WIDTH, height: layAtlas(SIGN_CATALOG), gutter: GUTTER };
 // A sign's instances carry its rectangle in their color, for the shader: the

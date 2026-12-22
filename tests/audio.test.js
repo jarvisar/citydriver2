@@ -290,7 +290,7 @@ test('the soundscape knows the parks, the harbor and downtown', () => {
   const green = middles.filter(c => CITY.pavement.find(c.x, c.y)?.kind === 'park').map(c => citySoundscape(c.y, c.x)).reduce((best, s) => s.green > best.green ? s : best, { green: 0, urban: 1 });
   assert.ok(green.green > .3 && green.urban < downtown.urban, JSON.stringify(green));
   // A point on the ring road's promenade looks out to sea
-  const ring = CITY.roads.find(road => road.kind === 'ring' || road.kind === 'coast');
+  const ring = CITY.roads.find(road => road.kind === 'ring');
   const sea = ring.points.map(p => citySoundscape(p.y, p.x)).reduce((best, s) => s.sea > best.sea ? s : best);
   assert.ok(sea.sea > .2 && sea.water >= sea.sea);
   for (const value of Object.values(sea)) assert.ok(value >= 0 && value <= 1);

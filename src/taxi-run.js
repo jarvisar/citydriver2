@@ -133,6 +133,9 @@ const PASSENGERS = {
   postoffice: 'Postal worker', bathhouse: 'Morning swimmer', farmersmarket: 'Market gardener',
   donut: 'Coffee regular',
   cityhall: 'City clerk',
+  church: 'Churchgoer', campanile: 'Bell ringer', gate: 'History buff', courts: 'Lawyer', college: 'Student', opera: 'Opera fan',
+  powerhouse: 'Shift engineer', gasholder: 'Local historian', docktower: 'Dockworker', watertower: 'Water engineer', windmill: 'Miller',
+  pagoda: 'Tea house guest', lookout: 'Day tripper', radio: 'Radio host', emporium: 'Window shopper',
 };
 const PASSENGER_TYPES = Object.keys(PASSENGERS);
 

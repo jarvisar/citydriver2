@@ -1,5 +1,5 @@
 import StreamlineGenerator from './streamlines.js';
-import { bufferPolyline, calcPolygonArea, lineRectanglePolygon, offsetPolylineClean, extendPolyline, polylineLength } from './polygon-util.js';
+import { bufferPolyline, calcPolygonArea, distanceToPolyline, insidePolygon, offsetPolylineClean, extendPolyline, polylineLength, splitPolygonByPolyline } from './polygon-util.js';
 import { filletPolyline, clipInside } from './road-network.js';
 import { simplify } from './simplify.js';
 
@@ -21,138 +21,79 @@ export function doublesBack(line, apart) {
   return false;
 }
 
-// Integrates polylines to create a coastline and a river, with controllable
-// noise. params extend the streamline params with coastNoise and riverNoise
-// ({ noiseEnabled, noiseSize, noiseAngle }), riverBankSize and riverSize, and
-// riverApart (see doublesBack).
+// Integrates a river across an island, with controllable noise. params extend
+// the streamline params with riverNoise ({ noiseEnabled, noiseSize,
+// noiseAngle }), riverBankSize and riverSize, and riverApart (see
+// doublesBack).
 export default class WaterGenerator extends StreamlineGenerator {
   constructor(integrator, origin, worldDimensions, params, tensorField, random = Math.random) {
     super(integrator, origin, worldDimensions, params, random);
     this.tensorField = tensorField;
     this.TRIES = 100;
-    this.coastlineMajor = true;
-    this._coastline = [];  // Noisy line
-    this._seaPolygon = [];  // Domain rectangle cut by the simplified coast road
-    this._riverPolygon = [];
-    this._riverSecondaryRoad = [];
-    this.riverStreamline = [];  // Noisy center line
-    this.hasCoast = false; this.hasRiver = false;
+    this.hasRiver = false;
+    this.riverCentre = null;  // Smoothed center line, from shore to shore
+    this.riverPolygon = [];
+    this.banks = [];  // The road along each bank
   }
-  get coastline() { return this._coastline; }
-  get seaPolygon() { return this._seaPolygon; }
-  get riverPolygon() { return this._riverPolygon; }
-  get riverSecondaryRoad() { return this._riverSecondaryRoad; }
-  createCoast() {
-    let coastStreamline, major;
-    if (this.params.coastNoise.noiseEnabled) this.tensorField.enableGlobalNoise(this.params.coastNoise.noiseAngle, this.params.coastNoise.noiseSize);
-    // A coast across the middle would drown up to half the city, so one that
-    // takes more than seaMax of the domain is tried again; failing that, the
-    // coast with the least sea is kept
-    const domain = this.worldDimensions.x * this.worldDimensions.y, seaMax = this.params.seaMax ?? 1;
-    let best = null;
-    for (let i = 0; i < this.TRIES; i++) {
-      major = this.random() < .5;
-      const seed = this.getSeed(major);
-      if (seed === null) break;
-      coastStreamline = this.extendStreamline(this.integrateStreamline(seed, major));
-      if (!this.reachesEdges(coastStreamline)) continue;
-      // The promenade bends smoothly; the sea is cut by the same line
-      const road = filletPolyline(this.simplifyStreamline(coastStreamline), this.params.coastRadius ?? 70), sea = this.getSeaPolygon(road);
-      const share = calcPolygonArea(sea) / domain;
-      if (!best || share < best.share) best = { streamline: coastStreamline, major, road, sea, share };
-      if (share <= seaMax) break;
-    }
-    this.tensorField.disableGlobalNoise();
-    if (!best) return false;
-    const road = best.road;
-    this._coastline = best.streamline;
-    this.coastlineMajor = major = best.major;
-    this._seaPolygon = best.sea;
-    this.allStreamlinesSimple.push(road);
-    this.tensorField.sea = this._seaPolygon;
-    // Create intermediate samples
-    const complex = this.complexifyStreamline(road);
-    this.grid(major).addPolyline(complex);
-    this.streamlines(major).push(complex);
-    this.allStreamlines.push(complex);
-    this.hasCoast = true;
-    return true;
-  }
-  createRiver() {
-    let riverStreamline, reached = false;
-    // Need to ignore sea when integrating for edge check
-    const oldSea = this.tensorField.sea;
-    this.tensorField.sea = [];
+  // shore: the island's outline, a ring
+  createRiver(shore) {
     if (this.params.riverNoise.noiseEnabled) this.tensorField.enableGlobalNoise(this.params.riverNoise.noiseAngle, this.params.riverNoise.noiseSize);
     // One smoothed center line is the river: its channel, the bank roads either
     // side of it and the water the game draws are all offsets of it, so the
     // quays are the same width all along and no bank road dips into the water.
-    // Where the stream runs out to sea and back, only its longest run on land
-    // is the river (the city is built over the rest), and a stream with no
-    // real run on land is no river at all: try another
-    let centre = null;
-    for (let i = 0; i < this.TRIES; i++) {
-      const seed = this.getSeed(!this.coastlineMajor);
+    let centre = null, major;
+    for (let i = 0; i < this.TRIES && !centre; i++) {
+      major = this.random() < .5;
+      const seed = this.getSeed(major);
       if (seed === null) break;
-      riverStreamline = this.extendStreamline(this.integrateStreamline(seed, !this.coastlineMajor));
-      if (!this.reachesEdges(riverStreamline)) continue;
-      const smooth = filletPolyline(simplify(riverStreamline, 3), this.params.riverRadius ?? 90);
-      centre = oldSea.length >= 3 ? clipInside(smooth, oldSea, .6, false).sort((a, b) => polylineLength(b) - polylineLength(a))[0] ?? null : smooth;
-      // Nor is one that runs along the edge of the city, beside the ring road:
-      // it would leave the ring on a causeway two roads wide between river and
-      // sea; nor one that doubles back on itself, with no room between its
-      // reaches for their banks
-      if (centre && polylineLength(centre) >= (this.params.riverMinLength ?? 600) && this.alongEdge(centre) <= (this.params.riverEdgeRun ?? 150) && !doublesBack(centre, this.params.riverApart ?? 2 * this.params.riverSize)) { reached = true; break; }
+      const smooth = filletPolyline(simplify(this.extendStreamline(this.integrateStreamline(seed, major)), 3), this.params.riverRadius ?? 90);
+      // (where the stream runs out to sea and back, its longest run on land)
+      const run = clipInside(smooth, shore).sort((a, b) => polylineLength(b) - polylineLength(a))[0];
+      if (run && this.suits(run, shore)) centre = run;
     }
-    this.tensorField.sea = oldSea;
     this.tensorField.disableGlobalNoise();
-    if (!reached) return false;
-    this.riverStreamline = riverStreamline;
-    this.riverCentre = centre;
-    this._riverPolygon = bufferPolyline(centre, this.params.riverSize - this.params.riverBankSize);
-    // Each bank is the longest run of its offset line on land, cut exactly
-    // where it meets the coast road and carried just across it, so the two
-    // meet in a junction. The domain edge is left to the ring road.
-    const bank = side => {
-      // Offsets of the center carried on out to sea, so both banks reach the coast road
-      const line = offsetPolylineClean(extendPolyline(centre, 150), side * this.params.riverSize);
-      const runs = this._seaPolygon.length >= 3 ? clipInside(line, this._seaPolygon, .6, false) : [line];
-      return runs.sort((a, b) => b.length - a.length)[0] ?? [];
-    };
-    const road1 = bank(1), road2 = bank(-1);
+    if (!centre) return false;
     this.hasRiver = true;
-    if (road1.length < 2 || road2.length < 2) { this.tensorField.river = this._riverPolygon; return true; }
-    const road1Simple = road1, road2Simple = road2.slice().reverse();
-    this.tensorField.river = road1Simple.concat(road2Simple);
-    // Road 1 joins the coast road in the simplified list; road 2 is kept aside
-    this.allStreamlinesSimple.push(road1Simple);
-    this._riverSecondaryRoad = road2.slice();
+    this.riverCentre = centre;
+    this.riverPolygon = bufferPolyline(centre, this.params.riverSize - this.params.riverBankSize);
+    // (offsets of the center carried on out to sea, so both reach the ring road)
+    this.banks = [1, -1].map(side => offsetPolylineClean(extendPolyline(centre, 150), side * this.params.riverSize)).filter(line => line.length > 1);
+    if (this.banks.length < 2) { this.tensorField.river = this.riverPolygon; return true; }
+    this.tensorField.river = [...this.banks[0], ...this.banks[1].slice().reverse()];
     // Dense samples, so the separation tests see the banks all along
-    for (const road of [road1, road2]) {
-      const dense = this.complexifyStreamline(road);
-      this.grid(!this.coastlineMajor).addPolyline(dense);
-      this.streamlines(!this.coastlineMajor).push(dense);
-      this.allStreamlines.push(dense);
-    }
+    for (const road of this.banks) this.grid(major).addPolyline(this.complexifyStreamline(road));
     return true;
   }
-  // Every simplified water road, with the far river bank
-  get streamlinesWithSecondaryRoad() {
-    const withSecondary = this.allStreamlinesSimple.slice();
-    if (this._riverSecondaryRoad.length > 1) withSecondary.push(this._riverSecondaryRoad);
-    return withSecondary;
+  // Whether a line across the island will do for its river: from shore to
+  // shore, meeting both well across, with real land on either bank. Not one
+  // that runs along the shore, beside the ring road: it would leave the ring
+  // on a causeway two roads wide between river and sea; nor one that doubles
+  // back on itself, with no room between its reaches for their banks.
+  suits(line, shore) {
+    const { riverMinLength = 600, riverEdgeRun = 150, riverApart = 2 * this.params.riverSize, riverLeast = .08, riverMouth = .6 } = this.params;
+    if (insidePolygon(line[0], shore) || insidePolygon(line.at(-1), shore) || polylineLength(line) < riverMinLength) return false;
+    const closed = [...shore, shore[0]];
+    if (this.across(line, closed) < riverMouth || this.across(line.slice().reverse(), closed) < riverMouth || this.alongEdge(line, closed) > riverEdgeRun || doublesBack(line, riverApart)) return false;
+    const banks = splitPolygonByPolyline(shore, line).map(calcPolygonArea), land = banks.reduce((sum, area) => sum + area, 0);
+    return banks.length > 1 && banks.every(area => area > land * riverLeast);
   }
-  getSeaPolygon(polyline) { return lineRectanglePolygon(this.origin, this.worldDimensions, polyline); }
-  // How far a line runs within `riverEdge` meters of the domain's edge, away
-  // from its ends (where a river leaves the city it crosses the edge anyway)
-  alongEdge(line, { margin = this.params.riverEdge ?? 170, mouth = 250 } = {}) {
-    const total = polylineLength(line), x0 = this.origin.x, y0 = this.origin.y, x1 = x0 + this.worldDimensions.x, y1 = y0 + this.worldDimensions.y;
+  // How squarely a line sets out from the shore: 1 straight in, 0 along it
+  across(line, shore, reach = 120) {
+    let k = 1;
+    while (k < line.length - 1 && line[0].distanceTo(line[k]) < reach) k++;
+    const inland = line[k].clone().sub(line[0]).normalize();
+    let least = Infinity, along = null;
+    for (let i = 1; i < shore.length; i++) { const d = shore[i].distanceToSquared(line[0]); if (d < least) { least = d; along = shore[i].clone().sub(shore[i - 1]).normalize(); } }
+    return Math.abs(inland.x * along.y - inland.y * along.x);
+  }
+  // How far a line runs within `riverEdge` meters of the shore, away from its ends
+  alongEdge(line, shore, { margin = this.params.riverEdge ?? 170, mouth = 250 } = {}) {
+    const total = polylineLength(line);
     let along = 0, near = 0;
     for (let i = 1; i < line.length; i++) {
       const p = line[i], step = p.distanceTo(line[i - 1]);
       along += step;
-      if (along < mouth || total - along < mouth) continue;
-      if (Math.min(p.x - x0, x1 - p.x, p.y - y0, y1 - p.y) < margin) near += step;
+      if (along > mouth && total - along > mouth && distanceToPolyline(p, shore) < margin) near += step;
     }
     return near;
   }
@@ -175,10 +116,5 @@ export default class WaterGenerator extends StreamlineGenerator {
     streamline.push(streamline[streamline.length - 1].clone().add(
       streamline[streamline.length - 1].clone().sub(streamline[streamline.length - 2]).setLength(this.params.dstep * 5)));
     return streamline;
-  }
-  reachesEdges(streamline) { return this.vectorOffScreen(streamline[0]) && this.vectorOffScreen(streamline[streamline.length - 1]); }
-  vectorOffScreen(v) {
-    const x = v.x - this.origin.x, y = v.y - this.origin.y;
-    return x <= 0 || y <= 0 || x >= this.worldDimensions.x || y >= this.worldDimensions.y;
   }
 }

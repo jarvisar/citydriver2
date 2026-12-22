@@ -1,5 +1,5 @@
 import Vector from './vector.js';
-import { insidePolygon, segmentIntersection, splitPolygonByPolyline } from './polygon-util.js';
+import { insidePolygon, segmentIntersection, splitPolygonByPolyline, SURELY } from './polygon-util.js';
 import { deepestPoint } from './park-paths.js';
 import { RoadIndex } from './road-index.js';
 import { filletPolyline } from './road-network.js';
@@ -81,15 +81,15 @@ export function infillStreets(roads, { faces, directions, canPlace = () => true,
 // a grid of points `step` apart, each given up on at the first edge nearer
 // than it could be to the deepest point
 function deeperThan(polygon, depth, step = 8) {
-  const n = polygon.length, near = depth - step * .75;
+  const n = polygon.length, near = depth - step * .75, beyond = near * near * SURELY;
   let minX = Infinity, minY = Infinity, maxX = -Infinity, maxY = -Infinity;
   for (const p of polygon) { minX = Math.min(minX, p.x); minY = Math.min(minY, p.y); maxX = Math.max(maxX, p.x); maxY = Math.max(maxY, p.y); }
   for (let x = minX + depth * .9; x <= maxX - depth * .9; x += step) for (let y = minY + depth * .9; y <= maxY - depth * .9; y += step) {
     let deep = true;
     for (let i = 0; i < n && deep; i++) {
       const a = polygon[i], b = polygon[(i + 1) % n], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1;
-      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2));
-      if (Math.hypot(x - a.x - dx * t, y - a.y - dy * t) < near) deep = false;
+      const t = Math.max(0, Math.min(1, ((x - a.x) * dx + (y - a.y) * dy) / l2)), ex = x - a.x - dx * t, ey = y - a.y - dy * t;
+      if (ex * ex + ey * ey <= beyond && Math.hypot(ex, ey) < near) deep = false;
     }
     if (deep && insidePolygon({ x, y }, polygon)) return true;
   }

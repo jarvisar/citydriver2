@@ -3,7 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { stableShadowDepth } from './world/shadow-depth.js';
 import { clamp } from './world/route.js';
 import { collisionImpulse, leadingPoint, rock, rockFrom, SCENERY_SURFACE } from './impact.js';
-import { footprintContact, roofUnder } from './collision.js';
+import { footprintContact, lidOver, passesUnder, roofUnder } from './collision.js';
 import { propTop } from './loose-props.js';
 
 // The garage's one machine that leaves the road: a small bubble-canopy
@@ -275,6 +275,26 @@ export function landward(pilot) {
   return seek.heading;
 }
 
+// Rising under an arch, a gallery or a gasholder's ring, a machine `tall` high
+// stops below it (see lidOver)
+export function keepUnder(pilot, tall) {
+  const v = pilot.vehicle;
+  if (!(pilot.y > pilot.fromY) || !v.scenery) return;
+  const p = v.route.position(v.s, v.u, 0), lid = lidOver(v.scenery.values(), { x: p.x, z: p.z, heading: v.heading, halfWidth: v.spec.width / 2, halfLength: v.spec.length / 2 }, pilot.fromY + tall);
+  if (pilot.y + tall > lid) { pilot.y = Math.max(pilot.fromY, lid - tall - .001); pilot.vy = Math.min(0, pilot.vy); }
+}
+// Come down on what cannot hold it, a chimney or the edge of a roof, a machine
+// rests on it and slides off the nearest side, SLIDE m a step. (Met as a wall
+// it was put out the whole way at once: up to 13 m.) Whether it was so met.
+const SLIDE = .045;
+export function slidesOff(pilot, solid, contact, step) {
+  const rest = (solid.ridge ?? solid.top) - step, v = pilot.vehicle;
+  if (!(contact?.depth > SLIDE * 2) || pilot.vy > 0 || pilot.fromY < rest || rest - pilot.y > .5) return false;
+  pilot.y = rest; pilot.vy = 0;
+  v.shift(contact.x * SLIDE, contact.z * SLIDE);
+  pilot.pose();
+  return true;
+}
 // Setting down by itself under a bridge, it first flies out from under the
 // deck, the shortest way to open water (the way ashore climbs to clear the
 // quay, and under a deck that pinned it to the deck). Looked up again once a
@@ -362,8 +382,8 @@ export class Helicopter {
   // anything else, high enough over the street. Anything standing on a
   // bridge it is under is over its head (going in, its nose meets the
   // railing along the deck's edge before its middle is under the deck).
-  passes(solid) {
-    if (solid.top !== undefined) return this.y >= (solid.ridge ?? solid.top) - STEP;
+  passes(solid, contact) {
+    if (solid.top !== undefined) return this.y >= (solid.ridge ?? solid.top) - STEP || passesUnder(solid, this.y + TOP) || slidesOff(this, solid, contact, STEP);
     if ((solid.base ?? this.vehicle.route.height(-solid.z, solid.x)) > this.y + TOP) return true;
     if (solid.prop) return this.y >= propTop(solid);
     return this.vehicle.airborne;
@@ -371,7 +391,7 @@ export class Helicopter {
   update(dt, input) {
     const v = this.vehicle, stats = v.stats, telemetry = v.audioTelemetry;
     v.copyPose(v.previousPose, v.currentPose);
-    this.time += dt;
+    this.time += dt; this.fromY = this.y;
     let forward = clamp(Number(input.forward) || 0, 0, 1), back = clamp(Number(input.brake) || 0, 0, 1);
     let steering = clamp((Number(input.right) || 0) - (Number(input.left) || 0), -1, 1);
     let climb = clamp(Number(input.climb) || 0, 0, 1), descend = clamp(Number(input.descend) || 0, 0, 1);
@@ -447,6 +467,7 @@ export class Helicopter {
       this.vx *= .5; this.vz *= .5;
     }
     this.below = floor;
+    keepUnder(this, TOP);
     if (this.water) meetPiers(this, () => ({ x: v.groundedPosition.x, z: v.groundedPosition.z, heading: v.heading, halfWidth: v.spec.width / 2, halfLength: v.spec.length / 2 }));
     // (under a bridge, no higher than its deck, and out from under it, a word)
     if (this.y > this.ceiling) { this.y = Math.max(this.ceiling, this.y - DUCKING * dt); this.vy = Math.min(0, this.vy); }

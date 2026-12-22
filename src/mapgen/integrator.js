@@ -1,3 +1,5 @@
+import Vector from './vector.js';
+
 export class FieldIntegrator {
   constructor(field) { this.field = field; }
   sampleFieldVector(point, major) {
@@ -17,11 +19,12 @@ export class RK4Integrator extends FieldIntegrator {
   constructor(field, params) { super(field); this.params = params; }
   integrate(point, major, direction = null) {
     const h = this.params.dstep, facing = (v, towards) => (towards && v.dot(towards) < 0 ? v.negate() : v);
+    const along = (k, d) => new Vector(point.x + k.x * d, point.y + k.y * d);
     const k1 = facing(this.sampleFieldVector(point, major), direction);
     if (k1.lengthSq() === 0) return k1;
-    const k2 = facing(this.sampleFieldVector(point.clone().add(k1.clone().multiplyScalar(h / 2)), major), k1);
-    const k3 = facing(this.sampleFieldVector(point.clone().add(k2.clone().multiplyScalar(h / 2)), major), k1);
-    const k4 = facing(this.sampleFieldVector(point.clone().add(k3.clone().multiplyScalar(h)), major), k1);
+    const k2 = facing(this.sampleFieldVector(along(k1, h / 2), major), k1);
+    const k3 = facing(this.sampleFieldVector(along(k2, h / 2), major), k1);
+    const k4 = facing(this.sampleFieldVector(along(k3, h), major), k1);
     return k1.add(k2.multiplyScalar(2)).add(k3.multiplyScalar(2)).add(k4).multiplyScalar(h / 6);
   }
 }

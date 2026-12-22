@@ -14,17 +14,19 @@ import { randomAt } from './world/route.js';
 // at their crossroads (a few junctions in each do otherwise). The traffic, the
 // autodrive and the signal lamps all read the same cycle, and everyone stops
 // or gives way at the line the junction's geometry puts behind its crosswalk.
-const BIG = new Set(['main', 'major', 'ring', 'coast', 'riverbank']);
+const BIG = new Set(['main', 'major', 'ring', 'riverbank']);
 const rankOf = edge => edge.profile?.rank ?? (BIG.has(edge.kind) ? 3 : 1);
 // How local streets meet in each district: 'open' (nobody stops), 'yield'
 // (the lesser street gives way), 'stop' (it stops) or 'all' (everyone stops
 // at a crossroads), and the share of junctions that do the next thing instead
 const LOCAL_RULES = {
   'Old town': ['open', .25, 'yield'], 'Garden quarter': ['yield', .25, 'stop'], 'Warehouse district': ['stop', .2, 'all'],
-  'Market district': ['all', .3, 'stop'], 'Civic quarter': ['all', .35, 'stop'], Midtown: ['all', .15, 'stop'],
+  'Market district': ['all', .3, 'stop'], 'Civic quarter': ['all', .35, 'stop'], Midtown: ['all', .15, 'stop'], Downtown: ['all', .1, 'stop'],
 };
 // Where crosswalks are marked across a street nobody stops on
-const DENSE = new Set(['Midtown', 'Market district']);
+const DENSE = new Set(['Downtown', 'Midtown', 'Market district']);
+// and where two collectors crossing have a signal
+const CENTRAL = new Set(['Downtown', 'Midtown']);
 
 export function cityGreen(axis, time) {
   const phase = ((time % 24) + 24) % 24;
@@ -59,9 +61,9 @@ export function junctionControls(nav = navGraph()) {
     const cross = edges.filter(edge => axisOf(edge) === 'east'), crossTop = topOf('east'), top = topOf('north');
     const district = cityStyleDistrict(node.y, node.x), random = randomAt(node.id, 7501, CITY.seed);
     // Signals: two arterials crossing; a collector crossing an arterial (both
-    // its arms there); two collectors crossing downtown
+    // its arms there); two collectors crossing in the middle of town
     const crossesOver = cross.filter(edge => rankOf(edge) >= 2).length >= 2;
-    const signal = (top >= 3 && crossTop >= 3) || (top >= 3 && crossTop >= 2 && crossesOver) || (district === 'Midtown' && top >= 2 && crossTop >= 2 && crossesOver);
+    const signal = (top >= 3 && crossTop >= 3) || (top >= 3 && crossTop >= 2 && crossesOver) || (CENTRAL.has(district) && top >= 2 && crossTop >= 2 && crossesOver);
     // Everyone else: the road through has the right of way, and the rest stop
     // for it, or among local streets do as the district does
     // (a better road that ends here, on a lesser one running through)
@@ -231,9 +233,11 @@ export class JunctionTraffic {
   // one turning across the other's lane meets it, as a car turning left
   // from the curb lane meets one going straight on by the median. (A
   // driver's `lane` is its offset right of the center line; the autodrive
-  // has none.)
+  // has none. It says nothing of a movement claimed ahead, from a street the
+  // driver is not on yet: read as if it did, a truck holding the junction
+  // past a short street kept the car before it from ever moving on.)
   acrossLanes(a, am, b, bm) {
-    if (am.edge !== bm.edge || am.direction !== bm.direction || !Number.isFinite(a.lane) || !Number.isFinite(b.lane) || Math.abs(a.lane - b.lane) < 1) return false;
+    if (a.edge !== am.edge || b.edge !== bm.edge || am.edge !== bm.edge || am.direction !== bm.direction || !Number.isFinite(a.lane) || !Number.isFinite(b.lane) || Math.abs(a.lane - b.lane) < 1) return false;
     const [kerb, inner] = a.lane > b.lane ? [am, bm] : [bm, am];
     return kerb.kind >= 2 || inner.kind === 1;
   }

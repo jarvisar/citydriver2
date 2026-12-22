@@ -25,9 +25,10 @@ test('every drop-off is a stretch of curbside lane through its entrance, on its 
       assert.equal(road?.road, street, `${place.name}: its stretch leaves its street`);
       assert.ok(Math.abs(road.distance - street.profile.lane) < .3, `${place.name}: its stretch leaves the lane`);
       if (p.s === e.s && p.u === e.u) continue;
-      // (clear of the streets crossing it, a car's length short of their curbs)
+      // (clear of the streets crossing it, a car's length short of their
+      // curbs; half as far round a circus, whose streets meet it every forty meters or so)
       const crossing = CITY.roadIndex.nearest(p.u, p.s, 30, (segment, distance) => segment.road === street || segment.road.kind === 'path' ? Infinity : distance - segment.road.profile.halfWidth);
-      assert.ok(!crossing || crossing.score > 8, `${place.name}: its stretch runs into a junction`);
+      assert.ok(!crossing || crossing.score > (street.circus ? 6.5 : 8), `${place.name}: its stretch runs into a junction`);
     }
     const length = lengthOf(line);
     if (open(place)) {

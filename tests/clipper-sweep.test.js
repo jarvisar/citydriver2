@@ -2,13 +2,13 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import ClipperLib from 'clipper-lib';
 
-// booleans.js replaces three methods of Clipper's sweep with quicker ones
+// booleans.js replaces four methods of Clipper's sweep with quicker ones
 // (src/mapgen/clipper-sweep.js). Every city is cut from their results, so
 // they must be the library's own, point for point.
 
 // The library's methods, kept from before the city is built, and every
 // boolean its build runs
-const sweep = ClipperLib.Clipper.prototype, METHODS = ['ExecuteInternal', 'BuildIntersectList', 'ProcessEdgesAtTopOfScanbeam'];
+const sweep = ClipperLib.Clipper.prototype, METHODS = ['AddPath', 'ExecuteInternal', 'BuildIntersectList', 'ProcessEdgesAtTopOfScanbeam'];
 const library = Object.fromEntries(METHODS.map(name => [name, sweep[name]]));
 const jobs = [], added = new WeakMap(), { AddPath, Execute } = sweep;
 sweep.AddPath = function (path, type, closed) {
@@ -21,8 +21,9 @@ sweep.Execute = function (type, solution, subjectFill, clipFill) {
   return Execute.call(this, type, solution, subjectFill, clipFill);
 };
 await import('../src/world/city.js');
-Object.assign(sweep, { AddPath, Execute });
+// (the quickened AddPath goes on through the one above)
 const quickened = Object.fromEntries(METHODS.map(name => [name, sweep[name]]));
+Object.assign(sweep, { Execute });
 
 function solve(job, methods) {
   Object.assign(sweep, methods);

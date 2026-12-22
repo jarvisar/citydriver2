@@ -125,4 +125,80 @@ export const PLACE_SIGN_DESIGNS = {
   cityhall: [
     face('rect', 3.6, 'frame', '#d6c6a5', '#3c413e', '#958765', { font: 'Georgia, serif', weight: 'normal', uppercase: true }),
   ],
+  // The tall landmarks (see TALL_PLACES): names on plaques by their doors
+  church: [
+    face('plaque', 3.4, 'wordmark', '#33413c', '#efe7d3', '#a9ab8e', { font: 'Georgia, serif', weight: 'normal' }), // Weathercock Church
+    face('plaque', 3.4, 'frame', '#6d3b33', '#f1e4cc', '#c39c7c', { font: 'Georgia, serif', weight: 'normal' }), // Corkscrew Church
+    face('plaque', 3.4, 'wordmark', '#47525e', '#f0e9d8', '#a7b2ba', { font: 'Georgia, serif', weight: 'normal' }), // Three Bells Church
+  ],
+  campanile: [
+    face('rect', 3.2, 'wordmark', '#e6dcc4', '#5b4336', '#a38b70', { font: 'Georgia, serif', weight: 'normal' }), // The Campanile
+    face('plaque', 3.8, 'frame', '#5a4a3a', '#efe3c8', '#b79b74', { font: 'Georgia, serif', weight: 'normal' }), // Guildsmen's Tower
+    face('rect', 3.1, 'left', '#8a5243', '#f5ead6', '#cf9f86', { font: 'Georgia, serif', weight: 'normal' }), // Swallow Tower
+  ],
+  gate: [
+    face('plaque', 3.7, 'frame', '#4c4a42', '#ece2c9', '#a89c80', { font: 'Georgia, serif', weight: 'normal' }), // Four Spires Gate
+    face('plaque', 3.6, 'wordmark', '#6a3a33', '#f2e5cd', '#be9276', { font: 'Georgia, serif', weight: 'normal' }), // Twin Drum Gate
+    face('rect', 3.1, 'wordmark', '#2f3d48', '#efe6cf', '#96a6ae', { font: 'Georgia, serif', weight: 'normal' }), // The Clock Gate
+  ],
+  courts: [
+    face('plaque', 3.4, 'frame', '#e2d9c3', '#3d4246', '#9a927d', { font: 'Georgia, serif', weight: 'normal' }), // The Law Courts
+    face('plaque', 3.6, 'wordmark', '#2f3b4d', '#ede5d2', '#9aa6b8', { font: 'Georgia, serif', weight: 'normal' }), // Palace of Justice
+    face('plaque', 3.4, 'frame', '#4b5a50', '#efe8d3', '#a4b19c', { font: 'Georgia, serif', weight: 'normal' }), // The Assize Hall
+  ],
+  college: [
+    face('plaque', 3.3, 'frame', '#5a2f35', '#f1e6cf', '#c0a27a', { font: 'Georgia, serif', weight: 'normal' }), // Crown College
+    face('plaque', 3.8, 'wordmark', '#24405a', '#eee7d4', '#9cb0bf', { font: 'Georgia, serif', weight: 'normal' }), // Great Tom College
+    face('plaque', 3.7, 'frame', '#2f4a3c', '#efe8d2', '#a5b48f', { font: 'Georgia, serif', weight: 'normal' }), // Pinnacle College
+  ],
+  opera: [
+    face('rect', 3.4, 'frame', '#3a2a34', '#edd7a6', '#b39461', { font: 'Georgia, serif', weight: 'normal' }), // The Grand Opera
+    face('oval', 3.0, 'wordmark', '#efe3cb', '#6b3a34', '#b98f6c', { font: 'Georgia, serif', weight: 'normal' }), // Lyric Theater
+    face('rect', 3.8, 'wordmark', '#5d3037', '#f3e6cf', '#c49a78', { font: 'Georgia, serif', weight: 'normal' }), // The Rotunda Opera
+  ],
+  powerhouse: [
+    face('rect', 4.6, 'left', '#2f3a40', '#efe9da', '#c98a52', { uppercase: true }), // Harbor Power Station
+    face('rect', 4.0, 'band', '#d9d3c3', '#33434b', '#b3634b', { uppercase: true }), // The Turbine Hall
+    face('rect', 3.8, 'wordmark', '#8a4638', '#f4e9d6', '#d0a184', { uppercase: true }), // Dynamo Works
+  ],
+  gasholder: [
+    face('plaque', 4.0, 'left', '#2f5150', '#ece8d6', '#93b0a8', { uppercase: true }), // Gasholder Gardens
+    face('plaque', 3.8, 'left', '#355146', '#ede8d4', '#9eae8c', { uppercase: true }), // Gasworks Green
+    face('rect', 3.8, 'frame', '#7a4034', '#f3e7d1', '#c99a7c', { uppercase: true }), // Gasometer Hall
+  ],
+  docktower: [
+    face('rect', 3.6, 'frame', '#273d4c', '#eee8d8', '#92aab5', { font: 'Georgia, serif', weight: 'normal' }), // Old Dock Tower
+    face('rect', 3.9, 'left', '#e1d8c2', '#3f4a4e', '#a8896a', { uppercase: true }), // Pumphouse Tower
+    face('rect', 3.8, 'wordmark', '#2c4a5c', '#f0e8d2', '#d0a866', { font: 'Georgia, serif', weight: 'normal' }), // Time Ball Tower
+  ],
+  watertower: [
+    face('plaque', 4.6, 'wordmark', '#3f6b62', '#f0ead6', '#a5c0ae', { uppercase: true }), // Coppertop Water Tower
+    face('rect', 4.6, 'band', '#b9bfbc', '#2f3f47', '#9c4b3d', { uppercase: true }), // Tinman Water Tower
+    face('rect', 3.4, 'left', '#e6e3d8', '#3d5560', '#93a9ad', { uppercase: true }), // Goblet Tower
+  ],
+  windmill: [
+    face('rect', 3.4, 'wordmark', '#5b4330', '#f4e8cd', '#c39f6c', { font: 'Georgia, serif', weight: 'normal' }), // Old Stage Mill
+    face('oval', 3.1, 'wordmark', '#ece4d0', '#4a5a4c', '#a4ac8c', { font: 'Georgia, serif', weight: 'normal' }), // Whitecap Mill
+    face('rect', 3.6, 'frame', '#39504a', '#f0e8d3', '#a9b48e', { font: 'Georgia, serif', weight: 'normal' }), // White Lady Mill
+  ],
+  pagoda: [
+    face('plaque', 3.8, 'frame', '#7a3a30', '#f4e6c9', '#cda068', { font: 'Georgia, serif', weight: 'normal' }), // The Garden Pagoda
+    face('rect', 3.8, 'left', '#3c4a3c', '#efe7cf', '#a7b287', { font: 'Georgia, serif', weight: 'normal' }), // Tea House Tower
+    face('plaque', 3.8, 'wordmark', '#dfe4df', '#35575f', '#8fb0b0', { font: 'Georgia, serif', weight: 'normal' }), // Porcelain Pagoda
+  ],
+  lookout: [
+    face('rect', 4.0, 'left', '#e4e6e1', '#2f5563', '#7ba0ab', { uppercase: true }), // Harbor View Tower
+    face('rect', 3.4, 'wordmark', '#2f4654', '#eee9da', '#9cb3bd', { font: 'Georgia, serif', weight: 'normal' }), // The Crow's Nest
+    face('rect', 3.2, 'band', '#d9ddd6', '#3a4a50', '#b9835a', { uppercase: true }), // Tripod Tower
+  ],
+  radio: [
+    face('rect', 4.2, 'frame', '#373b3f', '#e9d9ad', '#b1925c', { uppercase: true }), // Broadcasting House
+    face('rect', 3.6, 'left', '#e4ddcc', '#8a3b33', '#b98a72', { uppercase: true }), // Radio Meridian
+    face('rect', 3.9, 'band', '#2e4c5b', '#ede8d8', '#d39a5a', { uppercase: true }), // Longwave Studios
+  ],
+  emporium: [
+    face('rect', 3.0, 'wordmark', '#2f4a44', '#f1e3bf', '#bf9f62', { font: 'Georgia, serif', weight: 'normal' }), // Marlowe's
+    face('oval', 3.2, 'wordmark', '#efe4cf', '#7a3b4a', '#c0918c', { font: 'Georgia, serif', weight: 'normal' }), // The Galleria
+    face('rect', 4.0, 'frame', '#4a3440', '#f2e5cf', '#c6a37c', { font: 'Georgia, serif', weight: 'normal' }), // Halden & Finch
+  ],
 };

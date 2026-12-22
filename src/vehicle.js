@@ -548,7 +548,7 @@ export class ActorMotion {
   // someone on foot on a roof, standing on it or above it. A car sinking in
   // the harbor meets nothing more.
   passes(solid, contact = null) {
-    if (this.pilot) return this.pilot.passes(solid);
+    if (this.pilot) return this.pilot.passes(solid, contact);
     if (this.walker) return this.walker.passes(solid);
     return Boolean(this.sinking || this.carAir?.passes(solid, contact));
   }

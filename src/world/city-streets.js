@@ -1,5 +1,5 @@
 import { CITY, SIDEWALK, QUAY, PolygonIndex, cityStyleDistrict } from './city.js';
-import { ROAD_LEVEL, PAVEMENT_LEVEL, WATER_LEVEL, DECK_UNDERSIDE, waterAt, onRoadAt, surfaceAt } from './city-route.js';
+import { ROAD_LEVEL, PAVEMENT_LEVEL, WATER_LEVEL, DECK_UNDERSIDE, WIDEST_ROAD, waterAt, onRoadAt, surfaceAt } from './city-route.js';
 import { junctionGeometry, CROSSWALK, stopLineDistance } from './junction-geometry.js';
 import { junctionControls } from '../city-junctions.js';
 import { cityMedians, MEDIAN_KERB, slicePolyline } from './city-medians.js';
@@ -7,12 +7,15 @@ import { cityParks, parkClear, pondShore, circle, SQUARE_WALK, BED_COLOURS } fro
 import { parkSurfaces } from './city-park-surfaces.js';
 import { faceYaw, alongYaw } from './city-layout-render.js';
 import { randomAt, seededRandom } from './route.js';
-import { offsetPolyline, offsetPolylineClean, offsetPolygon, insidePolygon, polygonBounds, calcPolygonArea, signedArea, distanceToPolyline, averagePoint } from '../mapgen/polygon-util.js';
+import { offsetPolyline, offsetPolylineClean, offsetPolygon, insidePolygon, polygonBounds, calcPolygonArea, signedArea, distanceToPolyline, averagePoint, SURELY } from '../mapgen/polygon-util.js';
 import { cityPlaces, placeForBlock, dropOffStretch } from '../city-exploration.js';
+import { TALL_PLACES } from './city-places.js';
+import { exitDistance } from './city-building-parts.js';
 import { cityIslands, islandFor } from './city-islands.js';
 import { rectanglePolygon } from './city-surfaces.js';
 import { frontSetback, treeRoom } from './city-buildings.js';
-import { yardParking, yardDrive, YARD_BAY, PARKED_MODELS } from './city-yards.js';
+import { yardParking, yardDrive, blockGround, yardPaving, YARD_BAY, YARD_LEVEL, PARKED_MODELS } from './city-yards.js';
+import { yardPlan } from './city-yard-plans.js';
 import { BUS_ROADS } from '../traffic-models.js';
 import { difference, solids } from '../mapgen/booleans.js';
 import { cityJumps, inJumpZone, inJumpRow, onJumpQuay } from './city-jumps.js';
@@ -47,6 +50,7 @@ const STREET_TREES = {
   'Old town': { share: .8, spacing: 21, scale: [5.4, 6.8] },
   'Warehouse district': { share: .4, spacing: 22, scale: [6.4, 8.4] },
   Midtown: { share: .5, spacing: 19, scale: [7, 9] },
+  Downtown: { share: .6, spacing: 19, scale: [7, 9] },
 };
 const PARK_TREES = { share: 1, spacing: 19, scale: [7.2, 9.6] };
 // A tree's crown reaches about half its scale from the trunk (see
@@ -59,20 +63,20 @@ const TREE_CROWN = .5;
 // that a car with a wheel over the curb misses it, and people walk the
 // other half, along the buildings (see WalkSpace in city-walks.js).
 export const KERBSIDE = { lamp: 1, lantern: 1.1, fitting: .95, tree: 2.1, shelter: 1.9 };
-const CROWN_CLEAR = { lamp: .5, 'median-lamp': .5, 'street-lantern': .3, stop: 1.2, yield: 1.2, signal: 1.2, sign: 2, 'parking-sign': .4, shelter: 2.4 };
+const CROWN_CLEAR = { lamp: .5, 'median-lamp': .5, 'street-lantern': .3, stop: 1.2, yield: 1.2, signal: 1.2, sign: 2, 'parking-sign': .4, shelter: 2.4 }, MOST_CLEAR = Math.max(...Object.values(CROWN_CLEAR));
 // The share of street corners with a litter bin by the crossing, as busy as
 // each district's pavements are
-const CORNER_BINS = { 'Market district': .55, Midtown: .55, 'Old town': .45, 'Civic quarter': .4, 'Warehouse district': .12, 'Garden quarter': .1 };
+const CORNER_BINS = { Downtown: .6, 'Market district': .55, Midtown: .55, 'Old town': .45, 'Civic quarter': .4, 'Warehouse district': .12, 'Garden quarter': .1 };
 // Curbside fittings along a block's pavement, on the lamps' line (the
 // residents walk further in): each so many meters apart round the curb, a
 // share of those spots taken, in the districts that have them (all without)
-const BUSY = new Set(['Midtown', 'Market district', 'Civic quarter', 'Old town']);
+const BUSY = new Set(['Downtown', 'Midtown', 'Market district', 'Civic quarter', 'Old town']);
 const FITTINGS = [
   { kind: 'hydrant', every: 85, share: .8, room: 1.2 },
   { kind: 'cabinet', every: 140, share: .35, room: 1.5 },
   { kind: 'post-box', every: 190, share: .45, room: 1.5, districts: BUSY },
   { kind: 'bike-rack', every: 160, share: .35, room: 2.2, districts: BUSY },
-  { kind: 'news-boxes', every: 170, share: .35, room: 2, districts: new Set(['Midtown', 'Market district', 'Civic quarter']) },
+  { kind: 'news-boxes', every: 170, share: .35, room: 2, districts: new Set(['Downtown', 'Midtown', 'Market district', 'Civic quarter']) },
 ];
 // A parking bay's length along the curb (its width is the profile's: 2.2 m),
 // and the share of bays with a car in them: bays this short are a sixth more
@@ -125,6 +129,20 @@ function pointAlong(points, distance) {
   }
   return null;
 }
+// Things by the 40 m squares of the map they reach into, for asking a point
+// only about those near it: thousands of spots are tried against every
+// driveway, doorway, bus stop, and crosswalk of the city
+const NOTHING = [], squareKey = (cx, cy) => cx * 65536 + cy;
+class Squares {
+  #cells = new Map();
+  add(x, y, reach, item) {
+    for (let cx = Math.floor((x - reach) / 40); cx <= Math.floor((x + reach) / 40); cx++) for (let cy = Math.floor((y - reach) / 40); cy <= Math.floor((y + reach) / 40); cy++) {
+      const key = squareKey(cx, cy), cell = this.#cells.get(key);
+      if (cell) cell.push(item); else this.#cells.set(key, [item]);
+    }
+  }
+  at(x, y) { return this.#cells.get(squareKey(Math.floor(x / 40), Math.floor(y / 40))) ?? NOTHING; }
+}
 const polylineLength = points => points.slice(1).reduce((sum, p, i) => sum + Math.hypot(p.x - points[i].x, p.y - points[i].y), 0);
 
 // Where a street's own markings may run: from beyond the crosswalk at one end
@@ -133,6 +151,13 @@ function markedSpan(edge, geometry) {
   const end = id => { const clear = geometry.get(id)?.approaches.get(edge)?.clear; return clear === undefined ? 2 : clear + CROSSWALK + 1.2; };
   return [end(edge.a), edge.length - end(edge.b)];
 }
+
+// The way out behind each venue that is a way through its block (an old town
+// gate), as the approach to a front: from the middle of its back to the curb
+const waysThrough = () => cityPlaces().filter(p => TALL_PLACES[p.type]?.through).map(({ footprint: f, polygon }) => {
+  const back = { x: f.centre.x + f.nx * f.depth / 2, y: f.centre.y + f.ny * f.depth / 2 };
+  return { ...f, front: back, nx: -f.nx, ny: -f.ny, reach: exitDistance(back, f.nx, f.ny, polygon) + SIDEWALK + 3 };
+});
 
 // Parking paint and parked cars share the openings in the curb. These
 // rectangles are built once; they do not change the road or navigation.
@@ -175,6 +200,7 @@ export function parkingGaps() {
     const reach = -((p.entrance.u - f.front.x) * f.nx + (p.entrance.s - f.front.y) * f.ny);
     add(f.front.x, f.front.y, f.tx, f.ty, service ? f.width + 2 : 7, 1, Math.max(0, reach));
   }
+  for (const { front, tx, ty, reach } of waysThrough()) add(front.x, front.y, -tx, -ty, 7, 1, reach);
   parkingOpenings = { gaps, index };
   return parkingOpenings;
 }
@@ -301,8 +327,11 @@ export function buildStreetSurfaces({ ground, roads, paths, water, walls }, nav,
     else if (profile.centre === 'dashed') dashed(span, 9, 3.5, .12, COLOURS.marking, 2.5);
     if (profile.parking) {
       // Parking bays along both curbs: a line along their outside, and a tick between bays
+      // (of the openings, only those near this street are asked about: its paint reaches no further out than this)
+      const b = polygonBounds(span), out = profile.halfWidth * 3 + 1;
+      const gaps = parkingGaps().gaps.filter(({ bounds: q }) => q.minX <= b.maxX + out && q.maxX >= b.minX - out && q.minY <= b.maxY + out && q.maxY >= b.minY - out);
       const paint = polygon => {
-        for (const p of clearParkingMark(polygon)) markings.polygon(p.outer, ROAD_LEVEL + .012, COLOURS.line, null, true, p.holes);
+        for (const p of clearParkingMark(polygon, gaps)) markings.polygon(p.outer, ROAD_LEVEL + .012, COLOURS.line, null, true, p.holes);
       };
       for (const side of [-1, 1]) {
         const line = offsetPolyline(span, side * profile.parking), left = offsetPolyline(line, .07), right = offsetPolyline(line, -.07);
@@ -334,11 +363,16 @@ export function buildStreetSurfaces({ ground, roads, paths, water, walls }, nav,
   // junctions are close, is left out: the crosswalk marks where to stop)
   // (only a crosswalk whose bounds reach the mark's can: two convex outlines
   // apart are apart along some edge's normal)
-  const crosswalks = cityCrosswalks(nav), bounds = crosswalks.map(walk => polygonBounds(walk.outline));
+  const crosswalks = new Squares();
+  for (const { outline } of cityCrosswalks(nav)) {
+    const b = polygonBounds(outline);
+    // (reached from any corner of a mark, none over 20 m across)
+    crosswalks.add((b.minX + b.maxX) / 2, (b.minY + b.maxY) / 2, Math.max(b.maxX - b.minX, b.maxY - b.minY) / 2 + 20, { outline, bounds: b });
+  }
   const onCrosswalk = mark => {
     const b = polygonBounds(mark);
-    return crosswalks.some((walk, i) => bounds[i].minX <= b.maxX && bounds[i].maxX >= b.minX && bounds[i].minY <= b.maxY && bounds[i].maxY >= b.minY
-      && convexOverlap(walk.outline, mark, .02));
+    return crosswalks.at(mark[0].x, mark[0].y).some(({ outline, bounds: q }) => q.minX <= b.maxX && q.maxX >= b.minX && q.minY <= b.maxY && q.maxY >= b.minY
+      && convexOverlap(outline, mark, .02));
   };
   for (const [node, control] of controls) {
     const shape = geometry.get(node.id);
@@ -381,17 +415,22 @@ export function buildStreetSurfaces({ ground, roads, paths, water, walls }, nav,
     if (island) { ground.polygon(island.lawn, PAVEMENT_LEVEL + .02, COLOURS.lawn); continue; }
     if (block.park || block.inner.length < 3) continue;
     ground.polygon(block.inner, PAVEMENT_LEVEL + .02, blockGround(block));
-    if (block.yard?.length >= 3 && !placeForBlock(block.index)) ground.polygon(block.yard, PAVEMENT_LEVEL + .035, yardGround(block));
+    // The yard inside it (see city-yard-plans.js), with a face down its edge
+    const plan = yardPlan(block.index);
+    if (plan) {
+      for (const piece of plan.ground) ground.polygon(piece.outer, YARD_LEVEL, piece.colour, null, true, piece.holes);
+      for (const { ring, colour } of plan.rims) slabEdges(ground, { outer: ring }, YARD_LEVEL, colour);
+    }
     // The driveway into a car park, paved as its yard is, and a dropped curb
     // across the pavement at its mouth
     const drive = yardDrive(block.index);
     if (drive) {
-      ground.polygon(drive.polygon, PAVEMENT_LEVEL + .035, yardGround(block));
+      ground.polygon(drive.polygon, PAVEMENT_LEVEL + .035, yardPaving(block));
       if (drive.crossing) ground.polygon(drive.crossing, PAVEMENT_LEVEL + .01, COLOURS.crossing);
       // (and the driveway's edges, where it meets the pavement and the lot:
       // a face along the whole mouth stood alone where a slanting lot line
       // narrows the drive)
-      slabEdges(ground, { outer: drive.polygon }, PAVEMENT_LEVEL + .035, yardGround(block));
+      slabEdges(ground, { outer: drive.polygon }, PAVEMENT_LEVEL + .035, yardPaving(block));
     }
     // A car park's bays, lined out down each side
     for (const bay of yardParking(block)) for (const side of [-1, 1]) {
@@ -399,7 +438,7 @@ export function buildStreetSurfaces({ ground, roads, paths, water, walls }, nav,
       markings.polygon([
         { x: cx - bay.ux * .05 - bay.vx * along, y: cy - bay.uy * .05 - bay.vy * along }, { x: cx + bay.ux * .05 - bay.vx * along, y: cy + bay.uy * .05 - bay.vy * along },
         { x: cx + bay.ux * .05 + bay.vx * along, y: cy + bay.uy * .05 + bay.vy * along }, { x: cx - bay.ux * .05 + bay.vx * along, y: cy - bay.uy * .05 + bay.vy * along },
-      ], PAVEMENT_LEVEL + .045, COLOURS.line);
+      ], YARD_LEVEL + .01, COLOURS.line);
     }
   }
   for (const entry of cityParks()) {
@@ -428,10 +467,10 @@ export function buildStreetSurfaces({ ground, roads, paths, water, walls }, nav,
       // (each line round it closed, and mitered where it closes as everywhere else)
       const around = d => offsetPolyline([ccw.at(-1), ...ccw, ccw[0], ccw[1]], d).slice(1, -1), inner = around(.03), outer = around(-.73);
       water.polygon(shore, POND_LEVEL, '#3f7f86', () => [1, 0]);
-      walls.wall(around(0).reverse(), top, POND_LEVEL - .4, COLOURS.coping);
+      walls.wallRight(around(0).reverse(), top, POND_LEVEL - .4, COLOURS.coping);
       for (let i = 0; i < ccw.length; i++) { walls.flat(inner[i], outer[i], outer[i + 1], top, COLOURS.coping); walls.flat(inner[i], outer[i + 1], inner[i + 1], top, COLOURS.coping); }
       // (and its outer face, down to the lawn)
-      walls.wall(outer, top, PAVEMENT_LEVEL, COLOURS.coping);
+      walls.wallRight(outer, top, PAVEMENT_LEVEL, COLOURS.coping);
     }
   }
   // Quays and promenades: raised, with a curb on the road side
@@ -444,7 +483,11 @@ export function buildStreetSurfaces({ ground, roads, paths, water, walls }, nav,
   const flowAt = (x, y) => {
     if (!riverCentre) return [1, 0];
     let best = 0, bestDistance = Infinity;
-    for (let i = 0; i < riverCentre.length - 1; i += 2) { const d = Math.hypot(riverCentre[i].x - x, riverCentre[i].y - y); if (d < bestDistance) { bestDistance = d; best = i; } }
+    for (let i = 0; i < riverCentre.length - 1; i += 2) {
+      const dx = riverCentre[i].x - x, dy = riverCentre[i].y - y;
+      if (dx * dx + dy * dy > bestDistance * bestDistance * SURELY) continue;
+      const d = Math.hypot(dx, dy); if (d < bestDistance) { bestDistance = d; best = i; }
+    }
     const a = riverCentre[best], b = riverCentre[Math.min(riverCentre.length - 1, best + 1)], length = Math.hypot(b.x - a.x, b.y - a.y) || 1;
     return [(b.x - a.x) / length, -(b.y - a.y) / length];
   };
@@ -462,7 +505,7 @@ export function buildStreetSurfaces({ ground, roads, paths, water, walls }, nav,
     water.polygon(box(OPEN_SEA), WATER_LEVEL, '#397780', () => [1, 0], true, [box(0)]);
   }
   for (const piece of CITY.riverWater) water.polygon(piece.outer, WATER_LEVEL, '#397780', flowAt, true, piece.holes);
-  // A quay run has the water on its right, which is the way a wall faces
+  // A quay run has the water on its right, which is the way its wall faces
   // (where the shore runs under a carriageway or a pavement carried on over
   // the water, at a bridge's abutment or a road along the water's edge, the
   // wall stops just under it and has no coping, rather than standing across it).
@@ -470,19 +513,19 @@ export function buildStreetSurfaces({ ground, roads, paths, water, walls }, nav,
   // overhanging the wall a little, solid on every side
   // (darker where the water wets it, so the wall reads as a quay's)
   for (const run of CITY.walls) for (const { points, road } of shoreStretches(run)) {
-    walls.wall(points, road === true ? ROAD_LEVEL - .03 : PAVEMENT_LEVEL, WATER_LEVEL + .75, '#9b9789');
-    walls.wall(points, WATER_LEVEL + .75, WATER_LEVEL - 1.6, '#6c6f63');
+    walls.wallRight(points, road === true ? ROAD_LEVEL - .03 : PAVEMENT_LEVEL, WATER_LEVEL + .75, '#9b9789');
+    walls.wallRight(points, WATER_LEVEL + .75, WATER_LEVEL - 1.6, '#6c6f63');
     // (not a scrap of coping on a meter or two of shore left between roads)
     if (road || polylineLength(points) < 2) continue;
     const top = PAVEMENT_LEVEL + .2, outer = offsetPolyline(points, -.05), inner = offsetPolyline(points, .55);
     for (let i = 0; i < points.length - 1; i++) {
       walls.flat(outer[i], inner[i], inner[i + 1], top, COLOURS.coping); walls.flat(outer[i], inner[i + 1], outer[i + 1], top, COLOURS.coping);
     }
-    walls.wall(outer, top, PAVEMENT_LEVEL, COLOURS.coping);
+    walls.wallRight(outer, top, PAVEMENT_LEVEL, COLOURS.coping);
     // (down to the road, where one comes right up to it)
-    walls.wall(inner.slice().reverse(), top, ROAD_LEVEL - .02, COLOURS.coping);
-    walls.wall([outer[0], inner[0]], top, ROAD_LEVEL - .02, COLOURS.coping);
-    walls.wall([inner.at(-1), outer.at(-1)], top, ROAD_LEVEL - .02, COLOURS.coping);
+    walls.wallRight(inner.slice().reverse(), top, ROAD_LEVEL - .02, COLOURS.coping);
+    walls.wallRight([outer[0], inner[0]], top, ROAD_LEVEL - .02, COLOURS.coping);
+    walls.wallRight([inner.at(-1), outer.at(-1)], top, ROAD_LEVEL - .02, COLOURS.coping);
   }
   // Bridges: their footways, raised and paved as the promenades they carry
   // on from, curbed all round as a promenade is
@@ -496,18 +539,18 @@ export function buildStreetSurfaces({ ground, roads, paths, water, walls }, nav,
   // the face (see deckEdges)
   for (const deck of CITY.decks) walls.polygon(deck.outer, DECK_BOTTOM, COLOURS.deckUnder, null, false, deck.holes);
   for (const { run, line, closed } of deckEdges()) {
-    walls.wall(closed ? [...run, run[0]] : run, COPING_BOTTOM, DECK_BOTTOM, COLOURS.deck);
+    walls.wallRight(closed ? [...run, run[0]] : run, COPING_BOTTOM, DECK_BOTTOM, COLOURS.deck);
     const outer = offsetRun(line, closed, -COPING_LIP), inner = offsetRun(line, closed, COPING_WIDTH), edge = closed ? [...line, line[0]] : line;
     for (let i = 0; i < outer.length - 1; i++) {
       walls.flat(outer[i], inner[i], inner[i + 1], COPING_TOP, COLOURS.coping); walls.flat(outer[i], inner[i + 1], outer[i + 1], COPING_TOP, COLOURS.coping);
       walls.flat(edge[i], outer[i], outer[i + 1], COPING_BOTTOM, COLOURS.coping, null, false); walls.flat(edge[i], outer[i + 1], edge[i + 1], COPING_BOTTOM, COLOURS.coping, null, false);
     }
-    walls.wall(outer, COPING_TOP, COPING_BOTTOM, COLOURS.coping);
+    walls.wallRight(outer, COPING_TOP, COPING_BOTTOM, COLOURS.coping);
     // (its back down to the road, where there is no footway beside it)
-    walls.wall(inner.slice().reverse(), COPING_TOP, ROAD_LEVEL - .02, COLOURS.coping);
+    walls.wallRight(inner.slice().reverse(), COPING_TOP, ROAD_LEVEL - .02, COLOURS.coping);
     if (!closed) {
-      walls.wall([inner[0], outer[0]], COPING_TOP, ROAD_LEVEL - .02, COLOURS.coping);
-      walls.wall([outer.at(-1), inner.at(-1)], COPING_TOP, ROAD_LEVEL - .02, COLOURS.coping);
+      walls.wallRight([inner[0], outer[0]], COPING_TOP, ROAD_LEVEL - .02, COLOURS.coping);
+      walls.wallRight([outer.at(-1), inner.at(-1)], COPING_TOP, ROAD_LEVEL - .02, COLOURS.coping);
     }
   }
   // and on the coping a bridge's rail (see deckEdges): the parapet, a stone
@@ -516,8 +559,8 @@ export function buildStreetSurfaces({ ground, roads, paths, water, walls }, nav,
     for (const span of rail.spans ?? []) {
       const left = offsetPolyline(span, PARAPET / 2), right = offsetPolyline(span, -PARAPET / 2);
       const capLeft = offsetPolyline(span, PARAPET / 2 + .05), capRight = offsetPolyline(span, -PARAPET / 2 - .05), capTop = PARAPET_TOP + .08;
-      walls.wall(left.slice().reverse(), PARAPET_TOP, COPING_TOP, COLOURS.coping); walls.wall(right, PARAPET_TOP, COPING_TOP, COLOURS.coping);
-      walls.wall(capLeft.slice().reverse(), capTop, PARAPET_TOP - .02, COLOURS.cap); walls.wall(capRight, capTop, PARAPET_TOP - .02, COLOURS.cap);
+      walls.wallRight(left.slice().reverse(), PARAPET_TOP, COPING_TOP, COLOURS.coping); walls.wallRight(right, PARAPET_TOP, COPING_TOP, COLOURS.coping);
+      walls.wallRight(capLeft.slice().reverse(), capTop, PARAPET_TOP - .02, COLOURS.cap); walls.wallRight(capRight, capTop, PARAPET_TOP - .02, COLOURS.cap);
       for (let i = 0; i < span.length - 1; i++) {
         walls.flat(capLeft[i], capRight[i], capRight[i + 1], capTop, COLOURS.cap); walls.flat(capLeft[i], capRight[i + 1], capLeft[i + 1], capTop, COLOURS.cap);
         walls.flat(capLeft[i], capRight[i], capRight[i + 1], PARAPET_TOP - .02, COLOURS.cap, null, false); walls.flat(capLeft[i], capRight[i + 1], capLeft[i + 1], PARAPET_TOP - .02, COLOURS.cap, null, false);
@@ -737,8 +780,8 @@ function trussAlong(surface, spans, closed) {
     const line = ring ? nodes.slice(0, -1) : [{ x: nodes[0].x - first.x * past, y: nodes[0].y - first.y * past }, ...nodes.slice(1, -1), { x: nodes[count].x + last.x * past, y: nodes[count].y + last.y * past }];
     const left = ring ? offsetRun(line, true, CHORD_WIDE / 2) : offsetPolyline(line, CHORD_WIDE / 2), right = ring ? offsetRun(line, true, -CHORD_WIDE / 2) : offsetPolyline(line, -CHORD_WIDE / 2);
     if (ring) { left.push(left[0]); right.push(right[0]); }
-    else { surface.wall([left[0], right[0]], top, under, COLOURS.timber); surface.wall([right.at(-1), left.at(-1)], top, under, COLOURS.timber); }
-    surface.wall(left.slice().reverse(), top, under, COLOURS.timber); surface.wall(right, top, under, COLOURS.timber);
+    else { surface.wallRight([left[0], right[0]], top, under, COLOURS.timber); surface.wallRight([right.at(-1), left.at(-1)], top, under, COLOURS.timber); }
+    surface.wallRight(left.slice().reverse(), top, under, COLOURS.timber); surface.wallRight(right, top, under, COLOURS.timber);
     for (let i = 0; i < left.length - 1; i++) {
       surface.flat(left[i], right[i], right[i + 1], top, COLOURS.timber); surface.flat(left[i], right[i + 1], left[i + 1], top, COLOURS.timber);
       surface.flat(left[i], right[i], right[i + 1], under, COLOURS.timber, null, false); surface.flat(left[i], right[i + 1], left[i + 1], under, COLOURS.timber, null, false);
@@ -934,16 +977,8 @@ function shoreStretches(run) {
   if (current?.points.length > 1) stretches.push(current);
   return stretches;
 }
-// Surface.wall faces the right of travel; a clockwise ring faces outward
+// Surface.wall faces the left of travel; a clockwise ring faces outward
 const clockwise = polygon => signedArea(polygon) > 0 ? polygon.slice().reverse() : polygon;
-// What the ground inside a block is: gardens where the district has them, paving elsewhere
-const GARDEN_STYLES = new Set(['Garden quarter', 'Civic quarter']);
-// Where the back yards have trees in them, and how thickly (square meters of
-// yard to a tree): the gardens are full of them, the old streets' yards have
-// a few
-const YARD_TREES = { 'Garden quarter': 240, 'Civic quarter': 290, 'Old town': 560, 'Market district': 480 };
-export const blockGround = block => GARDEN_STYLES.has(block.style) ? '#86a263' : block.style === 'Warehouse district' ? '#a8a598' : '#b3b2a5';
-export const yardGround = block => block.style === 'Warehouse district' ? '#9e9b8e' : block.style === 'Midtown' ? '#a9a99d' : '#83a05e';
 
 // Bridges: the runs of a road over water, with their footways (see city.js)
 export const findBridges = () => CITY.bridges;
@@ -1047,7 +1082,7 @@ export function placeStreetFurniture(nav, bridges, add) {
   // a pavement (a median stands in its own road, so asks only of junctions)
   const inZone = (x, y, junctionsOnly = false) => {
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-      for (const zone of zoneIndex.get(zoneCell(x + dx * 60, y + dy * 60)) ?? []) if (Math.hypot(zone.x - x, zone.y - y) < zone.r) return true;
+      for (const zone of zoneIndex.get(zoneCell(x + dx * 60, y + dy * 60)) ?? NOTHING) if (Math.abs(zone.x - x) < zone.r && Math.hypot(zone.x - x, zone.y - y) < zone.r) return true;
     }
     if (junctionsOnly) return false;
     const road = CITY.roadIndex.nearest(x, y, 12, (segment, distance) => distance - segment.road.profile.halfWidth);
@@ -1064,23 +1099,27 @@ export function placeStreetFurniture(nav, bridges, add) {
   };
   // (or, given `only`, clear of that kind alone)
   const free = (x, y, radius, kind = null, crown = 0, only = null) => {
+    const room = CROWN_CLEAR[kind] ?? -Infinity, most = Math.max(radius, crown && crown + MOST_CLEAR);
     for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-      for (const p of placed.get(cellOf(x + dx * 10, y + dy * 10)) ?? []) {
+      for (const p of placed.get(cellOf(x + dx * 10, y + dy * 10)) ?? NOTHING) {
         if (only && p.kind !== only) continue;
+        const reach = p.crown ? Math.max(most, p.crown + room) : most;
+        if (Math.abs(p.x - x) > reach || Math.abs(p.y - y) > reach) continue;
         const d = Math.hypot(p.x - x, p.y - y);
-        if (d < radius || (crown && d < crown + (CROWN_CLEAR[p.kind] ?? -Infinity)) || (p.crown && d < p.crown + (CROWN_CLEAR[kind] ?? -Infinity))) return false;
+        if (d < radius || (crown && d < crown + (CROWN_CLEAR[p.kind] ?? -Infinity)) || (p.crown && d < p.crown + room)) return false;
       }
     }
     return true;
   };
   // Bus stops, which the parked cars leave clear
-  const stops = [], nearStop = (x, y, radius) => stops.some(stop => Math.hypot(stop.x - x, stop.y - y) < radius);
+  const STOP_CLEAR = 9, stops = new Squares(), nearStop = (x, y) => stops.at(x, y).some(stop => Math.hypot(stop.x - x, stop.y - y) < STOP_CLEAR);
   // Street furniture stands on a pavement, whatever placed it
   const PAVED = new Set(['lamp', 'bin', 'shelter', 'stop', 'yield', 'signal', 'sign', 'parking-sign', ...FITTINGS.map(fitting => fitting.kind)]);
   // A car park's driveway: nothing stands across its mouth, and nobody parks
   // in front of it ('reach' is how far out from the buildings' line to keep clear)
-  const mouths = CITY.blocks.map(block => yardDrive(block.index)).filter(Boolean);
-  const acrossDrive = (x, y, reach, margin) => mouths.some(d => {
+  const mouths = CITY.blocks.map(block => yardDrive(block.index)).filter(Boolean), drives = new Squares();
+  for (const d of mouths) drives.add(d.mouth.x, d.mouth.y, SIDEWALK + d.width / 2 + 10, d);
+  const acrossDrive = (x, y, reach, margin) => drives.at(x, y).some(d => {
     const dx = x - d.mouth.x, dy = y - d.mouth.y, out = -(dx * d.nx + dy * d.ny);
     return out > -1 && out < reach && Math.abs(dx * d.tx + dy * d.ty) < d.width / 2 + margin;
   });
@@ -1091,28 +1130,31 @@ export function placeStreetFurniture(nav, bridges, add) {
   const places = cityPlaces(), gates = places.filter(p => p.footprint).map(p => {
     const f = p.footprint, service = p.type === 'depot' || p.type === 'firehouse';
     const reach = -((p.entrance.u - f.front.x) * f.nx + (p.entrance.s - f.front.y) * f.ny);
-    return { ...f, reach, half: service ? (f.width + 1) / 2 : Math.min(3.5, f.width * .12) };
+    return { ...f, reach, half: service ? (f.width + 1) / 2 : Math.max(2.2, Math.min(3.5, f.width * .12)) };
   });
+  gates.push(...waysThrough().map(way => ({ ...way, half: 3.5 })));
+  // (each by the ground before it, and as far round that as a big tree's crown reaches)
+  const CROWN_MOST = 8, gatesNear = new Squares(), walkEndsNear = new Squares();
+  for (const f of gates) gatesNear.add(f.front.x, f.front.y, Math.max(f.reach, 0) + f.half + CROWN_MOST * 2, f);
   const approachKinds = new Set(['tree', 'lamp', 'lantern', 'shelter', 'bench', 'bin', 'bollard', 'parking-sign', ...FITTINGS.map(fitting => fitting.kind)]);
   // and a square's walks meet the pavement: nothing stands across the end of
   // one either (a park's paths are roads, and kept clear as roads are)
-  const walkEnds = [];
   for (const { park, walks } of cityParks()) if (park.square) for (const walk of walks) {
     if (walk.length < 2 || Math.hypot(walk[0].x - walk.at(-1).x, walk[0].y - walk.at(-1).y) < .1) continue;
     for (const p of [walk[0], walk.at(-1)]) {
       if (distanceToPolyline(p, [...park.lawn, park.lawn[0]]) > 1.2) continue;
       const road = CITY.roadIndex.nearest(p.x, p.y, 24, (segment, distance) => segment.road.kind === 'path' ? Infinity : distance);
       const length = road && Math.hypot(road.x - p.x, road.y - p.y);
-      if (length > 1) walkEnds.push({ x: p.x, y: p.y, ox: (road.x - p.x) / length, oy: (road.y - p.y) / length, reach: length - road.road.profile.halfWidth + .3 });
+      if (length > 1) walkEndsNear.add(p.x, p.y, length + SQUARE_WALK + CROWN_MOST * 2, { x: p.x, y: p.y, ox: (road.x - p.x) / length, oy: (road.y - p.y) / length, reach: length - road.road.profile.halfWidth + .3 });
     }
   }
   const acrossEntrance = piece => {
     if (piece.median || !approachKinds.has(piece.kind)) return false;
     const margin = piece.kind === 'tree' ? TREE_CROWN * piece.scale : piece.kind === 'shelter' ? 2.4 : .6;
-    return gates.some(f => {
+    return gatesNear.at(piece.u, piece.s).some(f => {
       const dx = piece.u - f.front.x, dy = piece.s - f.front.y, out = -(dx * f.nx + dy * f.ny);
       return out > -margin && out < f.reach && Math.abs(dx * f.tx + dy * f.ty) < f.half + margin;
-    }) || walkEnds.some(w => {
+    }) || walkEndsNear.at(piece.u, piece.s).some(w => {
       const dx = piece.u - w.x, dy = piece.s - w.y, out = dx * w.ox + dy * w.oy;
       return out > -margin && out < w.reach && Math.abs(dx * w.oy - dy * w.ox) < SQUARE_WALK / 2 + margin;
     });
@@ -1186,9 +1228,16 @@ export function placeStreetFurniture(nav, bridges, add) {
     const block = CITY.lotBlocks?.[i], c = averagePoint(lot);
     if (block === undefined) return;
     if (!lotSetbacks.has(block)) lotSetbacks.set(block, []);
-    lotSetbacks.get(block).push({ ring: [...lot, lot[0]], setback: frontSetback(cityStyleDistrict(c.y, c.x)) });
+    lotSetbacks.get(block).push({ ring: [...lot, lot[0]], bounds: polygonBounds(lot), setback: frontSetback(cityStyleDistrict(c.y, c.x)) });
   });
-  const setbackNear = (block, p) => (lotSetbacks.get(block.index) ?? []).reduce((least, lot) => distanceToPolyline(p, lot.ring) < 8 ? Math.min(least, lot.setback) : least, frontSetback(block.style));
+  const setbackNear = (block, { x, y }) => {
+    let least = frontSetback(block.style);
+    // (only a lot that would bring the line nearer, and that reaches within 8 m, is measured)
+    for (const { ring, bounds: b, setback } of lotSetbacks.get(block.index) ?? NOTHING) {
+      if (setback < least && x > b.minX - 9 && x < b.maxX + 9 && y > b.minY - 9 && y < b.maxY + 9 && distanceToPolyline({ x, y }, ring) < 8) least = setback;
+    }
+    return least;
+  };
   // Lamps near the curb and trees in the pavement, round every block and park,
   // clear of the junctions. The ring of a curb runs anticlockwise, so the road
   // is on the right and the pavement on the left.
@@ -1214,7 +1263,7 @@ export function placeStreetFurniture(nav, bridges, add) {
       const road = CITY.roadIndex.nearest(p.x, p.y, 16);
       if (sinceShelter < 240 || !road || !BUS_ROADS.has(road.road.kind) || inZone(x, y) || islands.has(block?.index) || onDropOff(x, y)) continue;
       if (!put({ kind: 'shelter', u: x, s: y, yaw: alongYaw(nx, ny) }, 6)) continue;
-      sinceShelter = 0; stops.push({ x, y });
+      sinceShelter = 0; stops.add(x, y, STOP_CLEAR, { x, y });
       // (with a bin beside it, just past one end)
       [2.9, -2.9, 3.6, -3.6].some(along => put({ kind: 'bin', u: x + p.tx * along - nx * .5, s: y + p.ty * along - ny * .5 }, 1));
     }
@@ -1235,7 +1284,7 @@ export function placeStreetFurniture(nav, bridges, add) {
     if (bins) {
       // (the junction corners alone decide where a corner ends; the bin's own spot is asked the rest)
       const corners = zonesNear(ring), samples = alongPolyline(loop, 1.5), n = samples.length;
-      const open = samples.map(p => { const x = p.x - p.ty, y = p.y + p.tx; return !corners.some(zone => Math.hypot(zone.x - x, zone.y - y) < zone.r); });
+      const open = samples.map(p => { const x = p.x - p.ty, y = p.y + p.tx; return !corners.some(zone => Math.abs(zone.x - x) < zone.r && Math.hypot(zone.x - x, zone.y - y) < zone.r); });
       for (let i = 0; i < n; i++) {
         if (!open[i]) continue;
         // (two samples, 3 m, in from where the corner ends, on a run of pavement long enough to be a street's)
@@ -1320,7 +1369,7 @@ export function placeStreetFurniture(nav, bridges, add) {
   // Railings along the quay walls in four-meter lengths, with a gap wherever
   // a road meets the water: each stretch between roads is railed right up to
   // the curb, its last length set back to end there
-  const kerbClear = p => { const road = CITY.roadIndex.nearest(p.x, p.y, 30, (segment, distance) => distance - segment.road.profile.halfWidth); return !road || road.score > .3; };
+  const kerbClear = p => !CITY.roadIndex.some(p.x, p.y, WIDEST_ROAD + 1, (segment, distance) => distance - segment.road.profile.halfWidth <= .3);
   // (and none where the walk carries on over the water on a deck, which has
   // its own, nor within reach of a deck's coping, where the two meet)
   const decks = deckEdges().map(edge => ({ line: edge.line, bounds: polygonBounds(edge.line) }));
@@ -1478,21 +1527,13 @@ export function placeStreetFurniture(nav, bridges, add) {
       if (put({ kind: 'tree', u: x, s: y, scale: 7 + random() * 4.5, ...(!park.square && conifer(x, y, -.1) ? { species: 'conifer' } : {}) }, park.square ? 8 : 6.5)) count++;
     }
   }
-  // Trees in the back yards where the houses have gardens, gathered in
-  // groves as garden trees are rather than spaced evenly over the lawn
+  // What stands in the yards behind the houses (see city-yard-plans.js)
   for (const block of CITY.blocks) {
-    if (!YARD_TREES[block.style] || !(block.yard?.length >= 3) || placeForBlock(block.index)) continue;
-    const yard = block.yard, area = calcPolygonArea(yard), bounds = polygonBounds(yard), random = seededRandom(CITY.seed * 31 + block.index * 7717);
-    const ring = [...yard, yard[0]], wanted = Math.floor(area / YARD_TREES[block.style]);
-    const grove = (x, y) => CITY.field.noise2D(x / 55 + block.index * 3.1, y / 55 - block.index * 1.7);
-    for (let attempt = 0, count = 0; attempt < wanted * 10 && count < wanted; attempt++) {
-      const x = bounds.minX + random() * (bounds.maxX - bounds.minX), y = bounds.minY + random() * (bounds.maxY - bounds.minY), g = grove(x, y);
-      if (random() > (g > .1 ? 1 : g > -.3 ? .4 : .08)) continue;
-      const edge = distanceToPolyline({ x, y }, ring);
-      if (!insidePolygon({ x, y }, yard) || edge < 3.6) continue;
-      // (the houses stand back from the yard's edge, so a tree beside it has that room at least)
-      if (put({ kind: 'tree', u: x, s: y, scale: Math.min(5.8 + random() * 3.8, treeRoom(edge)), ...(block.style === 'Garden quarter' && conifer(x, y, .1) ? { species: 'conifer' } : {}) }, 5.5)) count++;
-    }
+    const plan = yardPlan(block.index);
+    if (!plan) continue;
+    for (const { x, y, pit, ...tree } of plan.trees) put({ kind: 'tree', u: x, s: y, ...tree, ...(pit ? { pit, pitLevel: YARD_LEVEL + .014 } : {}) }, 2.6);
+    for (const { x, y, ...fitting } of plan.fittings) put({ u: x, s: y, ...fitting }, 1);
+    for (const piece of plan.pieces) add({ ...piece, kind: 'yard', model: piece.kind, u: piece.x, s: piece.y });
   }
   // Planted islands: in the middle of a big enough one a flower bed, or on a
   // bigger one a sculpture, square to its longest side, and trees over the
@@ -1558,7 +1599,7 @@ export function placeStreetFurniture(nav, bridges, add) {
       // and well clear of any other road's carriageway, where a street meets another at a slant
       const other = CITY.roadIndex.nearest(x, y, 24, (segment, distance) => segment.road === own || segment.road.kind === 'path' ? Infinity : distance - segment.road.profile.halfWidth);
       if (other && other.score < 3.5) continue;
-      if (nearStop(x, y, 9) || acrossDrive(x, y, SIDEWALK + 5, 2)) continue;
+      if (nearStop(x, y) || acrossDrive(x, y, SIDEWALK + 5, 2)) continue;
       // Cars face the way their side's traffic goes
       const heading = side > 0 ? Math.atan2(p.tx, p.ty) : Math.atan2(-p.tx, -p.ty);
       const model = PARKED_MODELS[Math.floor(randomAt(salt, 7407, CITY.seed) * PARKED_MODELS.length)];
@@ -1579,7 +1620,8 @@ export function placeStreetFurniture(nav, bridges, add) {
           const q = shift ? pointAlong(loop, ((p.distance + shift) % perimeter + perimeter) % perimeter) : p;
           if (!q) continue;
           const nx = -q.ty, ny = q.tx, x = q.x + nx * KERBSIDE.fitting, y = q.y + ny * KERBSIDE.fitting;
-          if (inZone(x, y) || !free(x, y, 5, null, 0, 'shelter')) continue;
+          // (where the curb turns back on itself, in from one side is by the other)
+          if (inZone(x, y) || !free(x, y, 5, null, 0, 'shelter') || distanceToPolyline({ x, y }, loop) < KERBSIDE.fitting - .15) continue;
           if (put({ kind, u: x, s: y, yaw: alongYaw(nx, ny) }, room)) break;
         }
       }

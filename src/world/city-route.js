@@ -28,10 +28,10 @@ function onLandAt(s, u) {
 export function roadAt(s, u, radius = 26) {
   return CITY.roadIndex.nearest(u, s, radius, (segment, distance) => distance - segment.road.profile.halfWidth);
 }
-export function onRoadAt(s, u) {
-  const road = roadAt(s, u);
-  return road && road.distance <= road.road.profile.halfWidth ? road : null;
-}
+// Whether a point is on any road, asked no further out than the widest reaches
+export const WIDEST_ROAD = Math.max(...CITY.roads.map(road => road.profile.halfWidth));
+const onSurface = (segment, distance) => distance <= segment.road.profile.halfWidth;
+export const onRoadAt = (s, u) => CITY.roadIndex.some(u, s, WIDEST_ROAD, onSurface);
 export const waterAt = (s, u) => CITY.mask.at(u, s);
 // What the ground is at a point: 'pavement', 'median' (the raised strip down a
 // boulevard), 'road' or 'water'. Roads carried over the water are bridges, so
@@ -67,7 +67,7 @@ const STRAIGHT_AHEAD = 90;
 export function journeyStart() {
   let best = null, bestScore = Infinity;
   for (const road of CITY.roads) {
-    if (!['main', 'major', 'ring', 'coast'].includes(road.kind)) continue;
+    if (!['main', 'major', 'ring'].includes(road.kind)) continue;
     const points = road.points, cumulative = [0];
     for (let i = 1; i < points.length; i++) cumulative.push(cumulative[i - 1] + points[i].distanceTo(points[i - 1]));
     const at = d => {
@@ -89,7 +89,7 @@ export function journeyStart() {
       // and well clear of any junction
       const crossing = CITY.roadIndex.nearest(p.x, p.y, 30, segment => segment.road === road ? Infinity : 0);
       if (crossing) continue;
-      const score = Math.hypot(p.x, p.y) + (road.kind === 'coast' || road.kind === 'ring' ? 300 : 0);
+      const score = Math.hypot(p.x, p.y) + (road.kind === 'ring' ? 300 : 0);
       if (score < bestScore) { bestScore = score; best = { ...p, road }; }
     }
   }

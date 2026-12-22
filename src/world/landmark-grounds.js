@@ -54,7 +54,7 @@ const LAWN_TOP = G + .05, PAVED_TOP = G + .07, SLAB_TOP = G + .1;
 // cover, whether trees keep to the edge, the features and the rectangles
 // they hold ({ u, v, w, d }), which the trees keep clear of.
 export function planGrounds(g) {
-  const programme = GROUNDS[g.type] ?? {};
+  const programme = g.programme ?? GROUNDS[g.type] ?? {};
   const held = [...g.taken ?? []], keep = g.keep ?? [], features = [];
   const building = { u: 0, v: 0, w: g.W + 3, d: g.D + 3 };
   const forecourt = { u: 0, v: g.front - 40, w: g.court + 1, d: 80 - 1.5 };
@@ -107,6 +107,9 @@ export function planGrounds(g) {
   const add = (kind, r, extra = {}) => { if (r) features.push({ kind, ...r, ...extra }); };
   const round = ['left', 'right', 'back', 'front'];
   for (const kind of programme.features ?? []) {
+    // (a tall landmark's own piece of its grounds: a function of the site that
+    // returns the rectangle it takes and its `build(g, feature)`, or null)
+    if (typeof kind === 'function') { for (const r of [kind(g, { spot, free })].flat()) if (r) { if (!held.includes(r)) held.push(r); features.push(r); } continue; }
     if (kind === 'platforms') {
       // An island platform beside the shed with a track either side, as long
       // as the site allows; or behind it along the street, as at a through
@@ -166,6 +169,10 @@ export function planGrounds(g) {
       const side = g.plinth?.u > 0 ? -1 : 1, edge = g.court / 2 - 1.1, steps = keep.find(o => o.steps), beside = steps ? steps.w / 2 + .9 - edge : 0;
       const spots = [[0, g.front - g.setback - 2.6], [0, g.front - 2.2], [0, g.front - 6.6], [1, g.front - 5.2], [2, g.front - 5.2], [3, g.front - 5.2]];
       if (steps) for (const out of [0, 1, 2]) spots.push([beside + out, g.front - 1.6], [beside + out, g.front - 3.2]);
+      // (and past a civic hall's bed where wide steps reach it: seed 90210's
+      // Parcel House had no room on the forecourt's street side either)
+      const past = Math.max(beside, ...held.filter(o => side * o.u > edge).map(o => Math.abs(o.u) + o.w / 2 + .75 - edge));
+      if (steps && past > beside) for (const out of [0, 1]) spots.push([past + out, g.front - 1.6], [past + out, g.front - 3.2]);
       for (const [out, v] of spots) {
         const r = { u: side * (edge + out), v, w: 1, d: 1 };
         if (g.onLot(r.u, v - 1.2) && g.onLot(r.u, v + 1.2) && !overlaps(r, held, .2)) { features.push({ kind: 'postbox', ...r }); break; }
@@ -245,6 +252,7 @@ export function buildGrounds(g, plan) {
   };
   for (const f of plan.features) {
     const { u, v, w, d } = f;
+    if (f.build) { f.build(g, f); continue; }
     if (f.kind === 'platforms') { platforms(g, f, { slab, hold, stock, rails, fitting }); continue; }
     if (c.distant) continue;
     if (f.kind === 'track') rails(u, v, d);

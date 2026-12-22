@@ -20,7 +20,8 @@ const points = kind => [...lights.tiles.values()].flatMap(tile => {
   for (let n = 0; n < position.length / 3; n++) if ((facing[n * 4 + 2] > 0) === (kind === 'lamp')) found.push({ tile, n, x: position[n * 3], y: position[n * 3 + 1], z: position[n * 3 + 2] });
   return found;
 });
-const litPanes = chunk => chunk.group.children.filter(mesh => mesh.isInstancedMesh && mesh.name.endsWith('distant-lit'));
+// (a block's lit panes draw with its glass, after it)
+const litPanes = chunk => chunk.group.children.filter(mesh => mesh.isInstancedMesh && (mesh.name.endsWith('distant-lit') || mesh.userData.rooms !== undefined));
 // How far the nearest of `list` is from a point
 function nearestOf(list) {
   const near = new Map(), key = (x, z) => `${Math.round(x)},${Math.round(z)}`;
@@ -58,7 +59,7 @@ test('every skyline block\'s lit panes are points at their centers', () => {
   const nearest = nearestOf(points('window')), matrix = new THREE.Matrix4(), centre = new THREE.Vector3();
   let panes = 0;
   assert.equal(world.distantPending.length, 0, 'every skyline block is built');
-  for (const chunk of world.distant.values()) for (const mesh of litPanes(chunk)) for (let i = 0; i < mesh.count; i++) {
+  for (const chunk of world.distant.values()) for (const mesh of litPanes(chunk)) for (let i = mesh.userData.rooms ?? 0; i < mesh.count; i++) {
     mesh.getMatrixAt(i, matrix); centre.setFromMatrixPosition(matrix).add(chunk.group.position);
     assert.ok(nearest(centre) < .001, `pane ${i} of block ${chunk.index}`);
     panes++;
@@ -73,17 +74,26 @@ test('every skyline block\'s lit panes are points at their centers', () => {
 });
 
 test('the lights are tiled, each tile bounded round its points, one draw each', () => {
-  assert.ok(lights.tiles.size >= 6 && lights.tiles.size <= 16, `${lights.tiles.size} tiles`);
+  // (as many as an island 4 km long needs)
+  assert.ok(lights.tiles.size >= 6 && lights.tiles.size <= 24, `${lights.tiles.size} tiles`);
+  // (a lot is its middle's cell's, however far it reaches past it: how far
+  // the lots of each tile's cells reach out of their cells)
+  const reach = new Map();
+  for (const [key, lots] of world.lotsByChunk) {
+    const [ix, iz] = key.split(',').map(Number), tile = `${Math.floor(ix / 6)},${Math.floor(iz / 6)}`;
+    for (const lot of lots) for (const p of lot.polygon) reach.set(tile, Math.max(reach.get(tile) ?? 0, ix * CITY_CELL - p.x, p.x - (ix + 1) * CITY_CELL, iz * CITY_CELL - p.y, p.y - (iz + 1) * CITY_CELL));
+  }
   for (const tile of lights.tiles.values()) {
     const { points: object } = tile, geometry = object.geometry, sphere = geometry.boundingSphere, position = geometry.attributes.position.array;
     assert.ok(object.isPoints && object.material === lights.material && object.parent === lights.group);
     assert.equal(object.userData.ambientOcclusion, false);
-    const [tx, tz] = tile.key.split(',').map(Number), span = 6 * CITY_CELL, p = new THREE.Vector3();
+    const [tx, tz] = tile.key.split(',').map(Number), span = 6 * CITY_CELL, p = new THREE.Vector3(), margin = Math.max(40, (reach.get(tile.key) ?? 0) + 5);
     for (let n = 0; n < position.length / 3; n++) {
       p.fromArray(position, n * 3);
       assert.ok(p.distanceTo(sphere.center) <= sphere.radius + 1e-3);
-      // (its cells' squares, give or take a lamp's arm or a building over its lot line: 21.4 m on seed 42)
-      assert.ok(p.x > tx * span - 40 && p.x < (tx + 1) * span + 40 && -p.z > tz * span - 40 && -p.z < (tz + 1) * span + 40, `${tile.key}: ${p.x}, ${p.z}`);
+      // (its cells' squares, give or take a lamp's arm or a building over its lot line: 21.4 m on seed 42,
+      // or its cells' lots: up to 57 m past their cell downtown on seed 1065425237)
+      assert.ok(p.x > tx * span - margin && p.x < (tx + 1) * span + margin && -p.z > tz * span - margin && -p.z < (tz + 1) * span + margin, `${tile.key}: ${p.x}, ${p.z}`);
     }
     assert.ok(sphere.radius < span, 'a tile is no bigger than its cells');
   }

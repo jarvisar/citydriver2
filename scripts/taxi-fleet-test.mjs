@@ -50,14 +50,14 @@ try {
   assert.equal(await page.locator('#pause-overlay').isVisible(), true);
   assert.equal(await page.locator('#change-car').evaluate(button => button === document.activeElement), true);
   // Fund the shop fixture; actual fare banking is exercised in taxi-fleet.test.js.
-  await page.evaluate(() => window.__citydriver.taxi.fleet.credit(10000));
+  const before = await page.evaluate(() => { const { fleet } = window.__citydriver.taxi, was = fleet.balance; fleet.credit(10000); return was; });
   await page.click('#change-car'); await page.click('[data-car=taxiGT]'); await page.click('#offer-buy');
-  assert.equal(await page.evaluate(() => window.__citydriver.taxi.fleet.balance), 0);
+  assert.equal(await page.evaluate(() => window.__citydriver.taxi.fleet.balance), before);
   assert.equal(await page.evaluate(() => window.__citydriver.vehicle.carId), 'taxi', 'purchase never swaps a cab mid-run');
   // (back on the pause screen: a dialog's close event restores it a task later)
   await page.locator('#pause-overlay').waitFor({ state: 'visible', timeout: 5000 });
   await page.click('#change-car'); await page.click('[data-car=taxiGT]');
-  assert.equal(await page.evaluate(() => window.__citydriver.taxi.fleet.balance), 0, 'picking an owned cab only selects it');
+  assert.equal(await page.evaluate(() => window.__citydriver.taxi.fleet.balance), before, 'picking an owned cab only selects it');
   await page.click('#end-run');
   await page.waitForFunction(() => window.__citydriver.taxi.status === 'over');
   await page.click('#taxi-retry');

@@ -1,5 +1,5 @@
 // Screenshots around the generated city for checking the world by eye:
-// coast, river and bridge, a park, downtown, a junction, a taxi pickup,
+// harbor, river and bridge, a park, downtown, a junction, a taxi pickup,
 // autodrive and night. Starts its own dev server.
 // node scripts/city-tour.mjs [seed] [outDir]
 import { mkdir } from 'node:fs/promises';
@@ -39,7 +39,7 @@ try {
     const middle = road => { const p = road.points[Math.floor(road.points.length / 2)]; const q = road.points[Math.min(road.points.length - 1, Math.floor(road.points.length / 2) + 1)]; return g.lanePose({ ...g.roadAt(p.y, p.x, 40) }, Math.atan2(q.x - p.x, q.y - p.y)); };
     const byKind = kind => city.roads.filter(r => r.kind === kind).sort((a, b) => b.points.length - a.points.length)[0];
     const out = {};
-    const coast = byKind('coast'); if (coast) out.coast = middle(coast);
+    out.harbor = middle(byKind('ring'));
     const bank = byKind('riverbank'); if (bank) out.river = middle(bank);
     const bridge = g.world.bridges.slice().sort((a, b) => b.points.length - a.points.length)[0];
     if (bridge) { const p = bridge.points[0], q = bridge.points[Math.floor(bridge.points.length / 2)]; out.bridge = g.lanePose(g.roadAt(p.y, p.x, 40), Math.atan2(q.x - p.x, q.y - p.y)); }
@@ -54,7 +54,7 @@ try {
     if (!pose) continue;
     console.log(name, JSON.stringify(await place(pose, 4)));
     await shot(`${name}-chase`);
-    if (name === 'coast' || name === 'downtown') { await page.evaluate(() => { const g = window.__citydriver; g.rendering.setView('overhead'); g.rendering.update(g.vehicle.car, 1, g.world.origin); }); await shot(`${name}-far`); }
+    if (name === 'harbor' || name === 'downtown') { await page.evaluate(() => { const g = window.__citydriver; g.rendering.setView('overhead'); g.rendering.update(g.vehicle.car, 1, g.world.origin); }); await shot(`${name}-far`); }
   }
   // Night at the junction
   await page.evaluate(() => { const g = window.__citydriver; g.weather.setMode('night', { immediate: true }); g.rendering.setView('third'); });

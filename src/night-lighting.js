@@ -127,7 +127,7 @@ export class NightLighting {
     // (the shops' light after the lamps', in the same draw)
     if (uploadStreet) this.shops.forEach(({ shop }, k) => {
       const fade = 1 - THREE.MathUtils.smoothstep(Math.hypot(shop.x - x, shop.z - z), 60, SHOP_RANGE);
-      t.position.set(shop.x, PAVEMENT_LEVEL + .03, shop.z + origin); t.rotation.set(0, shop.yaw, 0); t.scale.set(shop.width, 1, 3.6); t.updateMatrix();
+      t.position.set(shop.x, (shop.ground ?? PAVEMENT_LEVEL) + .03, shop.z + origin); t.rotation.set(0, shop.yaw, 0); t.scale.set(shop.width, 1, 3.6); t.updateMatrix();
       this.pools.setMatrixAt(this.selected.length + k, t.matrix); this.pools.setColorAt(this.selected.length + k, this.color.copy(SHOP_TINTS[shop.light]).multiplyScalar(fade));
     });
     this.lenses.count = this.halos.count = this.selected.length;

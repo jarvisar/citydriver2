@@ -1,5 +1,5 @@
 import { PAVEMENT_LEVEL as G } from './city-route.js';
-import { SIGNS_BY_USE, dealSign, mix } from './city-signs.js';
+import { SIGNS_BY_USE, dealSign, mix, signCore } from './city-signs.js';
 
 // Every business says what it is in the way its building allows, with a sign
 // from the sheet (city-sign-sheet.js) chosen for that use:
@@ -14,7 +14,7 @@ import { SIGNS_BY_USE, dealSign, mix } from './city-signs.js';
 //   a tall block of flats, now and then: its name on the roof
 // Which, and whether, comes from a hash of the building (never the city's
 // random stream), so a building keeps its signs whatever is built around it.
-const VACANT = .06, UPSTAIRS = { Midtown: .16, 'Market district': .16, 'Old town': .12 }, OTHERWISE = .05;
+const VACANT = .06, UPSTAIRS = { Downtown: .16, Midtown: .16, 'Market district': .16, 'Old town': .12 }, OTHERWISE = .05;
 const CROWN = .6, WORKS = .75, HOME = .12;
 export const COMMERCIAL = new Set(['office', 'atrium', 'deco']);
 // (an empty shop's broad letting board for the fascia, and its window poster)
@@ -213,6 +213,8 @@ export function crownSign(c, f, sign, roof, parapet) {
   const posts = Math.max(2, Math.ceil(w / 3.5) + 1), top = bottom + h * (sign.letters ? .35 : .85);
   for (let k = 0; k < posts; k++) f.add((k / (posts - 1) - .5) * (w - .7), (roof + top) / 2, -.68, .1, top - roof, .1, iron);
   f.add(0, bottom - .04, -.68, w - .5, .08, .08, iron);
+  // (from behind a board is a hoarding's back, not a black slab)
+  if (!sign.letters) { const core = signCore(sign, w, h); f.add(0, bottom + h / 2 + core.y, -.57, core.width, core.height, .06, '#828a88'); }
   return strip;
 }
 

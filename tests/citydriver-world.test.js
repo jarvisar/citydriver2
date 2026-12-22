@@ -149,12 +149,14 @@ test('roofs follow the buildings under them and trees keep their crowns off the 
       if (plan.kind !== 'building') continue;
       plans.push(plan);
       roofs[plan.roofType] = (roofs[plan.roofType] ?? 0) + 1;
-      // A pitched roof sits on a four-sided building of a few stories, its
-      // eave along a street front unless it is a shed's
-      if (plan.roofType === 'gable') {
-        assert.equal(plan.footprint.length, 4);
-        assert.ok(plan.floors <= 6 && !plan.court.length);
-        if (!['warehouse', 'pavilion'].includes(plan.type)) assert.ok(plan.street[plan.eaves], 'a terrace roof runs along its street');
+      // A ridged roof sits on a four-cornered building of a few stories, its
+      // eave along a street front unless it is a shed's; `gable` over four
+      // straight walls, `bent` round a curve
+      if (plan.roofType === 'gable' || plan.roofType === 'bent') {
+        assert.equal(plan.footprint.length === 4, plan.roofType === 'gable');
+        assert.equal(plan.corners.length, 4);
+        assert.ok(plan.floors <= 7 && !plan.court.length);
+        if (!['warehouse', 'pavilion'].includes(plan.type)) assert.ok(plan.street[plan.corners[plan.eaves]], 'a terrace roof runs along its street');
       }
       // A house has an ordinary ground floor, not a shopfront's base
       if (plan.domestic) assert.ok(!plan.shopfront);
@@ -385,12 +387,26 @@ test('whole chunks are culled only when neither the camera nor the sun could dra
     // (twice: a skyline chunk shown for the first time goes through one render whole)
     world.cull(camera, shadow); world.cull(camera, shadow);
     const drawn = [...world.chunks.values(), ...[...world.distant.values()].filter(chunk => chunk.group.parent)];
-    let hidden = 0;
+    // (a chunk goes by the box round it, and a mesh by its own: by none of its corners, then, and not by its sphere)
+    const corner = new THREE.Vector3(), at = new THREE.Matrix4();
+    const inView = mesh => {
+      const position = mesh.geometry.attributes.position;
+      for (let k = 0; k < (mesh.isInstancedMesh ? mesh.count : 1); k++) {
+        if (mesh.isInstancedMesh) { mesh.getMatrixAt(k, at); at.premultiply(mesh.matrixWorld); } else at.copy(mesh.matrixWorld);
+        for (let i = 0; i < position.count; i++) if (view.containsPoint(corner.fromBufferAttribute(position, i).applyMatrix4(at))) return true;
+      }
+      return false;
+    };
+    let hidden = 0, parts = 0;
     for (const chunk of drawn) {
-      if (chunk.group.visible) continue;
-      hidden++;
-      for (const mesh of chunk.group.children) assert.ok(!view.intersectsObject(mesh) && !shadow.intersectsObject(mesh), `${mesh.name} of ${chunk.index} was visible`);
+      if (!chunk.group.visible) hidden++;
+      for (const mesh of chunk.group.children) {
+        if (chunk.group.visible && mesh.visible) continue;
+        if (chunk.group.visible) parts++; else assert.ok(!shadow.intersectsObject(mesh), `${mesh.name} of ${chunk.index} was in the sun's view`);
+        assert.ok(!inView(mesh), `${mesh.name} of ${chunk.index} was visible`);
+      }
     }
+    assert.ok(parts > 0, 'and meshes out of view of chunks in it');
     assert.ok(hidden > drawn.length / 2 && hidden < drawn.length, `${hidden} of ${drawn.length} chunks culled`);
     // Out of range, the skyline is not in the scene at all
     for (const chunk of world.distant.values()) if (!chunk.group.parent) assert.equal(chunk.group.visible, false);
@@ -410,6 +426,17 @@ test('whole chunks are culled only when neither the camera nor the sun could dra
       if (shadow.intersectsObject(mesh)) assert.ok(chunk.group.visible, 'fog must retain off-screen shadow casters');
     }
     assert.ok(drawn.some(chunk => chunk.group.visible));
+    // Where the sun's pass has a gate (see ShadowCache), what only the sun
+    // sees is out of the view's way until then
+    world.shadows.gated = true;
+    world.cull(camera, shadow);
+    const unseen = [...world.shadows.unseen], shown = drawn.filter(chunk => chunk.group.visible).length;
+    assert.ok(unseen.length > 0 && unseen.every(object => !object.visible));
+    world.shadows.showUnseen();
+    for (const chunk of drawn) for (const mesh of chunk.group.children) if (shadow.intersectsObject(mesh)) assert.ok(chunk.group.visible && mesh.visible, `${mesh.name} of ${chunk.index} casts`);
+    world.cull(camera, shadow);
+    assert.equal(drawn.filter(chunk => chunk.group.visible).length, shown, 'and hidden again for the next frame');
+    world.shadows.gated = false;
     world.cull(camera, null, fog);
     assert.ok(drawn.every(chunk => !chunk.group.visible), 'fully hidden chunks can be skipped without a shadow pass');
     // The streets are tiled, so the renderer can leave out those off screen
@@ -681,7 +708,8 @@ test("a building's colliders are the walls it is drawn with: no wall nobody can 
       }
       cut++;
       const solid = union(pieces.map(piece => piece.points)), phantom = areaOf(difference(region(solid), [ring])), bare = areaOf(difference([ring], region(solid)));
-      assert.ok(phantom < Math.max(.05 * area(ring), 1) && phantom < 8, `${phantom.toFixed(1)} m2 of collider outside the walls of a building of ${area(ring).toFixed(0)} m2 at ${at}`);
+      // (a hollow under 20 cm deep stays closed: along the front of a hall a block long that is more than a house's 8 m2)
+      assert.ok(phantom < Math.max(.05 * area(ring), 1) && phantom < Math.max(8, .006 * area(ring)), `${phantom.toFixed(1)} m2 of collider outside the walls of a building of ${area(ring).toFixed(0)} m2 at ${at}`);
       assert.ok(bare < .5, `${bare.toFixed(2)} m2 of the building at ${at} outside its collider`);
       unseen += phantom;
       // Every piece convex, and no seam ending at a corner the building has (see convexPieces)
@@ -697,7 +725,8 @@ test("a building's colliders are the walls it is drawn with: no wall nobody can 
         if (piece.seams[i] || piece.seams[(i + n - 1) % n]) assert.ok(filled(p) > Math.PI - 1e-3, `a seam ending at a corner of the building at ${at}`);
       });
     }
-    assert.ok(cut > 300 && most <= 12, `${cut} of ${buildings} buildings in pieces, ${most} at most`);
+    // (the most: a tower round the inside of one of downtown's ring streets)
+    assert.ok(cut > 300 && most <= 16, `${cut} of ${buildings} buildings in pieces, ${most} at most`);
     // (their hulls: over 30,000 m2 of the city walled off that is drawn open)
     assert.ok(hulls > 10000 && unseen < hulls / 10, `${unseen.toFixed(0)} m2 of unseen wall left of ${hulls.toFixed(0)}`);
     // and so they stand in the chunks: the pieces of one footprint one after another, knowing their seams and its hull

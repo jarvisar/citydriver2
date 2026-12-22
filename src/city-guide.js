@@ -35,7 +35,7 @@ export class CityGuide {
     let shown = true;
     try { shown = localStorage.getItem(MAP_KEY) !== 'off'; } catch { /* Optional storage. */ }
     this.setExpanded(shown);
-    $('city-notebook').innerHTML = PLACE_TYPES.map(type => { const kind = CITY_PLACES[type]; return `<div class="notebook-place" data-place-type="${type}" title="${kind.description}" style="--place-color:${kind.color}"><span class="notebook-stamp">${kind.symbol}</span><span><strong>${kind.label}</strong><small>${kind.short}</small></span><span class="notebook-check" aria-hidden="true">○</span></div>`; }).join('');
+    $('city-notebook').innerHTML = PLACE_TYPES.map((type, index) => { const kind = CITY_PLACES[type]; return `<div class="notebook-place" data-place-type="${type}" title="${kind.description}" style="--place-color:${kind.color}"><span class="notebook-stamp">${index + 1}</span><span><strong>${kind.label}</strong><small>${kind.short}</small></span><span class="notebook-check" aria-hidden="true">○</span></div>`; }).join('');
     pressOnRelease($('city-map-toggle'), () => this.toggle());
     this.refreshNotebook();
   }

@@ -1,14 +1,11 @@
-import Vector from './vector.js';
-import { insidePolygon, offsetPolylineClean, offsetPolygon, signedArea, calcPolygonArea, lineRectanglePolygon, bufferPolyline } from './polygon-util.js';
-import { union, difference, intersection, region, solids, clean, grow } from './booleans.js';
+import { insidePolygon, offsetPolylineClean, offsetPolygon, signedArea } from './polygon-util.js';
+import { union, difference, intersection, region, grow } from './booleans.js';
 
 // Where the land ends. The city is an island with a harbor's edge all
-// round: the shore follows the promenade outside the ring road, the harbor
-// side is cut by the promenade along the coast road, and the river runs
-// through it from shore to shore. Land and water are computed with polygon
-// booleans from those few shapes, so together they cover the whole world
-// exactly once, whatever the shapes do: no gaps, no overlaps.
-
+// round: the shore follows the promenade outside the ring road, and the river
+// runs through it from shore to shore. Land and water are computed with
+// polygon booleans from those few shapes, so together they cover the whole
+// world exactly once, whatever the shapes do: no gaps, no overlaps.
 
 // Points at most `step` apart along a polyline
 export function densify(points, step) {
@@ -21,28 +18,11 @@ export function densify(points, step) {
 }
 
 // The shore round the ring road: the ring pushed out by `reach`, the outer
-// edge of its promenade. The ring is round-cornered and star shaped, so this
-// is one simple ring.
+// edge of its promenade. No bay of the ring is as tight as that (see
+// island.js), so this is one simple ring.
 export function islandOutline(ring, reach) {
   const loop = ring[0].distanceTo(ring[ring.length - 1]) < 1e-6 ? ring.slice(0, -1) : ring.slice();
   return offsetPolygon(loop, reach);
-}
-
-// The sea side of a line that crosses the world: the line carried straight
-// on out of `bounds` at both ends, the way each end runs (over its last
-// 20 m), and closed round the edge of `bounds`. Not on along the line from
-// one end to the other: a coast round an inlet leaves the city on the shore
-// it came in by, and that line runs along the shore, so carried on it cut a
-// strip off the island, ring road and all.
-function seaBeyond(line, side, bounds) {
-  const { minX, minY, maxX, maxY } = bounds, reach = Math.hypot(maxX - minX, maxY - minY);
-  const out = ends => {
-    const end = ends[0];
-    let k = 1;
-    while (k < ends.length - 1 && end.distanceTo(ends[k]) < 20) k++;
-    return end.clone().add(end.clone().sub(ends[k]).setLength(reach));
-  };
-  return lineRectanglePolygon(new Vector(minX, minY), new Vector(maxX - minX, maxY - minY), [out(line), ...line, out(line.slice().reverse())], side);
 }
 
 // The river from where it leaves the sea to where it reaches it again: its
@@ -66,45 +46,17 @@ function riverThrough(centre, onIsland, beyond = 60) {
   return line.slice(Math.max(0, first - steps), Math.min(line.length, last + steps + 1));
 }
 
-// Which side of a coast line the sea is on, +1 its left or -1 its right: the
-// side that cuts off the smaller part of the domain, as the water generator
-// chose its sea. (Not whichever side a point a little way off the line is
-// in the sea: that missed a sliver of sea cut off a corner, or fell outside
-// the domain where the coast runs along its edge, and the harbor took the
-// whole island.)
-export function seaSideOf(line, origin, dimensions) {
-  const left = calcPolygonArea(lineRectanglePolygon(origin, dimensions, line, 1)), right = calcPolygonArea(lineRectanglePolygon(origin, dimensions, line, -1));
-  return left <= right ? 1 : -1;
-}
-
-// The harbor's water: the sea side of the coast road's promenade, within bounds
-export function harbourWater(coast, bounds) {
-  if (!coast || coast.line.length < 2) return null;
-  return seaBeyond(offsetPolylineClean(coast.line, coast.seaSide * coast.reach), coast.seaSide, bounds);
-}
-
 // Land, sea and river for the whole world:
 //   island     the outline from islandOutline
-//   coast      the coast road's center line, and reach: how far its water's edge
-//              stands from it; seaSide: +1 if the sea is on its left
 //   river      the river's center line and its channel's half width
 //   bounds     { minX, minY, maxX, maxY } the sea covers
-//   keep       optional rings the city stands on (its blocks, and each road
-//              with its promenade): land on the shore outside them is a bare
-//              tip past where the roads round a corner, and goes to the sea
 // Returns { land, sea, river } as lists of { outer, holes } (anticlockwise
-// outers), the island's dry land before the river, and the river's center
-// line as used.
-export function landAndWater({ island, coast = null, river = null, bounds, keep = null }) {
-  const harbour = harbourWater(coast, bounds);
-  // The island less the harbor
-  let dryPieces = harbour ? difference(region(union([island])), [harbour]) : union([island]);
-  if (keep?.length) dryPieces = withoutTips(dryPieces, keep);
-  const dry = region(dryPieces);
-  const onIsland = p => dryPieces.some(piece => insidePolygon(p, piece.outer) && !piece.holes.some(hole => insidePolygon(p, hole)));
+// outers) and the river's center line as used.
+export function landAndWater({ island, river = null, bounds }) {
+  const dry = [island];
   let land = dry, channel = null, riverCentre = null;
   if (river && river.centre.length > 1) {
-    riverCentre = riverThrough(river.centre, onIsland);
+    riverCentre = riverThrough(river.centre, p => insidePolygon(p, island));
     if (riverCentre) {
       channel = region(union([[...offsetPolylineClean(riverCentre, river.halfWidth), ...offsetPolylineClean(riverCentre, -river.halfWidth).reverse()]]));
       land = region(difference(dry, channel));
@@ -125,35 +77,7 @@ export function landAndWater({ island, coast = null, river = null, bounds, keep 
   // it shares hundreds of edges with it, and Clipper joins shared edges in
   // time that grows with the square of them)
   const sea = channel ? difference(water, region(grow(region(riverWater), .002))) : difference([world], region(landPieces));
-  return { land: landPieces, sea, river: riverWater, dry: dryPieces, riverCentre };
-}
-
-// What each road (not a park's path) covers with its promenade, reach(road)
-// either side of it, for landAndWater to keep: round at its ends, as a pen
-// that wide would draw it. (Square, the outside of a bend was left bare where
-// two roads met a meter or so apart, or a ring road's two ends met on a bend,
-// and it went to the sea as a tip, notching the promenade or biting into the
-// road.)
-export function roadFootprints(roads, reach) {
-  const disc = (p, radius) => Array.from({ length: 32 }, (_, k) => new Vector(p.x + Math.cos(k / 32 * Math.PI * 2) * radius, p.y + Math.sin(k / 32 * Math.PI * 2) * radius));
-  return roads.filter(road => road.kind !== 'path' && road.points.length > 1)
-    .flatMap(road => [bufferPolyline(road.points, reach(road)), disc(road.points[0], reach(road)), disc(road.points.at(-1), reach(road))]);
-}
-
-// The land less every piece of it outside `keep` that reaches the shore:
-// where the ring road and the coast road meet at a corner and the corner is
-// rounded, the shapes the land is cut from run on to a point the roads no
-// longer reach. Land inside the city that `keep` misses stays land.
-function withoutTips(pieces, keep, { least = 25 } = {}) {
-  const shore = region(pieces), edges = [];
-  for (const ring of shore) for (let i = 0; i < ring.length; i++) edges.push([ring[i], ring[(i + 1) % ring.length]]);
-  const onShore = p => edges.some(([a, b]) => {
-    const dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
-    return Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t) < .05;
-  });
-  const kept = union(solids(keep));
-  const tips = difference(shore, region(kept)).filter(piece => signedArea(piece.outer) > least && piece.outer.some(onShore));
-  return tips.length ? clean(difference(shore, tips.map(piece => piece.outer))) : pieces;
+  return { land: landPieces, sea, river: riverWater, riverCentre };
 }
 
 // Cuts back each sharp tip of land (a left turn sharper than maxAngle, land

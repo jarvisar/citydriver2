@@ -1,6 +1,6 @@
 import ClipperLib from 'clipper-lib';
 import Vector from './vector.js';
-import { offsetPolygon, dedupePolygon, signedArea } from './polygon-util.js';
+import { offsetPolygon, dedupePolygon, signedArea, polygonBounds } from './polygon-util.js';
 import { quickenSweep } from './clipper-sweep.js';
 
 // Polygon booleans for the shore and the blocks, with Clipper
@@ -47,6 +47,22 @@ export const solids = rings => rings.filter(ring => ring.length >= 3).map(ring =
 export const union = (...regions) => run(ClipperLib.ClipType.ctUnion, regions.flat());
 export const difference = (subject, ...clips) => run(ClipperLib.ClipType.ctDifference, subject, clips.flat());
 export const intersection = (a, b) => run(ClipperLib.ClipType.ctIntersection, a, b);
+// What to intersect `ring` with in place of a big region it is a small part
+// of: the region where any of its edges comes near the ring, else a box round
+// the ring if it lies within the region, or nothing. The answer is the same.
+// (The island's whole shore was swept for every median and square of ground.)
+export function regionNear(rings, ring) {
+  const b = polygonBounds(ring), { x, y } = ring[0], m = 1;
+  let winding = 0;
+  for (const other of rings) for (let i = 0, n = other.length, a = other[n - 1]; i < n; i++) {
+    const c = other[i];
+    if (Math.max(a.x, c.x) > b.minX - m && Math.min(a.x, c.x) < b.maxX + m && Math.max(a.y, c.y) > b.minY - m && Math.min(a.y, c.y) < b.maxY + m) return rings;
+    if ((a.y > y) !== (c.y > y) && x < (c.x - a.x) * (y - a.y) / (c.y - a.y) + a.x) winding += c.y > a.y ? 1 : -1;
+    a = c;
+  }
+  if (!winding) return [];
+  return [[{ x: b.minX - m, y: b.minY - m }, { x: b.maxX + m, y: b.minY - m }, { x: b.maxX + m, y: b.maxY + m }, { x: b.minX - m, y: b.maxY + m }]];
+}
 // The same, strictly simple (no ring touching itself or another), which is
 // slower but sure which rings are holes where many shapes with hairline gaps
 // between them ring round an open space (the water between two bridges):

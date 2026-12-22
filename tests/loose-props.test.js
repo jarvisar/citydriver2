@@ -29,10 +29,10 @@ const colliders = () => [...world().world.chunks.values()].flatMap(chunk => chun
 // what it has knocked over). (Not one past a street's end or back in a
 // square, which the car would miss, nor one behind a tree, which would stop
 // it short.)
-const besideStreet = (c, beyond = 3) => {
+const besideStreet = (c, beyond = 3, behind = 10) => {
   const road = roadAt(-c.z, c.x, 40);
   if (!road || road.distance > road.road.profile.halfWidth + 4 || Math.abs((c.x - road.x) * road.tx + (-c.z - road.y) * road.ty) > .05) return false;
-  const run = [{ x: c.x - road.tx * 10, y: -c.z - road.ty * 10 }, { x: c.x + road.tx * beyond, y: -c.z + road.ty * beyond }];
+  const run = [{ x: c.x - road.tx * behind, y: -c.z - road.ty * behind }, { x: c.x + road.tx * beyond, y: -c.z + road.ty * beyond }];
   return colliders().every(o => o === c || o.woken || Math.hypot(o.x - c.x, o.z - c.z) > 20 || distanceToSegment({ x: o.x, y: -o.z }, run) > 1.8 + o.reach);
 };
 // Whether a point is inside a collider, as a loose piece meets it (a convex
@@ -51,7 +51,7 @@ const distanceToSegment = (p, [a, b]) => {
   const dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy)));
   return Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t);
 };
-const nearest = (kind, test = () => true, beyond = 3) => colliders().filter(c => c.prop?.ready && !c.woken && c.prop.pieces[0].kind === kind && besideStreet(c, beyond) && test(c))
+const nearest = (kind, test = () => true, beyond = 3, behind = 10) => colliders().filter(c => c.prop?.ready && !c.woken && c.prop.pieces[0].kind === kind && besideStreet(c, beyond, behind) && test(c))
   .sort((a, b) => Math.hypot(a.x - world().start.u, -a.z - world().start.s) - Math.hypot(b.x - world().start.u, -b.z - world().start.s))[0];
 // Every point of a loose piece above the ground under it
 function aboveGround(body) {
@@ -96,8 +96,14 @@ const inside = (props, body, car) => pieceInCar(body, props.carOf(car));
 // A straight bit of road from the start, and walls (convex outlines) set
 // along it: `along` meters on from the start, `across` to its right, as a
 // chunk of scenery of their own
+// The road by the start, at its middle; or in a lane of it, where its middle
+// is a median (a boulevard's raised strip of lawn, with its trees and lamps)
+function startRoad() {
+  const start = journeyStart(), road = roadAt(start.s, start.u, 40), lane = road.road.profile.median ? road.road.profile.lane : 0;
+  return { ...road, x: road.x + road.ty * lane, y: road.y - road.tx * lane };
+}
 function street() {
-  const start = journeyStart(), road = roadAt(start.s, start.u, 40), heading = Math.atan2(road.tx, road.ty);
+  const start = journeyStart(), road = startRoad(), heading = Math.atan2(road.tx, road.ty);
   const fx = road.tx, fz = -road.ty, ax = Math.cos(heading), az = Math.sin(heading);
   const at = (along, across) => ({ x: road.x + fx * along + ax * across, z: -road.y + fz * along + az * across });
   const wall = (along0, along1, across0, across1) => {
@@ -134,7 +140,8 @@ test('every car knocks over a tree and a bus shelter, and the heavy ones plow on
   const shelter = near.filter(c => c.prop?.pieces[0].kind === 'shelter').map(c => ({ c, clear: clear(c) }))
     .sort((a, b) => b.clear - a.clear || Math.hypot(a.c.x - piece.u, -a.c.z - piece.s) - Math.hypot(b.c.x - piece.u, -b.c.z - piece.s))[0]?.c;
   try {
-    for (const [target, kind, city] of [[nearest('tree'), 'tree', world()], [shelter, 'shelter', { scene, world: there }]]) {
+    // (clear for as long a run as the bus is staged back: the truck started with its tail in the tree behind on seed 7)
+    for (const [target, kind, city] of [[nearest('tree', undefined, 3, 20), 'tree', world()], [shelter, 'shelter', { scene, world: there }]]) {
       assert.ok(target, `a ${kind} to drive into`);
       for (const [id, heavy] of [['rig', true], ['bus', true], ['monster', true], ['taxi', false], ['buggy', false], ['taxiFormula', false]]) {
         const { props, car, before, after } = drive(target, id, 18, 3, false, city);
@@ -205,8 +212,8 @@ test('a post landed on its lamp\'s arm rolls straight off it and lies still, not
 test('a bin rolled over a curb comes to rest on the pavement, not sunk into it', () => {
   // (seed 3499445261: each point kept the ground it had looked up 30 cm
   // back, the road's, and the bin lay 12 cm into the pavement)
-  const start = journeyStart(), road = roadAt(start.s, start.u, 40), nx = road.ty, ny = -road.tx;
-  // (out from the middle of the street, square to it, to its curb)
+  const road = startRoad(), nx = road.ty, ny = -road.tx;
+  // (out from the middle of the street, or of its lane past a median, square to it, to its curb)
   let side = 0, reach = 0;
   for (const k of [1, -1]) {
     let t = 0;
@@ -218,10 +225,13 @@ test('a bin rolled over a curb comes to rest on the pavement, not sunk into it',
   for (const [back, speed] of [[.3, .8], [.25, 1.2], [.2, .6], [.15, 1]]) {
     const props = new LooseProps(new THREE.Scene(), new THREE.MeshBasicMaterial());
     const at = new THREE.Vector3(kerb.x - nx * side * back, ROAD_LEVEL + .35, -(kerb.y - ny * side * back));
-    const body = props.add({ kind: 'bin', geometry: cityAssets.bin }, new THREE.Matrix4().compose(at, new THREE.Quaternion().setFromEuler(new THREE.Euler(0, 0, Math.PI / 2)), new THREE.Vector3(1, 1, 1)));
+    // (on its side along the street, so it rolls: end on, it butted the curb whichever way the street ran)
+    const lying = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), new THREE.Vector3(road.tx, 0, -road.ty).normalize());
+    const body = props.add({ kind: 'bin', geometry: cityAssets.bin }, new THREE.Matrix4().compose(at, lying, new THREE.Vector3(1, 1, 1)));
     try {
       body.v.set(nx * side * speed, 0, -ny * side * speed);
-      for (let i = 0; i < 120 * 6 && !body.asleep; i++) props.step(body, 1 / 120, null);
+      // (still by itself, well before the 12 s after which anything is put to sleep: rocking against the curb it can take 6.2 s)
+      for (let i = 0; i < 120 * 10 && !body.asleep; i++) props.step(body, 1 / 120, null);
       assert.ok(body.asleep && aboveGround(body), `rolled from ${back} m short of the curb at ${speed} m/s: ${body.asleep ? 'asleep' : 'awake'}, ${aboveGround(body) ? 'on' : 'in'} the ground`);
     } finally { props.dispose(); }
   }
@@ -450,7 +460,8 @@ test('a post knocked over is pushed by the car that hit it, head on or glancing:
 
 test('a post knocked loose starts exactly where it stood, and its foot never jumps: it moves no faster than the car pushes it', () => {
   // (its foot was once kicked clear of the car at the knock: a meter's jump)
-  const lamp = nearest('lamp', undefined, 12), stood = new THREE.Vector3().setFromMatrixPosition(lamp.prop.matrix(new THREE.Matrix4()));
+  // (the truck starts 14 m back, its own length and all)
+  const lamp = nearest('lamp', undefined, 12, 14), stood = new THREE.Vector3().setFromMatrixPosition(lamp.prop.matrix(new THREE.Matrix4()));
   const foot = body => body.p.clone().sub(body.shape.com.clone().applyQuaternion(body.q));
   for (const headOn of [true, false]) {
     let last = null, fastest = 0;
@@ -470,7 +481,7 @@ test('a post knocked loose starts exactly where it stood, and its foot never jum
 });
 
 test('loose pieces meet each other: dropped on a bench, a bin and a person come to rest on it, not in it', () => {
-  const props = new LooseProps(new THREE.Scene(), new THREE.MeshBasicMaterial()), start = journeyStart(), road = roadAt(start.s, start.u, 40);
+  const props = new LooseProps(new THREE.Scene(), new THREE.MeshBasicMaterial()), road = startRoad();
   try {
     const at = up => new THREE.Matrix4().makeTranslation(road.x, ROAD_LEVEL + up, -road.y);
     const bench = props.add({ kind: 'bench', geometry: cityAssets.bench }, at(0));
@@ -491,7 +502,7 @@ test('loose pieces meet each other: dropped on a bench, a bin and a person come 
 });
 
 test('pieces that stood tangled, as a lamp in a tree\'s crown, are left to come apart rather than thrown apart', () => {
-  const props = new LooseProps(new THREE.Scene(), new THREE.MeshBasicMaterial()), start = journeyStart(), road = roadAt(start.s, start.u, 40);
+  const props = new LooseProps(new THREE.Scene(), new THREE.MeshBasicMaterial()), road = startRoad();
   try {
     const tree = props.add({ kind: 'tree', geometry: looseTree(0, '#63924d') }, new THREE.Matrix4().makeTranslation(road.x, ROAD_LEVEL, -road.y));
     const lamp = props.add({ kind: 'lamp', geometry: cityAssets.lamp }, new THREE.Matrix4().makeTranslation(road.x + .5, ROAD_LEVEL, -road.y));

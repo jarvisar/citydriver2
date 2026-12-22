@@ -8,6 +8,8 @@ import { discoverySignFor, signCore } from './city-signs.js';
 import { round, clock } from './city-detail-assets.js';
 import { Parts } from './city-assets.js';
 import { roofWedge, vaultGeometry, vaultRibs } from './city-roofs.js';
+import { rooftopSolid } from './city-roof-forms.js';
+import { circle, gabled } from './city-shapes.js';
 import { basinRim, basinWater } from './city-public-space-geometry.js';
 import { balancingBeam, standingBeam, STANDING_BEAM } from './city-sculptures.js';
 import { grassArea } from './city-grass.js';
@@ -18,8 +20,9 @@ import { BED_COLOURS } from './city-parks.js';
 import { nightLit } from './city-glass.js';
 import { planGrounds, buildGrounds } from './landmark-grounds.js';
 import { basketballHoop, tennisNet, flagpole, basketball, BASKETBALL } from './venue-props.js';
+import { TALL_LANDMARKS } from './tall-landmarks.js';
 import { parkedSpec } from '../special-models.js';
-import { intersection, region, solids, union } from '../mapgen/booleans.js';
+import { difference, intersection, region, solids, union } from '../mapgen/booleans.js';
 import { offsetPolygon, calcPolygonArea, insidePolygon, distanceToPolyline } from '../mapgen/polygon-util.js';
 
 // The places a passenger asks for stand out from the street they are on: a
@@ -86,7 +89,7 @@ export function buildLandmark(c, lot, place) { return through(buildLandmarkSteps
 export function* buildLandmarkSteps(c, lot, place) {
   const site = place.footprint ?? venueFootprint(landmarkSite(lot), place.type);
   if (!site) return false;
-  const random = seededRandom((lot.seed ^ 0x51ed) >>> 0), kind = KIND[place.type] ?? 'hall';
+  const random = seededRandom((lot.seed ^ 0x51ed) >>> 0), tall = TALL_LANDMARKS[place.type], kind = tall ? 'tall' : KIND[place.type] ?? 'hall';
   const { width: W, depth: D, tx, ty, nx, ny, setback } = site;
   const cx = site.centre.x - c.east, cs = site.centre.y - c.start;
   // A point in the site's own axes: along the street, into the lot
@@ -105,7 +108,46 @@ export function* buildLandmarkSteps(c, lot, place) {
   const sign = discoverySignFor(place.type, place.variant);
   // The building's record, collision and the venue's name across its front
   const record = height => c.features.buildings.push({ x: c.east + cx, s: c.start + cs, area: W * D, height, type: `landmark-${place.type}`, floors: Math.round(height / 3.6), roofType: 'flat', wall });
-  const solidBody = (ring, top) => footprintSolids(c, ring, top);
+  const solidBody = (ring, top, under) => footprintSolids(c, ring, top, under);
+  // What a flat roof has up on it, at every distance: a lift house, a unit or
+  // two of plant, and roof lights down the middle where they are wanted. `y`
+  // the roof's top, w by d the roof, its middle `into` the site
+  const onRoof = (y, w, d, into = 0, lights = 0, aside = 0) => {
+    const deck = y + .18, thing = (u, v, wide, deep, high, colour, lid) => {
+      const ring = localRing(wide, deep, into + v, u);
+      bodies.prism(ring, deck - .02, deck + high, colour); bodies.polygon(ring, deck + high, lid);
+      if (!c.distant) rooftopSolid(c, ring, deck + high, y);
+    };
+    const wide = Math.min(4.4, w * .22), deep = Math.min(3.4, d * .3);
+    thing(-w * .32, d * .26, wide, deep, 2.9, wall, TRIM);
+    // (its lid stands out over a door)
+    if (!c.distant) {
+      const lid = localRing(wide + .4, deep + .4, into + d * .26, -w * .32);
+      bodies.prism(lid, deck + 2.84, deck + 3.06, TRIM); bodies.polygon(lid, deck + 3.06, TRIM); bodies.polygon(lid, deck + 2.84, TRIM, null, false);
+      box(-w * .32, deck + 1.1, into + d * .26 - deep / 2 - .03, 1.2, 2.2, .08, '#c9c1b0'); box(-w * .32, deck + 1.05, into + d * .26 - deep / 2 - .06, .95, 2.05, .08, '#4a5456');
+    }
+    for (const u of w > 22 ? [w * .3, w * .3 - 4] : [w * .3]) {
+      thing(u, d * .3, 2.8, 1.9, 1.5, '#919b9b', '#58656d');
+      if (!c.distant) for (const s of [-.66, .66]) { const p = at(u + s, into + d * .3); round(c, p.x, deck + 1.56, p.s, 1.06, .12, 1.06, '#2f383c'); }
+    }
+    for (let k = 0; k < lights; k++) {
+      const ring = localRing(3.4, 1.9, into - d * .12, aside + (k - (lights - 1) / 2) * 5.2);
+      bodies.prism(ring, deck - .02, deck + .5, '#cfcaba'); gabled(bodies, ring, deck + .5, .75, '#8fb3b8', '#8fb3b8');
+      if (!c.distant) rooftopSolid(c, ring, deck + .9, y);
+    }
+  };
+  // A helipad, raised a step off the roof: its ring and its H are let into
+  // the deck and not laid over it, so nothing flickers from high up
+  const helipad = (y, u, v, r) => {
+    const m = at(u, v), rim = k => circle(m.x, m.s, r * k, 20), pad = '#66757b', white = '#eeebdf', top = y + .75;
+    const H = [[-.3, -.42], [-.14, -.42], [-.14, -.08], [.14, -.08], [.14, -.42], [.3, -.42], [.3, .42], [.14, .42], [.14, .08], [-.14, .08], [-.14, .42], [-.3, .42]].map(([a, b]) => { const p = at(u + a * r, v + b * r); return { x: p.x, y: p.s }; });
+    bodies.prism(rim(1), y + .16, top, '#aeb4ac');
+    bodies.polygon(rim(1), top, pad, null, true, [rim(.88)]); bodies.polygon(rim(.88), top, white, null, true, [rim(.76)]);
+    bodies.polygon(rim(.76), top, pad, null, true, [H]); bodies.polygon(H, top, white);
+    if (c.distant) return;
+    footprintSolids(c, rim(1), top);
+    for (let k = 0; k < 8; k++) { const a = (k + .5) * Math.PI / 4; box(u + Math.cos(a) * r * .95, top + .06, v + Math.sin(a) * r * .95, .24, .14, .24, '#ffe3a0', 'lit'); }
+  };
   // A collider w by d at (u, v) in the site's axes; with a `top`, a step or
   // a ledge someone on foot can climb onto
   const block = (u, v, w, d, top) => {
@@ -188,11 +230,18 @@ export function* buildLandmarkSteps(c, lot, place) {
     if (w > 1.6) box(u, G + level + h / 2, wall - .3, .1, h, .08, TRIM);
     if (!c.distant) for (const side of w > 1.6 ? [-1, 1] : [1]) box(u + side * (w > 1.6 ? .18 : w * .32), G + level + 1.25, wall - .36, .06, .42, .08, '#cfb88a');
   };
+  // A lamp on a mast or in a lantern, glowing its own color after dark from
+  // every side and at every distance (a pair of panes is what CityLights reads)
+  const beacon = (u, y, v, size = .5, tint = '#ff5a3c') => {
+    if (!c.distant) { box(u, y, v, size, size, size, tint, 'lit'); return; }
+    const p = at(u, v);
+    for (const yaw of [facing, facing + Math.PI]) c.item('distant-lit', frontGlazing, c.materials.lit, [p.x, y, -p.s], [size, size, 1], tint, yaw);
+  };
   const civic = kind === 'hall' || place.type === 'station';
   // Loading bays need an apron across all their doors, not a narrow footpath
   // leaving the outer bays opening onto grass.
   const service = place.type === 'depot' || place.type === 'firehouse';
-  const court = Math.min(W + 2, service ? W + 1 : civic ? Math.max(14, W * .7) : Math.max(8, W * .5));
+  const court = tall?.court ? Math.min(W + 2, tall.court(W, D)) : Math.min(W + 2, service ? W + 1 : civic ? Math.max(14, W * .7) : Math.max(8, W * .5));
   const lotLocal = lot.polygon.map(p => ({ x: p.x - c.east, y: p.y - c.start }));
   // A hall under a portico has its name on a stone plinth on the lawn to one
   // side of its forecourt, facing the street where the flower bed on that side
@@ -224,6 +273,8 @@ export function* buildLandmarkSteps(c, lot, place) {
   // (a civic hall's beds either side of its forecourt, drawn below with its flags)
   const beds = civic && setback >= 5 ? [-1, 1].filter(side => onLot(side * (court / 2 + 2), front - setback / 2) && plinthAt?.side !== side) : [];
   const taken = beds.map(side => ({ u: side * (court / 2 + 2), v: front - setback / 2, w: 2.2, d: Math.min(setback - 1.5, 9) }));
+  // (and what a tall landmark lays out on its grounds itself, trees and all kept off it)
+  if (tall?.held) taken.push(...tall.held({ place, site, W, D, front, setback, court, variant: place.variant, onLot }));
   // What stands over or before the front, which the grounds' pieces keep off
   // (a poster column stood under a club's marquee, its finial in the canopy):
   // a marquee's canopy and the hospital's (`over` the clearance under them,
@@ -235,6 +286,7 @@ export function* buildLandmarkSteps(c, lot, place) {
   if (kind === 'marquee') keep.push({ u: 0, v: front - 2, w: Math.min(W * .8, 18), d: 4, over: 3.7 });
   if (place.type === 'hospital') keep.push({ u: 0, v: front - 2.1, w: shelter, d: 4.2, over: 3.6 }, { u: 3 + ambulance.length / 2, v: front - .9 - ambulance.width / 2, w: ambulance.length, d: ambulance.width });
   if (stepsWide) keep.push({ u: 0, v: front - 2.9, w: stepsWide, d: 5.8, steps: true });
+  if (tall?.keep) keep.push(...tall.keep({ W, D, front, setback, court, variant: place.variant }));
   // A civic hall's flags either side of the way in, near the street; where a
   // portico's steps reach that far, beside them or else before them (none
   // where neither leaves room by a bed or the name's plinth)
@@ -246,7 +298,7 @@ export function* buildLandmarkSteps(c, lot, place) {
     return spot && { side, u: side * spot[0], v: spot[1], w: .7, d: .7 };
   }).filter(Boolean);
   keep.push(...flags);
-  const layout = { c, at, box, localRing, onLot, type: place.type, variant: place.variant, W, D, setback, front, court, plinth: plinthAt, doors, along, facing, taken, keep, paved: Boolean(site.paved) };
+  const layout = { c, at, box, localRing, onLot, type: place.type, variant: place.variant, W, D, setback, front, court, plinth: plinthAt, doors, along, facing, taken, keep, paved: Boolean(site.paved), programme: tall?.grounds };
   const plan = planGrounds(layout);
   yield;
   // The grounds: the site laid to lawn (or paved, for a works, a station or a
@@ -255,11 +307,6 @@ export function* buildLandmarkSteps(c, lot, place) {
   // lawn, clear of both, the name's plinth and whatever the grounds hold; and
   // for a civic hall flower beds either side of the forecourt and its flags
   const grounds = function* () {
-    if (plan.cover) c.polygon(lotLocal.map(p => [p.x, p.y]), G + .05, .06, plan.cover);
-    else {
-      c.polygon(lotLocal.map(p => [p.x, p.y]), G + .05, .06, LAWN);
-      grassArea(c, lotLocal.map(p => [p.x, p.y]), LAWN, G + .08);
-    }
     // Rectangle fitting can put the site well behind an irregular street
     // edge. Reach the actual lot boundary, not just its nominal setback;
     // clipping below keeps the forecourt wholly within the grounds.
@@ -276,6 +323,12 @@ export function* buildLandmarkSteps(c, lot, place) {
     const paving = intersection(region(union(solids([apron, around.map(p => ({ x: p.x, y: p.s }))]))), solids([lotLocal]));
     // (its ten-centimeter edge at the pavement is closed as every thin slab's is, see addSurfacePolygon)
     for (const piece of paving) c.polygon(piece.outer.map(p => [p.x, p.y]), G + .07, .06, PAVING);
+    // (the ground stops just under its edge: two centimeters below the whole
+    // of it, it came through in specks seen from high up)
+    const under = paving.map(piece => offsetPolygon(piece.outer, -.08)).filter(ring => ring.length >= 3), ground = under.length ? difference([lotLocal], solids(under)) : [];
+    if (ground.some(piece => piece.holes.length)) ground.length = 0;
+    for (const ring of ground.length ? ground.map(piece => piece.outer) : [lotLocal]) c.polygon(ring.map(p => [p.x, p.y]), G + .05, .06, plan.cover || LAWN);
+    if (!plan.cover) grassArea(c, lotLocal.map(p => [p.x, p.y]), LAWN, G + .08);
     yield;
     // Where a tree may stand: on the lawn, clear of the lot's edge, the
     // building and the forecourt
@@ -293,13 +346,13 @@ export function* buildLandmarkSteps(c, lot, place) {
     };
     const trees = [];
     // (on paving, each in a pit of soil)
-    const pit = (p, size = 1.5) => c.polygon([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [p.x + (tx * a + nx * b) * size / 2, p.y + (ty * a + ny * b) * size / 2]), G + .065, .03, '#5b4a3a');
+    const pit = (p, size = 1.5) => c.polygon([[-1, -1], [1, -1], [1, 1], [-1, 1]].map(([a, b]) => [p.x + (tx * a + nx * b) * size / 2, p.y + (ty * a + ny * b) * size / 2]), G + .075, .05, '#5b4a3a');
     const plant = (p, scale) => {
       if (trees.some(q => Math.hypot(q.x - p.x, q.y - p.y) < 6.5)) return;
       trees.push(p);
-      if (c.distant) return;
+      // (at every distance: without them a landmark's grounds were a bare lawn from the air, and its trees came up all at once)
       c.tree(p.x, p.y, scale);
-      if (plan.cover) pit(p);
+      if (plan.cover && !c.distant) pit(p);
     };
     const inward = offsetPolygon(lotLocal, -3.4);
     if (inward.length >= 3) {
@@ -326,8 +379,8 @@ export function* buildLandmarkSteps(c, lot, place) {
     }
     yield;
     buildGrounds(layout, plan);
-    // The skyline plants no trees but makes the same draws, so what is drawn
-    // next (a tower's floors) matches the detailed building
+    // (the beds and hedges are only built close to, and draw nothing at random,
+    // so what is drawn next, a tower's floors, is the same at both levels)
     if (c.distant) return;
     if (civic && setback >= 5) {
       for (const side of [-1, 1]) {
@@ -431,6 +484,13 @@ export function* buildLandmarkSteps(c, lot, place) {
   };
   yield* grounds();
   yield;
+  // (a tall landmark is built by its own module, from the same pieces: see tall-landmarks.js)
+  if (tall) {
+    yield* tall.build({ c, place, site, variant: place.variant, W, D, front, setback, court, random, colour, tx, ty, nx, ny, along, facing, sign, bodies, at, localRing, box, block, loose, onLot,
+      solidBody, record, keepClear, nameBoard, plinthSign, windows, entrance, glow, beacon, clockTower, domeOn });
+    yield* drawWindows();
+    return true;
+  }
   let top = G;
   if (kind === 'hall') {
     const H = place.type === 'cityhall' ? 15 : place.type === 'hospital' ? 16 : 12.5, body = localRing(W, D);
@@ -463,6 +523,9 @@ export function* buildLandmarkSteps(c, lot, place) {
       keepClear(front, 2.5, G + H - 5.7, G + H - .7);
       // (the name above the canopy, clear of it from across the street)
       nameBoard(G + 5.8, G + 9.4, W * .6);
+      const pad = Math.min(9, D * .32, W * .22);
+      helipad(G + H, W * .5 - pad - 3, -D * .5 + pad + 3, pad);
+      onRoof(G + H, W, D, 0, W > 38 ? 3 : 2, -W * .24);
     } else if (place.type === 'bathhouse') {
       // A terracotta vault over the pools
       // (its gable terracotta to the street too: glazed, it read from the road as a dark hump)
@@ -522,11 +585,12 @@ export function* buildLandmarkSteps(c, lot, place) {
         for (const side of [-1, 1]) { const p = at(side * .42, v - .1); c.box(p.x, y + .2, p.s, .98, .07, .04, '#9c3a31', 'solid', along, side * .6); }
       }
     }
-    top = G + H + 12;
+    // (the hospital's roof is flat, with a helipad to come down on)
+    top = G + H + (place.type === 'hospital' ? 0 : 12);
   } else if (kind === 'tower') {
-    // (a tower in Midtown; anywhere else, a few floors over its podium, not
-    // 50 or 60 meters over houses of two or three)
-    const tall = cityStyleDistrict(place.s, place.u) === 'Midtown', draw = random();
+    // (a tower in the middle of town; anywhere else, a few floors over its
+    // podium, not 50 or 60 meters over houses of two or three)
+    const tall = ['Downtown', 'Midtown'].includes(cityStyleDistrict(place.s, place.u)), draw = random();
     const podium = localRing(W, D), H1 = 9, floors = tall ? 11 + Math.floor(draw * 6) : 3 + Math.floor(draw * 3), tower = localRing(W - 6, D - 6, 1.5), H2 = H1 + floors * 3.6;
     bodies.prism(podium, G, G + H1, wall);
     cornice(bodies, podium, G + H1, TRIM, '#8a9189', wall, .8, []);
@@ -626,6 +690,7 @@ export function* buildLandmarkSteps(c, lot, place) {
       }
     }
     for (const side of [-1, 1]) entrance(side * 1.65, front, 2.6, 3.2);
+    onRoof(G + H, W, D, 0, music ? Math.min(3, Math.floor(W / 7)) : 0);
     top = G + H;
   } else if (kind === 'observatory') {
     const H = 6, body = localRing(W, D, D * .1), radius = Math.min(W, D) * .3;
@@ -648,6 +713,7 @@ export function* buildLandmarkSteps(c, lot, place) {
     bodies.prism(house, G, G + H, '#e7dcc4');
     cornice(bodies, house, G + H, TRIM, '#8d9a92', '#e7dcc4', .6, []);
     windows(house, G + .6, 1);
+    onRoof(G + H, W, depth, D / 2 - depth / 2, Math.min(5, Math.floor(W / 7)));
     const length = D - depth - 2, middle = -depth / 2 - .5, count = Math.max(1, Math.floor((W - 2) / 15)), unit = (W - 2) / count;
     const flat = (w, d, into, u, y, height, tint) => c.polygon(localRing(w, d, into, u).map(p => [p.x, p.y]), y, height, tint);
     flat(W - 2, length, middle, 0, G + .09, .06, '#b76a4f');

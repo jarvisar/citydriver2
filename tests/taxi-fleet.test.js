@@ -153,14 +153,15 @@ test('completed fares bank exactly once and survive restart, abandonment, expiry
   run.start(player); Object.assign(player, solo()); run.update(.5, player);
   assert.equal(run.status, 'driving'); assert.equal(run.fleet.balance, 0);
   Object.assign(player, { s: run.target.s, u: run.target.u }); run.update(.5, player);
-  const paid = run.cash; assert.ok(paid > 0);
-  assert.equal(run.fleet.balance, paid); assert.equal(new TaxiRun(disk).fleet.balance, paid);
-  run.update(.5, player); assert.equal(run.fleet.balance, paid);
-  run.finish(); run.finish(); assert.equal(run.fleet.balance, paid);
-  run.start(player); assert.equal(run.cash, 0); assert.equal(run.fleet.balance, paid);
+  // (a goal the one fare completes banks its bonus too: a long ride on seed 1)
+  const paid = run.cash, banked = paid + run.goalCash; assert.ok(paid > 0);
+  assert.equal(run.fleet.balance, banked); assert.equal(new TaxiRun(disk).fleet.balance, banked);
+  run.update(.5, player); assert.equal(run.fleet.balance, banked);
+  run.finish(); run.finish(); assert.equal(run.fleet.balance, banked);
+  run.start(player); assert.equal(run.cash, 0); assert.equal(run.fleet.balance, banked);
   Object.assign(player, solo()); run.update(.5, player);
-  run.fareLeft = .01; run.update(.02, player); assert.equal(run.fleet.balance, paid);
-  run.stop(); assert.equal(run.fleet.balance, paid);
+  run.fareLeft = .01; run.update(.02, player); assert.equal(run.fleet.balance, banked + run.goalCash);
+  run.stop(); assert.equal(run.fleet.balance, banked + run.goalCash);
   assert.equal(new TaxiRun(disk).best, paid);
 });
 

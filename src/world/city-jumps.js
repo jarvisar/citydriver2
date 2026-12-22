@@ -1,4 +1,4 @@
-import { CITY, cityStyleDistrict } from './city.js';
+import { CITY, PolygonIndex, cityStyleDistrict } from './city.js';
 import { ROAD_LEVEL, PAVEMENT_LEVEL, waterAt, surfaceAt } from './city-route.js';
 import { navGraph } from './nav-graph.js';
 import { randomAt } from './route.js';
@@ -57,26 +57,21 @@ let planned = null;
 // `rows`, the bays past a loading ramp where a car is always parked
 export function cityJumps() {
   if (planned) return planned;
-  const nav = navGraph(), sites = [], zones = [], rows = [], used = new Set();
-  const outlined = outline => ({ outline, bounds: polygonBounds(outline) });
+  const nav = navGraph(), sites = [], zones = new PolygonIndex(), rows = new PolygonIndex(), used = new Set();
   for (const site of [...loadingRamps(nav, used), ...riverJumps(nav, used), ...mounds()]) {
     sites.push(site);
-    for (const outline of site.keep) zones.push(outlined(outline));
-    if (site.cars) rows.push(outlined(site.cars));
+    for (const outline of site.keep) zones.add(outline, true);
+    if (site.cars) rows.add(site.cars, true);
   }
   sites.forEach((site, index) => { site.id = index; });
   planned = { sites, zones, rows };
   return planned;
 }
-const within = (list, u, s) => {
-  const p = { x: u, y: s };
-  return list.some(({ outline, bounds }) => u >= bounds.minX && u <= bounds.maxX && s >= bounds.minY && s <= bounds.maxY && insidePolygon(p, outline));
-};
 // Whether (u, s) is in a jump's zone, where nothing else stands
-export const inJumpZone = (u, s) => within(cityJumps().zones, u, s);
+export const inJumpZone = (u, s) => cityJumps().zones.find(u, s) !== null;
 // Whether a parking bay at (u, s) is one of the row past a loading ramp,
 // where a car is always parked: the cars the ramp is there to jump
-export const inJumpRow = (u, s) => within(cityJumps().rows, u, s);
+export const inJumpRow = (u, s) => cityJumps().rows.find(u, s) !== null;
 
 // A rectangle `length` along (ju, js) from (u, s) and `width` across it, as
 // map points ({ x: u, y: s }), and grown by `margin` all round
@@ -146,7 +141,7 @@ function loadingRamps(nav, used) {
       for (let t = -23; t <= landing + 2 && free; t += 3) free = clear(at(t));
       for (let t = -RUN_IN; t <= reach && free; t += 7) free = !waterAt(at(t).y, at(t).x);
       if (!free || !straight(nav, edge, lo, hi)) continue;
-      candidates.push({ edge, u, s, ju, js, land, district, score: randomAt(edge.id * 131 + Math.round(a), side > 0 ? 7501 : 7502, CITY.seed) });
+      candidates.push({ edge, a, side, u, s, ju, js, land, district, score: randomAt(edge.id * 131 + Math.round(a), side > 0 ? 7501 : 7502, CITY.seed) });
     }
   }
   const chosen = [], per = new Map();
@@ -155,12 +150,23 @@ function loadingRamps(nav, used) {
     chosen.push(c); per.set(c.district, (per.get(c.district) ?? 0) + 1);
   }
   const wide = LOADING.width + .2;
-  return chosen.map(({ edge, u, s, ju, js, land }) => ({
+  // (the landing's bays kept clear along the curb as it runs: a street straight
+  // within 3 degrees still drifts a meter and a half off a line over 100 m,
+  // and a parked car stood in the landing on seed 7)
+  const landingBays = (edge, a, side, land) => {
+    const across = edge.profile.halfWidth - LOADING.width / 2, pieces = [];
+    for (let t = landing; t < landing + land - 1e-6; t += 10) {
+      const p = nav.pose(edge, a + side * t, 1, 0);
+      pieces.push(strip(p.u + p.ty * side * across, p.s - p.tx * side * across, p.tx * side, p.ty * side, Math.min(10.5, landing + land - t), wide));
+    }
+    return pieces;
+  };
+  return chosen.map(({ edge, a, side, u, s, ju, js, land }) => ({
     kind: 'loading', name: 'Loading ramp', where: whereabouts(u, s, used), u, s, heading: Math.atan2(ju, js), edge,
     outline: strip(u, s, ju, js, length, LOADING.width), shape: rampShape(u, s, ju, js, LOADING, ROAD_LEVEL), top: ROAD_LEVEL + LOADING.rise,
     // (how far along from its foot the bays behind it are clear, and its row of cars stands)
     size: LOADING, runIn: RUN_IN, row: [row, landing], land,
-    keep: [strip(u - ju * RUN_IN, s - js * RUN_IN, ju, js, RUN_IN + row, wide), strip(u + ju * landing, s + js * landing, ju, js, land, wide)],
+    keep: [strip(u - ju * RUN_IN, s - js * RUN_IN, ju, js, RUN_IN + row, wide), ...landingBays(edge, a, side, land)],
     cars: strip(u + ju * row, s + js * row, ju, js, CARS * BAY, wide),
     // (how far from where it left the ramp, and not down on a roof: over the
     // cars, then what the starter car reaches flat out, then what takes a

@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { clamp } from './world/route.js';
 import { cityWalker, createWalkerMaterial, setWalkerAppearance, setWalkerTurn, walkerDepthMaterial, walkerPose } from './world/city-walkers.js';
 import { stableShadowDepth } from './world/shadow-depth.js';
-import { roofAt, roofSurface } from './collision.js';
+import { lidOver, passesUnder, roofAt, roofSurface } from './collision.js';
 import { propTop } from './loose-props.js';
 import { SEA_REACH } from './helicopter.js';
 
@@ -44,6 +44,8 @@ export const WALKER_SPEC = { name: 'walker', width: .64, length: .64, radius: .3
 //   LIE, GET_UP     seconds lying still once they come to rest, and getting up
 const JOG = 4.4, SPRINT = 7.4, GRIP = 24, AIR = 5, TURN = 12;
 const STEP = .45, KNOCK = 4, LIE = 1.1, GET_UP = .7;
+// How far under a wall over an archway they need to pass (see passesUnder)
+const HEAD = 1.9;
 // More than AIRBORNE m over the street (on a roof, falling or under a
 // parachute), the traffic and what stands in the street take no notice of them
 const AIRBORNE = 2.5;
@@ -346,6 +348,11 @@ export class Walker {
         if (this.burning) this.vy = Math.min(this.vy + THRUST * dt, Math.max(this.vy, CLIMB * clamp((CEILING - (this.y - v.route.height(v.s, v.u))) / 12, 0, 1)));
         if (this.jetting) this.vy = Math.max(this.vy, -DIVE);
         this.y += this.vy * dt;
+        // (up against an arch or the floor of a gallery, their head stops them)
+        if (this.vy > 0 && v.scenery) {
+          const p = v.route.position(v.s, v.u, 0), lid = lidOver(v.scenery.values(), { x: p.x, z: p.z, radius: v.spec.radius }, fromY + HEAD);
+          if (this.y + HEAD > lid) { this.y = Math.max(fromY, lid - HEAD - .001); this.vy = 0; }
+        }
       }
       const under = this.floorAt(v.s, v.u, fromY + STEP);
       if (this.y <= under) { landed = Math.max(.5, -this.vy); this.y = under; this.vy = 0; this.grounded = true; }
@@ -444,7 +451,7 @@ export class Walker {
   // whose roof they stand on, or are above, furniture they are over, and
   // anything else once well off the street (see AIRBORNE)
   passes(solid) {
-    if (solid.top !== undefined) return this.y >= roofSurface(solid, this.vehicle.groundedPosition) - STEP;
+    if (solid.top !== undefined) return this.y >= roofSurface(solid, this.vehicle.groundedPosition) - STEP || passesUnder(solid, this.y + HEAD);
     // (furniture only once off their feet or up high: a jump clears a bin)
     if (solid.prop) return (!this.grounded || this.vehicle.airborne) && this.y >= propTop(solid);
     return this.vehicle.airborne;

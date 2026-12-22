@@ -97,9 +97,12 @@ function surfacesAt(x, z) {
 test('no two surfaces of different looks share a plane, so nothing z-fights', () => {
   const fights = new Map();
   for (const chunk of chunks) for (let x = chunk.east + .13; x < chunk.east + CITY_CELL; x += .5) for (let s = chunk.start + .17; s < chunk.start + CITY_CELL; s += .5) {
-    const [top, ...under] = surfacesAt(x, -s);
-    const rival = top && under.find(other => top.y - other.y < .004 && other.look !== top.look);
-    if (rival) fights.set(`${top.source}/${top.look} ~ ${rival.source}/${rival.look}`, [+x.toFixed(1), +s.toFixed(1), +(top.y - ROAD_LEVEL).toFixed(3)]);
+    const rivals = (x, s) => { const [top, ...under] = surfacesAt(x, -s), rival = top && under.find(other => top.y - other.y < .004 && other.look !== top.look); return rival ? [top, rival] : null; };
+    const found = rivals(x, s);
+    if (!found) continue;
+    // (and a few millimeters to one side too: a point can fall on the very edge two of them share)
+    const [top, rival] = found;
+    if ([[.004, 0], [-.004, 0], [0, .004], [0, -.004]].some(([dx, ds]) => rivals(x + dx, s + ds))) fights.set(`${top.source}/${top.look} ~ ${rival.source}/${rival.look}`, [+x.toFixed(1), +s.toFixed(1), +(top.y - ROAD_LEVEL).toFixed(3)]);
   }
   assert.deepEqual([...fights], [], 'coplanar faces of different looks (where)');
 });
@@ -115,8 +118,9 @@ test('a curb, a coping or a wall never stands up on its own in the road', () => 
       // (only where the ground either side was built: a street's curb runs on
       // past the chunks looked at, and beside it there a block's paving isn't)
       if (!chunks.some(c => x >= c.east + .1 && x < c.east + CITY_CELL - .1 && -z >= c.start + .1 && -z < c.start + CITY_CELL - .1)) continue;
-      const front = surfacesAt(x + n.x * .06, z + n.z * .06)[0], back = surfacesAt(x - n.x * .06, z - n.z * .06)[0];
-      if (front && back && front.y < top - .012 && back.y < top - .012) { fins.push([t.source, t.look, +x.toFixed(1), +(-z).toFixed(1)]); break; }
+      const front = surfacesAt(x + n.x * .06, z + n.z * .06)[0], [back, ...close] = [.06, .02, .005].map(d => surfacesAt(x - n.x * d, z - n.z * d)[0]);
+      // (nor one round the last few centimeters of a floor's pointed corner)
+      if (front && back && front.y < top - .012 && back.y < top - .012 && !close.some(each => each?.y > top - .012)) { fins.push([t.source, t.look, +x.toFixed(1), +(-z).toFixed(1)]); break; }
     }
   }
   assert.deepEqual(fins, [], 'walls standing clear of the ground on both sides');

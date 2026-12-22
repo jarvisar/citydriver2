@@ -82,7 +82,8 @@ export class ShadowCache {
     gate.name = 'shadow-cache'; gate.castShadow = true; gate.matrixAutoUpdate = false;
     gate.customDepthMaterial = new THREE.MeshDepthMaterial({ colorWrite: false });
     gate.intersectsFrustum = frustum => frustum === sun.shadow.getFrustum();
-    gate.onBeforeShadow = (renderer, object, camera) => this.beforeCasters(camera);
+    gate.onBeforeShadow = (renderer, object, camera) => { this.statics.showUnseen(); this.beforeCasters(camera); };
+    this.statics.gated = true;
     this.keepFirst();
   }
   get live() { return this.enabled && !this.failed && this.roomy; }

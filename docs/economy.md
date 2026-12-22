@@ -17,7 +17,7 @@ I tried to keep each mode at about the same money per minute for the same level 
 | Taxi shift | $200-350/min | $450-550/min | $650-1,000/min |
 | Demolition | $150-300/min | $450-800/min | $850-1,150/min |
 
-The taxi numbers come from the shift sim at different driving paces (tips and goals on top). The demolition numbers come from the bot runs in [demolition](demolition.md). Free drive pays less than either, which is fine since it has no clock. A whole city's places and stars are worth about $4,000 a visit.
+The taxi numbers come from the shift sim at different driving paces (tips and goals on top). The demolition numbers come from the bot runs in [demolition](demolition.md). Free drive pays less than either, which is fine since it has no clock. A whole city's places and stars are worth about $7,000 to $8,500 a visit.
 
 ### Demolition's Cut
 

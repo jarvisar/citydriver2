@@ -12,6 +12,7 @@ import { calcPolygonArea, insidePolygon, distanceToPolyline } from '../src/mapge
 import { intersection, region } from '../src/mapgen/booleans.js';
 import { buildLandmark } from '../src/world/city-landmarks.js';
 import { cityPlaces, placeForLot } from '../src/city-exploration.js';
+import { TALL_PLACES } from '../src/world/city-places.js';
 import { cityTrees, parkedCars } from '../src/world/city-assets.js';
 import { buildHedge } from '../src/world/city-detail-assets.js';
 import { daylight } from '../src/world/city-glass.js';
@@ -81,6 +82,36 @@ test('a front round a street\'s curve, drawn in 2 m chords, has its shop or its 
       for (const g of ground) assert.ok(g.w <= g.span, 'a window wider than its chord');
     }
   }
+});
+
+test('a wall with open ground before it has windows there, and none toward the building next door', () => {
+  const world = { east: 0, start: 0 }, blocks = Map.groupBy(CITY.lots.map((_, index) => cityLot(index)), lot => lot.block);
+  let backs = 0, partly = 0;
+  for (const [block, lots] of blocks) {
+    if (block % 3) continue;
+    const plans = lots.map(lot => planLot(world, lot)), built = plans.map((b, k) => b.kind === 'building' ? b.footprint : b.kind === 'landmark' ? lots[k].polygon : null);
+    plans.forEach((b, k) => {
+      if (b.kind !== 'building') return;
+      b.footprint.forEach((a, i) => {
+        const q = b.footprint[(i + 1) % b.footprint.length], length = Math.hypot(q.x - a.x, q.y - a.y), others = built.filter((ring, j) => ring && j !== k);
+        const at = (t, out) => ({ x: a.x + (q.x - a.x) * t + (q.y - a.y) / length * out, y: a.y + (q.y - a.y) * t - (q.x - a.x) / length * out });
+        if (b.back[i]) { backs++; assert.ok(b.windows[i] && !others.some(ring => insidePolygon(at(.5, 2.5), ring)), 'a back with windows looks out'); }
+        if (b.gaps[i]) {
+          partly++;
+          assert.ok(!b.windows[i] && !b.street[i]);
+          for (const [from, to] of b.gaps[i]) {
+            assert.ok(from >= -length / 2 && to <= length / 2 + 1e-6 && to - from > 4.5);
+            for (const t of [.25, .5, .75]) assert.ok(!others.some(ring => insidePolygon(at((from + (to - from) * t) / length + .5, 2.5), ring)), 'windows over open ground only');
+          }
+        } else if (!b.windows[i] && length > 12) {
+          // (nothing left bare that is clear from end to end)
+          const open = [.1, .3, .5, .7, .9].every(t => [.9, 2, 3].every(out => ![...others, b.footprint].some(ring => insidePolygon(at(t, out), ring))));
+          assert.ok(!open, `a bare wall ${length.toFixed(0)} m long over open ground at ${a.x.toFixed(0)},${a.y.toFixed(0)}`);
+        }
+      });
+    });
+  }
+  assert.ok(backs > 60 && partly > 60, `${backs} backs, ${partly} walls partly open`);
 });
 
 test('a party wall is painted only on the band clear of the house next door, over its ground floor and under its cornice', () => {
@@ -367,7 +398,8 @@ test('median lawns stay on land while bridge separators retain their raised foot
 });
 
 test('every enclosed venue has a doorway and vehicle bays open onto a paved apron', () => {
-  for (const place of cityPlaces().filter(p => p.footprint && !['clock', 'art'].includes(p.type))) for (const distant of [false, true]) {
+  // (the ones with their doors at the foot of a tower are checked in tall-gardens.test.js)
+  for (const place of cityPlaces().filter(p => p.footprint && !['clock', 'art', 'watertower', 'windmill', 'pagoda'].includes(p.type))) for (const distant of [false, true]) {
     const boxes = [], paving = [], c = { east: 0, start: 0, distant, bodies: new Surface(), materials: { solid: {}, glass: {} }, features: { buildings: [] },
       box(x, y, s, w, h, d, colour, kind) { boxes.push({ x, y, s, w, h, d, colour, kind }); },
       polygon(points, y, depth, colour) { if (colour === '#c9bfa9') paving.push(points.map(([x, y]) => ({ x, y }))); }, polygonSolid() {},
@@ -385,6 +417,8 @@ test('every enclosed venue has a doorway and vehicle bays open onto a paved apro
       if (!insidePolygon(p, place.polygon) || distanceToPolyline(p, edge) < .01) break;
       assert.ok(paving.some(ring => insidePolygon(p, ring)), `${place.name}: the approach stops ${d.toFixed(1)} m ahead of the building, before reaching the pavement`);
     }
+    // (the tall landmarks' ways in are their own: an arch, a glass front, steps of another height. See the tests of their modules.)
+    if (TALL_PLACES[place.type]) continue;
     const front = place.type === 'sports' ? D / 2 - Math.max(7, D * .32) : -D / 2 + (place.type === 'observatory' ? D * .1 : place.type === 'garden' ? D * .15 : 0);
     if (['depot', 'firehouse'].includes(place.type)) for (const side of [-1, 1]) {
       const into = front - Math.max(2, site.setback * .6), along = side * site.width * .4;

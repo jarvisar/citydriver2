@@ -1,5 +1,5 @@
 // Seeded pseudo-random numbers. Every generator takes one of these so a seed
-// reproduces the same coastline, roads and lots on every visit.
+// reproduces the same island, roads and lots on every visit.
 export function mulberry32(seed) {
   let a = seed >>> 0;
   return function random() {
@@ -9,5 +9,3 @@ export function mulberry32(seed) {
     return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
   };
 }
-
-export const randomRange = (random, max, min = 0) => random() * (max - min) + min;

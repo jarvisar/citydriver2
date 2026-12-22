@@ -150,7 +150,7 @@ for (const seed of [4817, 42, 2024]) test(`generated city ${seed}: a closed netw
   const byBlock = new Map();
   city.lots.forEach((lot, i) => {
     assert.ok(lot.every(p => clear(p) > 2.5), 'a lot keeps its pavement');
-    assert.ok(!insidePolygon(polygonCentroid(lot), city.sea));
+    assert.ok(insidePolygon(polygonCentroid(lot), city.ring));
     if (!byBlock.has(city.lotBlocks[i])) byBlock.set(city.lotBlocks[i], 0);
     byBlock.set(city.lotBlocks[i], byBlock.get(city.lotBlocks[i]) + calcPolygonArea(lot));
   });

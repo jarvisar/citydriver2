@@ -10,15 +10,15 @@ This is the sequel to [City Driver](https://github.com/jarvisar/citydriver). The
 
 ## Features
 
-- Island city with a harbor, a river, parks, boulevards and a ring road
-- Six districts: Old town, Garden quarter, Warehouse district, Market district, Civic quarter and Midtown
+- Island city with a harbor, a river, parks, boulevards and a ring road, with a different coastline in every city
+- Seven districts, each with its own streets, roofs and yards: Downtown, Midtown, Old town, Garden quarter, Warehouse district, Market district and Civic quarter
 - Buildings shaped to fit their lots
 - Traffic that follows signals, stop signs and give-way signs
 - Traffic that changes lanes on the boulevards and avenues and drives around crashed and stopped cars
 - A bus that comes by now and then and stops at the bus shelters to let people on and off
 - Mario Kart style drifting with a drift boost that charges in three stages
 - Ramps to jump rows of parked cars, and an unfinished bridge to jump the river
-- Landmarks and shops that passengers can ask to go to
+- Landmarks and shops that passengers can ask to go to, from City Hall and the station to a windmill, a gasholder and an old town gate to drive through
 - Taxi mode with group fares, shift goals, driver ranks and cabs to buy
 - Start a shift from any street in your cab
 - One balance for every mode, spent on the garage's cars, specials and aircraft, with a test drive of each

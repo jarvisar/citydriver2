@@ -1,5 +1,5 @@
 import Vector from './vector.js';
-import { insidePolygon, calcPolygonArea, polygonBounds, dedupePolygon, signedArea, segmentIntersection, polylineLength } from './polygon-util.js';
+import { insidePolygon, calcPolygonArea, polygonBounds, dedupePolygon, signedArea, segmentIntersection, polylineLength, SURELY } from './polygon-util.js';
 import { insetPolygon } from './booleans.js';
 import { filletPolyline } from './road-network.js';
 
@@ -23,11 +23,12 @@ const v = (x, y) => new Vector(x, y);
 // Distance from p to the nearest edge of a closed polygon (or, once it is no
 // more than `least`, some distance no more than that)
 function edgeDistance(p, polygon, least = -Infinity) {
-  let best = Infinity;
+  let best = Infinity, beyond = Infinity;
   for (let i = 0, n = polygon.length; i < n && best > least; i++) {
     const a = polygon[i], b = polygon[(i + 1) % n], dx = b.x - a.x, dy = b.y - a.y, l2 = dx * dx + dy * dy || 1;
-    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2));
-    best = Math.min(best, Math.hypot(p.x - a.x - dx * t, p.y - a.y - dy * t));
+    const t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / l2)), x = p.x - a.x - dx * t, y = p.y - a.y - dy * t;
+    if (x * x + y * y > beyond) continue;
+    best = Math.min(best, Math.hypot(x, y)); beyond = best * best * SURELY;
   }
   return best;
 }

@@ -42,7 +42,7 @@ export default class PolygonFinder {
       }
       return list;
     };
-    const used = new Set(), key = (a, b) => `${a.id}:${b.id}`;
+    const used = new Set(), key = (a, b) => a.id * 0x4000000 + b.id;
     const faces = [];
     for (const node of this.nodes) {
       for (const first of node.adj) {

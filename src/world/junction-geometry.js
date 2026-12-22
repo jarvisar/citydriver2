@@ -17,7 +17,9 @@ export const CROSSWALK = 3.2;
 // junction (a staggered crossroads): traffic carries on through it without
 // stopping, and it has no crosswalk of its own.
 export const LINK = 24;
-const MAX_CLEAR = 34, LOOK = 6;
+// (the room a car waiting at one junction's line takes of the street behind
+// it, clear of the junction at the street's other end)
+const MAX_CLEAR = 34, LOOK = 6, ROOM = 8;
 
 // Unit direction of an edge leaving a node, averaged over its first few meters
 function leaving(nav, edge, node) {
@@ -49,14 +51,23 @@ export function junctionGeometry(nav) {
         const corner = Math.max(0, (other.halfWidth + arm.halfWidth * cos) / Math.sin(theta));
         clear = Math.max(clear, corner + KERB_RADIUS / Math.tan(theta / 2));
       }
-      arm.clear = Math.min(MAX_CLEAR, clear, arm.edge.length * .45);
+      arm.corners = Math.min(MAX_CLEAR, clear);
     }
-    for (const arm of arms) {
-      const other = arm.edge.a === node.id ? arm.edge.b : arm.edge.a;
-      arm.link = arm.edge.length < LINK && nav.nodes[other].edges.filter(edge => edge.kind !== 'path').length >= 3;
+    junctions.set(node.id, { node, arms, approaches: new Map(arms.map(arm => [arm.edge, arm])) });
+  }
+  // An approach is clear of its junction as far back as its corners, where
+  // its street can spare that: .45 of a street that shares itself evenly
+  // with the junction at its other end, or all that junction's own corners
+  // and a car waiting at this one's line leave. (Kept to .45 whatever the
+  // other end needed, a short street meeting a wide road at a slant had its
+  // stop line, and whoever waited at it, out in the road it met.)
+  for (const junction of junctions.values()) {
+    for (const arm of junction.arms) {
+      const far = junctions.get(arm.edge.a === junction.node.id ? arm.edge.b : arm.edge.a)?.approaches.get(arm.edge), length = arm.edge.length;
+      arm.clear = Math.min(arm.corners, Math.max(length * .45, length - (far?.corners ?? 0) - ROOM));
+      arm.link = length < LINK && Boolean(far);
     }
-    const approaches = new Map(arms.map(arm => [arm.edge, arm]));
-    junctions.set(node.id, { node, arms, approaches, radius: Math.max(...arms.map(arm => arm.clear)) });
+    junction.radius = Math.max(...junction.arms.map(arm => arm.clear));
   }
   nav.junctionGeometry = junctions;
   return junctions;

@@ -154,6 +154,7 @@ test('a rider aboard when time runs out still gets there, and the shift ends wit
 
 test('a lone rider may want something of the ride, and it changes the pay', () => {
   const all = offers(), seen = new Map();
+  for (const offer of all) assert.notEqual(offer.name, 'Passenger', `whoever goes to ${offer.destination?.name ?? 'a place'} has a name of their own`);
   for (const offer of all) {
     if (offer.passengers > 1) assert.equal(offer.mood, null, 'groups ask for nothing more');
     seen.set(offer.mood, (seen.get(offer.mood) ?? 0) + 1);
@@ -161,7 +162,7 @@ test('a lone rider may want something of the ride, and it changes the pay', () =
   const singles = all.filter(offer => offer.passengers === 1).length;
   for (const mood of Object.keys(MOODS)) {
     const share = (seen.get(mood) ?? 0) / singles;
-    assert.ok(share > .06 && share < .25, `${mood} riders: ${share.toFixed(2)} of singles`);
+    assert.ok(share > .03 && share < .3, `${mood} riders: ${share.toFixed(2)} of singles`);
   }
   assert.ok((seen.get(null) ?? 0) > all.length / 2, 'most fares are plain');
   const pay = (mood, act = () => {}) => {

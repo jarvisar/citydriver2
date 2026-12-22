@@ -17,6 +17,43 @@ export function setColor(target, value) {
   return target.copy(color);
 }
 
+// A geometry's bounding sphere, exactly as computeBoundingSphere finds it
+// (round the middle of its box, out to its furthest corner), read straight
+// from plain positions: a cell's merged and body meshes are tens of
+// thousands of corners and the streets a million, each read there through an
+// accessor or three, twice
+export function boundGeometry(geometry) {
+  const position = geometry.attributes.position, p = position?.array;
+  if (!(p instanceof Float32Array) || position.isInterleavedBufferAttribute || position.normalized || position.itemSize !== 3 || !position.count || geometry.morphAttributes.position) return geometry.computeBoundingSphere();
+  const n = position.count * 3;
+  let x0 = Infinity, y0 = Infinity, z0 = Infinity, x1 = -Infinity, y1 = -Infinity, z1 = -Infinity, most = 0;
+  for (let i = 0; i < n; i += 3) {
+    const x = p[i], y = p[i + 1], z = p[i + 2];
+    x0 = Math.min(x0, x); y0 = Math.min(y0, y); z0 = Math.min(z0, z); x1 = Math.max(x1, x); y1 = Math.max(y1, y); z1 = Math.max(z1, z);
+  }
+  const cx = (x0 + x1) * .5, cy = (y0 + y1) * .5, cz = (z0 + z1) * .5;
+  for (let i = 0; i < n; i += 3) { const dx = cx - p[i], dy = cy - p[i + 1], dz = cz - p[i + 2]; most = Math.max(most, dx * dx + dy * dy + dz * dz); }
+  // (three's own, with its complaint, for a corner that is no number)
+  if (Number.isNaN(most)) return geometry.computeBoundingSphere();
+  geometry.boundingSphere = new THREE.Sphere(new THREE.Vector3(cx, cy, cz), Math.sqrt(most));
+}
+
+// The two triangles ear clipping cuts a convex quad into, without the
+// clipping: four in five of the streets' polygons are quads, most of them
+// paint. Null for any other, and for one with a corner that is hardly one.
+const AHEAD = [[2, 3, 0], [0, 1, 2]], BACK = [[1, 0, 3], [3, 2, 1]];
+function quadFaces(p) {
+  let left = 0, right = 0, area = 0;
+  for (let i = 0, j = 3; i < 4; j = i++) {
+    const a = p[j], b = p[i], c = p[(i + 1) % 4];
+    if (!(Math.abs(b.x - a.x) > 1e-6 || Math.abs(b.y - a.y) > 1e-6)) return null;
+    const turn = (b.y - a.y) * (c.x - b.x) - (b.x - a.x) * (c.y - b.y);
+    if (turn < 0) left++; else if (turn > 0) right++;
+    area += (a.x - b.x) * (b.y + a.y);
+  }
+  return left === 4 && area > 0 ? AHEAD : right === 4 && area < 0 ? BACK : null;
+}
+
 // Flat-shaded static geometry: every triangle carries its own face normal
 // and color, so the whole ground, the roads, the water or a cell's building
 // bodies are one draw each. Points are {x, y} on the map (x east, y north).
@@ -28,7 +65,8 @@ export class Surface {
   face(ax, ay, az, bx, by, bz, cx, cy, cz, color, flow = null) {
     const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
     let nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    const length = Math.hypot(nx, ny, nz) || 1; nx /= length; ny /= length; nz /= length;
+    // (level, as most of the ground is, its length is plain)
+    const length = (nx === 0 && nz === 0 ? Math.abs(ny) : Math.hypot(nx, ny, nz)) || 1; nx /= length; ny /= length; nz /= length;
     if (!this.room) this.addBlock();
     const block = this.block, o = block.used, p = block.positions, n = block.normals, c = block.colors;
     p[o] = ax; p[o + 1] = ay; p[o + 2] = az; p[o + 3] = bx; p[o + 4] = by; p[o + 5] = bz; p[o + 6] = cx; p[o + 7] = cy; p[o + 8] = cz;
@@ -64,16 +102,16 @@ export class Surface {
     else this.face(a.x, y, -a.y, c.x, y, -c.y, b.x, y, -b.y, color, flow);
   }
   polygon(points, y, color, flowOf = null, up = true, holes = []) {
+    const quad = points.length === 4 && !holes.length ? quadFaces(points) : null;
+    if (quad) { for (const [i0, i1, i2] of quad) this.triangle(points[i0], points[i1], points[i2], y, color, flowOf, up); return; }
     const clean = dedupePolygon(points);
     if (clean.length < 3) return;
     const rings = holes.map(hole => dedupePolygon(hole)).filter(hole => hole.length >= 3), all = [clean, ...rings].flat();
     const toVector = p => new THREE.Vector2(p.x, p.y);
     const faces = THREE.ShapeUtils.triangulateShape(clean.map(toVector), rings.map(ring => ring.map(toVector)));
-    for (const [i0, i1, i2] of faces) {
-      const a = all[i0], b = all[i1], c = all[i2];
-      this.flat(a, b, c, y, color, flowOf ? flowOf((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3) : null, up);
-    }
+    for (const [i0, i1, i2] of faces) this.triangle(all[i0], all[i1], all[i2], y, color, flowOf, up);
   }
+  triangle(a, b, c, y, color, flowOf, up) { this.flat(a, b, c, y, color, flowOf ? flowOf((a.x + b.x + c.x) / 3, (a.y + b.y + c.y) / 3) : null, up); }
   // A strip of road along a polyline
   ribbon(points, halfWidth, y, color) {
     const left = offsetPolyline(points, halfWidth), right = offsetPolyline(points, -halfWidth);
@@ -83,7 +121,7 @@ export class Surface {
     }
   }
   // Vertical faces along a polyline, closed when asked. The faces look to the
-  // right of the direction of travel, so a clockwise ring faces outward.
+  // left of the direction of travel, so a clockwise ring faces outward.
   wall(points, top, bottom, color, closed = false) {
     const count = closed ? points.length : points.length - 1;
     for (let i = 0; i < count; i++) {
@@ -91,6 +129,23 @@ export class Surface {
       this.face(a.x, top, -a.y, b.x, top, -b.y, b.x, bottom, -b.y, color);
       this.face(a.x, top, -a.y, b.x, bottom, -b.y, a.x, bottom, -a.y, color);
     }
+  }
+  // The same along a run with its open side on the right, as a quay has the
+  // water: the far city draws faces from one side only. The normals are still
+  // `wall`'s, facing the other way. Nothing but the shadows on the static
+  // streets reads them, and turned too they change which of a bridge's
+  // timbers are in shade.
+  wallRight(points, top, bottom, color) {
+    for (let i = 0; i < points.length - 1; i++) {
+      const a = points[i], b = points[i + 1];
+      this.face(a.x, top, -a.y, b.x, top, -b.y, b.x, bottom, -b.y, color); this.turnLast();
+      this.face(a.x, top, -a.y, b.x, bottom, -b.y, a.x, bottom, -a.y, color); this.turnLast();
+    }
+  }
+  // The last face wound the other way round
+  turnLast() {
+    const { positions: p, used } = this.block;
+    for (let k = used - 6; k < used - 3; k++) { const kept = p[k]; p[k] = p[k + 3]; p[k + 3] = kept; }
   }
   // The sides of an extruded ring, facing outward whichever way the ring winds
   prism(points, bottom, top, color) {
@@ -109,7 +164,7 @@ export class Surface {
     geometry.setAttribute('normal', new THREE.BufferAttribute(this.joined('normals'), 3));
     geometry.setAttribute('color', new THREE.BufferAttribute(this.joined('colors'), 3));
     if (this.flows) geometry.setAttribute('flowDirection', new THREE.Float32BufferAttribute(this.flows, 2));
-    geometry.computeBoundingSphere();
+    boundGeometry(geometry);
     return geometry;
   }
   // The same faces as build(), cut into square tiles by where each face's
@@ -144,10 +199,15 @@ export class Surface {
       }
       for (const [name, values, size] of attributes) {
         const stride = size * 3, array = new Float32Array(faces.length * stride);
-        for (let k = 0, to = 0; k < runs.length; k += 2) { const from = runs[k] * stride, length = runs[k + 1] * stride; array.set(values.subarray(from, from + length), to); to += length; }
+        for (let k = 0, to = 0; k < runs.length; k += 2) {
+          const from = runs[k] * stride, length = runs[k + 1] * stride;
+          // (a view of a short run takes longer to make than the run to copy)
+          if (length > 200) array.set(values.subarray(from, from + length), to); else for (let i = 0; i < length; i++) array[to + i] = values[from + i];
+          to += length;
+        }
         geometry.setAttribute(name, new THREE.BufferAttribute(array, size));
       }
-      geometry.computeBoundingSphere();
+      boundGeometry(geometry);
       return geometry;
     });
   }

@@ -676,7 +676,8 @@ test('a borrowed traffic car is driven as it was going, and given back drives on
   try {
     for (let i = 0; i < 240; i++) traffic.update(step, vehicle);
     feet.use();
-    const car = traffic.vehicles.find(c => c.edge && !c.loose && c.speed > 3);
+    // (the one with the most street ahead, or its driver has a corner to turn on the way back)
+    const ahead = c => c.edge.length - c.along, car = traffic.vehicles.filter(c => c.edge && !c.loose && c.speed > 3 && !c.service && !c.job).sort((a, b) => ahead(b) - ahead(a))[0];
     // Beside its door
     vehicle.s = car.s + Math.sin(car.heading) * 1.4; vehicle.u = car.u - Math.cos(car.heading) * 1.4; vehicle.update(0, {});
     const offer = feet.offer();
@@ -747,7 +748,9 @@ test('they go to a car a few meters off by themselves and hop in, the one they f
     // A traffic car ahead of them, their own behind: they go for the one they face, which stops for them
     // (one near, so moving them to it does not send the traffic round again: waited for, on a quiet
     // street; and slow enough to stop for them, or it goes by and they dive in as it passes)
-    const suits = c => c.edge && !c.loose && c.speed > 4 && c.speed < 15 && c.edge.length - c.along > 40 && Math.hypot(c.s - vehicle.s, c.u - vehicle.u) < 90;
+    // (and well away from their own car, which would otherwise be in front of them too: 4 m from it on seed 1)
+    const parked = feet.parked ?? own;
+    const suits = c => c.edge && !c.loose && c.speed > 4 && c.speed < 15 && c.edge.length - c.along > 40 && Math.hypot(c.s - vehicle.s, c.u - vehicle.u) < 90 && Math.hypot(c.s - parked.s, c.u - parked.u) > 25;
     let car;
     for (let i = 1; i <= 120 * 30 && !car; i++) { traffic.update(step, vehicle); if (i >= 240 && i % 30 === 0) car = traffic.vehicles.find(suits); }
     // (standing a few meters ahead of it and to its left, looking back at it)
@@ -1292,4 +1295,20 @@ test('the yard in the crook of an L is open on foot, its corner two walls to sta
     assert.ok(flight.vehicle.pilot.landed && flight.vehicle.groundedPosition.y === top, 'the helicopter sets down across the seam');
     assert.ok(Math.hypot(flight.vehicle.groundedPosition.x - middle.x, flight.vehicle.groundedPosition.z - middle.z) < .5, 'where it came down');
   } finally { flight.feet.clear(); flight.vehicle.disposeModel(); }
+});
+
+test('a jump or the jetpack under an arch stops at it, and is never thrown out from under it', () => {
+  const arch = { corners: [{ x: -4, z: -4 }, { x: 4, z: -4 }, { x: 4, z: 4 }, { x: -4, z: 4 }], x: 0, z: 0, reach: Math.hypot(4, 4), top: GROUND + 12, under: GROUND + 2.6 };
+  const chunks = new Map([[0, { collisionBounds: { minX: -4, maxX: 4, minZ: -4, maxZ: 4 }, features: { colliders: [arch] } }]]);
+  for (const jetpack of [false, true]) {
+    const vehicle = new DrivingController(flat, { s: 0, u: 1.5, heading: 0 }, 'sedan');
+    vehicle.scenery = chunks; vehicle.freeDriving = true; vehicle.stepOut(); vehicle.jetpack = jetpack; vehicle.walker.takeOver(GROUND);
+    let top = 0;
+    for (let i = 0; i < 240; i++) {
+      vehicle.update(step, { jump: i > 2 && i % 80 < 70, walk: { x: 0, z: 0 } }); collideScenery(vehicle, chunks, step);
+      top = Math.max(top, vehicle.groundedPosition.y - GROUND);
+    }
+    assert.ok(Math.abs(vehicle.s) < .01 && Math.abs(vehicle.u - 1.5) < .01, `${jetpack ? 'jetpack' : 'jump'}: moved to ${vehicle.u.toFixed(2)}, ${vehicle.s.toFixed(2)}`);
+    assert.ok(top > .5 && top <= .71, `${jetpack ? 'jetpack' : 'jump'}: ${top.toFixed(2)} m up under an arch 2.6 m high`);
+  }
 });

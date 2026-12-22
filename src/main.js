@@ -2178,8 +2178,10 @@ async function boot() {
     await loadingStage('buildings');
     world.update(vehicle.s, vehicle.u, { skyline: false });
     while (world.pending.length) world.update(vehicle.s, vehicle.u, { skyline: false });
+    // (the skyline round the car: the rest of it, which the far city is made
+    // from, is built by the frames, as the far city is)
     await loadingStage('skyline');
-    world.update(vehicle.s, vehicle.u);
+    world.update(vehicle.s, vehicle.u, { skyline: 'near' });
     applyWeather();
     $('#paint-note').textContent = `Paint applies to all cars. A new color is ${money(PAINT_PRICE)}, and each car's own color is free.`;
     buildCarCards(); paintCards(); buildPaintSwatches(); updateCarUi();

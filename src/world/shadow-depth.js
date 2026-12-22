@@ -50,7 +50,7 @@ export function stableShadowDepth(object) {
 const holders = new WeakMap();
 export class StaticShadows {
   static of(scene) { return scene.userData.staticShadows ??= new StaticShadows(); }
-  constructor() { this.cached = false; this.drawing = false; this.dirty = true; this.frustum = null; }
+  constructor() { this.cached = false; this.drawing = false; this.dirty = true; this.frustum = null; this.gated = false; this.unseen = []; }
   hold(mesh) {
     if (holders.has(mesh)) return;
     holders.set(mesh, this);
@@ -61,6 +61,10 @@ export class StaticShadows {
       set(value) { if (value !== casts) { casts = value; shadows.changed(); } } });
   }
   held(object) { return holders.get(object) === this; }
+  // Groups the lens can't see but the sun can are hidden (`unseen`) while the
+  // renderer gathers what the view draws, and shown again as the sun's pass
+  // begins. Only a ShadowCache's gate does that (`gated`).
+  showUnseen(shown = true) { for (const object of this.unseen) object.visible = shown; }
   changed(sphere = null) {
     if (!sphere || !this.frustum || this.frustum.intersectsSphere(sphere)) this.dirty = true;
   }

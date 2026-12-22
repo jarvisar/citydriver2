@@ -89,36 +89,6 @@ function dedupe(points, epsilon = 1e-4) {
   return out;
 }
 
-// A closed loop round the city, a rounded rectangle inset from the domain
-// edge whose sides wander a little so it does not look ruled.
-export function ringRoad(origin, dimensions, { inset = 45, radius = 220, wander = 14, step = 12, noise = null } = {}) {
-  const x0 = origin.x + inset, y0 = origin.y + inset, x1 = origin.x + dimensions.x - inset, y1 = origin.y + dimensions.y - inset;
-  const r = Math.min(radius, (x1 - x0) / 2, (y1 - y0) / 2), outline = [];
-  const corners = [[x1 - r, y0 + r, -Math.PI / 2], [x1 - r, y1 - r, 0], [x0 + r, y1 - r, Math.PI / 2], [x0 + r, y0 + r, Math.PI]];
-  // Each corner in `step` chords, as round as the rest of the ring
-  const arcSteps = Math.max(8, Math.ceil(r * Math.PI / 2 / step));
-  for (const [cx, cy, a0] of corners) for (let k = 0; k <= arcSteps; k++) {
-    const a = a0 + k / arcSteps * Math.PI / 2;
-    outline.push(new Vector(cx + Math.cos(a) * r, cy + Math.sin(a) * r));
-  }
-  outline.push(outline[0].clone());
-  const points = [];
-  for (let i = 0; i < outline.length - 1; i++) {
-    const a = outline[i], b = outline[i + 1], length = a.distanceTo(b), count = Math.max(1, Math.round(length / step));
-    for (let k = 0; k < count; k++) points.push(a.clone().add(b.clone().sub(a).multiplyScalar(k / count)));
-  }
-  // Wander inward only, so the ring never leaves the domain
-  if (noise && wander > 0) {
-    const cx = origin.x + dimensions.x / 2, cy = origin.y + dimensions.y / 2;
-    for (const p of points) {
-      const inward = new Vector(cx - p.x, cy - p.y).normalize(), offset = (noise(p.x / 420, p.y / 420) * .5 + .5) * wander;
-      p.add(inward.multiplyScalar(offset));
-    }
-  }
-  points.push(points[0].clone());
-  return points;
-}
-
 // Every place two roads cross, as distances along each road. Endpoints that
 // touch another road's end count too: that is where one road carries on as
 // another, or, for a loop (a street round a circus), as itself.
@@ -169,7 +139,7 @@ export function slicePolyline(points, from, to) {
     const s0 = travelled, s1 = travelled + length;
     if (s1 >= from && s0 <= to && length > 1e-9) {
       const t0 = Math.max(0, (from - s0) / length), t1 = Math.min(1, (to - s0) / length);
-      const p0 = a.clone().add(b.clone().sub(a).multiplyScalar(t0)), p1 = a.clone().add(b.clone().sub(a).multiplyScalar(t1));
+      const dx = b.x - a.x, dy = b.y - a.y, p0 = new Vector(a.x + dx * t0, a.y + dy * t0), p1 = new Vector(a.x + dx * t1, a.y + dy * t1);
       if (!out.length || out[out.length - 1].distanceTo(p0) > 1e-6) out.push(p0);
       if (out[out.length - 1].distanceTo(p1) > 1e-6) out.push(p1);
     }
@@ -211,6 +181,7 @@ export function clipInside(points, polygon, overshoot = .6, keepInside = true) {
 
 // A cell hash of segments for casting rays through the network
 class SegmentGrid {
+  static key(cx, cy) { return cx * 65536 + cy; }
   constructor(roads, cell = 40) {
     this.cell = cell; this.cells = new Map();
     roads.forEach((road, r) => {
@@ -218,7 +189,7 @@ class SegmentGrid {
         const a = road.points[i], b = road.points[i + 1], segment = { a, b, road: r, i };
         for (let cx = Math.floor(Math.min(a.x, b.x) / cell); cx <= Math.floor(Math.max(a.x, b.x) / cell); cx++) {
           for (let cy = Math.floor(Math.min(a.y, b.y) / cell); cy <= Math.floor(Math.max(a.y, b.y) / cell); cy++) {
-            const key = `${cx},${cy}`;
+            const key = SegmentGrid.key(cx, cy);
             if (!this.cells.has(key)) this.cells.set(key, []);
             this.cells.get(key).push(segment);
           }
@@ -234,7 +205,7 @@ class SegmentGrid {
     for (let k = 0; k <= steps; k++) {
       const x = p.x + (q.x - p.x) * k / steps, y = p.y + (q.y - p.y) * k / steps;
       for (let dx = -1; dx <= 1; dx++) for (let dy = -1; dy <= 1; dy++) {
-        for (const segment of this.cells.get(`${Math.floor(x / this.cell) + dx},${Math.floor(y / this.cell) + dy}`) ?? []) {
+        for (const segment of this.cells.get(SegmentGrid.key(Math.floor(x / this.cell) + dx, Math.floor(y / this.cell) + dy)) ?? []) {
           if (seen.has(segment)) continue;
           seen.add(segment);
           if (skip(segment)) continue;
@@ -274,13 +245,14 @@ function unhug(roads, { fixed, halfWidthOf, step = 2, minRun = 8, maxAngle = .45
       for (let d = (step - travelled % step) % step; d <= length; d += step) {
         const x = a.x + tx * d, y = a.y + ty * d;
         let hugging = false, crowding = false;
-        index.each(x, y, own + 12 + crowd.gap, (segment, distance) => {
-          if (hugging || segment.roadIndex === r) return;
+        index.some(x, y, own + 12 + crowd.gap, (segment, distance) => {
+          if (segment.roadIndex === r) return;
           const other = segment.road;
           if (other.kind === 'path' || rank(other) < rank(road) || (rank(other) === rank(road) && segment.roadIndex > r)) return;
           const across = Math.abs(tx * segment.dy - ty * segment.dx) / segment.length, both = own + halfWidthOf(other.kind);
           if (distance < both * .9 && across < sin) hugging = true;
           else if (distance < both + crowd.gap && across < crowdSin) crowding = true;
+          return hugging;
         });
         const at = travelled + d;
         if (hugging) { hug ??= [at, at]; hug[1] = at; } else hug = close(hug, hugs, minRun);
@@ -405,59 +377,15 @@ function unswerve(roads, { fixed, reach = 35, window = 3, minRadius = 20 } = {})
   });
 }
 
-// The ring and the waterside roads are clipped against each other's lines,
-// and where they meet at a sharp angle the few centimeters each is carried
-// past the other can miss: two ends a hair apart that never touch, a gap no
-// car can cross. Ends of different roads of `kinds` within `reach` of each
-// other that do not already cross are moved to meet halfway, so the roads
-// meet end to end (and joinCorners rounds the corner).
-export function weldEnds(roads, { reach = 2, carry = 15, kinds = new Set(['coast', 'riverbank', 'ring']) } = {}) {
-  const list = roads.map(road => kinds.has(road.kind) ? { ...road, points: road.points.map(p => p.clone()) } : road), ends = [];
-  list.forEach((road, r) => {
-    if (!kinds.has(road.kind) || road.points.length < 2 || isLoop(road.points)) return;
-    ends.push({ r, start: true }, { r, start: false });
-  });
-  // Where an end is now, and the last few segments of its road there
-  const at = end => end.start ? 0 : list[end.r].points.length - 1;
-  const tail = end => { const points = list[end.r].points; return end.start ? points.slice(0, 4) : points.slice(-4); };
-  const cross = (a, b) => { for (let i = 0; i + 1 < a.length; i++) for (let j = 0; j + 1 < b.length; j++) if (segmentIntersection(a[i], a[i + 1], b[j], b[j + 1])) return true; return false; };
-  const used = new Set();
-  for (const a of ends) for (const b of ends) {
-    if (a.r >= b.r || used.has(a) || used.has(b)) continue;
-    const p = list[a.r].points[at(a)], q = list[b.r].points[at(b)], gap = p.distanceTo(q);
-    if (gap < 1e-6 || gap > reach || cross(tail(a), tail(b))) continue;
-    const middle = p.clone().add(q).multiplyScalar(.5);
-    list[a.r].points[at(a)] = middle; list[b.r].points[at(b)] = middle.clone();
-    used.add(a); used.add(b);
-  }
-  // An end that stops short of the others altogether (a bank road clipped by
-  // the coast line where it runs out to the domain's corner) is carried on to
-  // the nearest of them within `carry`
-  const index = new RoadIndex(list.filter(road => kinds.has(road.kind)));
-  for (const end of ends) {
-    if (used.has(end)) continue;
-    const road = list[end.r], p = road.points[at(end)], inner = road.points[end.start ? 1 : at(end) - 1];
-    if (index.nearest(p.x, p.y, 1, segment => segment.road === road ? Infinity : 0)) continue;
-    const hit = index.nearest(p.x, p.y, carry, (segment, distance) => segment.road === road ? Infinity : distance);
-    if (!hit) continue;
-    const target = new Vector(hit.x, hit.y), heading = target.clone().sub(p), towards = p.clone().sub(inner);
-    if (heading.length() < 1e-6 || heading.x * towards.x + heading.y * towards.y <= 0) continue;
-    const onward = [target, target.clone().add(heading.normalize().multiplyScalar(.6))];
-    road.points = end.start ? [...onward.reverse(), ...road.points] : [...road.points, ...onward];
-  }
-  return list;
-}
-
-// Streamlines wind round the tensor field's degenerate points (the middle of
-// downtown, where the radial field is centered) in loops too small for a
-// block: a ring of road a few meters across, with streets converging on it
+// Streamlines wind round the tensor field's degenerate points (the middle of a
+// radial pattern) in loops too small for a block: a ring of road a few meters across, with streets converging on it
 // and sometimes a main road straight through it. Each small, round loop is
 // made a circus: a round street at least `radius` meters across with a
 // garden in the middle, and every street that came inside it ends on it.
 // canPlace(p) says whether the circus may pass through p; fixed roads stay
 // `clearance` meters clear of it. Returns the roads and the circuses.
 export function circuses(roads, { maxRadius = 55, radius = 40, roundness = .7, spacing = 80, clearance = 36, step = 6, kind = 'major',
-  canPlace = () => true, fixed = new Set(['coast', 'riverbank', 'ring']) } = {}) {
+  canPlace = () => true, fixed = new Set(['riverbank', 'ring']) } = {}) {
   const found = [], fixedIndex = new RoadIndex(roads.filter(road => held(fixed, road)));
   for (const road of roads) {
     if (held(fixed, road) || road.kind === 'path' || !isLoop(road.points)) continue;
@@ -483,7 +411,7 @@ export function circuses(roads, { maxRadius = 55, radius = 40, roundness = .7, s
 
 // Every end that runs on less than `stub` past its last crossing is cut back to
 // `overshoot` past it, scraps go, and so does a road that meets no other.
-export function trimEnds(roads, { stub = 18, overshoot = .6, fixed = new Set(['coast', 'riverbank', 'ring']) } = {}) {
+export function trimEnds(roads, { stub = 18, overshoot = .6, fixed = new Set(['riverbank', 'ring']) } = {}) {
   const { hits, cumulative } = crossings(roads);
   return roads.flatMap((road, r) => {
     const length = cumulative[r][road.points.length - 1], mine = hits[r];
@@ -505,7 +433,7 @@ export function trimEnds(roads, { stub = 18, overshoot = .6, fixed = new Set(['c
 //  reach: how far a dead end may be carried on to meet the next street
 //  keepOver: a dead end longer than this that cannot be joined stays, as a cul-de-sac
 //  canCross(p, road): whether an extension may pass through p
-export function cleanNetwork(roads, { stub = 18, overshoot = .6, reach = 150, keepOver = 90, snap = 12, fixed = new Set(['coast', 'riverbank', 'ring']), extendable = new Set(['main', 'major', 'minor']), canCross = () => true, halfWidthOf = () => 6.5 } = {}) {
+export function cleanNetwork(roads, { stub = 18, overshoot = .6, reach = 150, keepOver = 90, snap = 12, fixed = new Set(['riverbank', 'ring']), extendable = new Set(['main', 'major', 'minor']), canCross = () => true, halfWidthOf = () => 6.5 } = {}) {
   let list = roads.filter(road => road.points.length > 1 && polylineLength(road.points) > 1).map(road => ({ ...road, points: road.points.map(p => p.clone()) }));
   const trim = () => { list = trimEnds(list, { stub, overshoot, fixed }); };
   trim();
@@ -524,13 +452,11 @@ export function cleanNetwork(roads, { stub = 18, overshoot = .6, reach = 150, ke
     const crowdedFor = (from, heading, span, r, own) => {
       let crowded = 0;
       for (let d = 2; d < span - 1; d += 2) {
-        let near = false;
-        index.each(from.x + heading.x * d, from.y + heading.y * d, own + 12 + CROWD.gap, (segment, distance) => {
-          if (near || segment.roadIndex === r || segment.road.kind === 'path') return;
+        if (index.some(from.x + heading.x * d, from.y + heading.y * d, own + 12 + CROWD.gap, (segment, distance) => {
+          if (segment.roadIndex === r || segment.road.kind === 'path') return false;
           const across = Math.abs(heading.x * segment.dy - heading.y * segment.dx) / segment.length;
-          if (across < Math.sin(CROWD.angle) && distance < own + halfWidthOf(segment.road.kind) + CROWD.gap) near = true;
-        });
-        if (near) crowded += 2;
+          return across < Math.sin(CROWD.angle) && distance < own + halfWidthOf(segment.road.kind) + CROWD.gap;
+        })) crowded += 2;
       }
       return crowded;
     };
@@ -594,8 +520,8 @@ export function cleanNetwork(roads, { stub = 18, overshoot = .6, reach = 150, ke
 
 const pointAt = (points, d) => { const slice = slicePolyline(points, 0, Math.max(1e-6, d)); return slice[slice.length - 1]; };
 
-// Where one road carries on as another (the ring into the coast road round a
-// corner, a boulevard into a side street), each is drawn square across its
+// Where one road carries on as another (a boulevard into a side
+// street, round a corner), each is drawn square across its
 // end, and the two ends leave a wedge between them on the outside of any bend
 // and a step where the widths differ. A patch for each such joint covers
 // both ends: the hull of the two end sections, carried `into` each road a
@@ -642,7 +568,7 @@ function hull(points) {
 // junction clear of the knot. From opposite sides they are a crossroads
 // drawn a few meters out of true: the lesser's last stretch swings onto the
 // other's junction, so the two meet the road in one place.
-export function spreadJunctions(roads, { close = 14, clear = 22, swing = 30, maxSwing = .5, end = 2, overshoot = .6, fixed = new Set(['coast', 'riverbank', 'ring']) } = {}) {
+export function spreadJunctions(roads, { close = 14, clear = 22, swing = 30, maxSwing = .5, end = 2, overshoot = .6, fixed = new Set(['riverbank', 'ring']) } = {}) {
   let list = roads.map(road => ({ ...road, points: road.points.map(p => p.clone()) }));
   for (let pass = 0; pass < 3; pass++) {
     const { hits, cumulative } = crossings(list), grid = new SegmentGrid(list);
@@ -726,7 +652,7 @@ export function spreadJunctions(roads, { close = 14, clear = 22, swing = 30, max
 // path and street, say), and anything left in a small island of its own goes.
 // Overshoots shorter than `stub` stay: they are the few centimeters a road
 // runs past the one it meets.
-export function pruneNetwork(roads, { stub = 18, overshoot = .6, fixed = new Set(['coast', 'riverbank', 'ring']), Graph } = {}) {
+export function pruneNetwork(roads, { stub = 18, overshoot = .6, fixed = new Set(['riverbank', 'ring']), Graph } = {}) {
   let list = roads;
   for (let pass = 0; pass < 6; pass++) {
     const { hits, cumulative } = crossings(list);
@@ -789,13 +715,53 @@ export function pruneNetwork(roads, { stub = 18, overshoot = .6, fixed = new Set
   return list;
 }
 
+// The loose ends of a finished network's graph: where a road stops more than
+// the meter it may run past the last street it met
+export const looseEnds = graph => graph.nodes.filter(node => node.neighbors.size === 1 && node.value.distanceTo([...node.neighbors][0].value) >= 1);
+
+// A last look at the finished streets, for the loose ends the steps above can
+// leave (about one city in a hundred has one, in the middle of town, where
+// the streets of the radial field run in to a point). Two streets that stop
+// nose to nose a hand apart cross nowhere, and rounding a corner can move a
+// street off the end of a loop that closed on it. Each such end is carried
+// the last few meters (`reach`) to the street it stopped short of, or made
+// one with that street's own end; one with nothing in reach is cut back to
+// its last junction. loose: looseEnds(graph of roads). The roads' own point
+// lists are changed, and every road left as it was is the same object.
+export function mendEnds(roads, loose, { reach = 3, overshoot = .6, fixed = new Set(['riverbank', 'ring']), Graph } = {}) {
+  for (const { value: p } of loose) {
+    const r = roads.findIndex(road => !held(fixed, road) && (road.points[0].distanceTo(p) < 1e-3 || road.points[road.points.length - 1].distanceTo(p) < 1e-3));
+    if (r < 0) continue;
+    const points = roads[r].points, n = points.length, atStart = points[0].distanceTo(p) < 1e-3, inner = atStart ? points[1] : points[n - 2];
+    // (how far along its own road each of its points is from this end)
+    const along = [0];
+    for (let i = 1; i < n; i++) along.push(along[i - 1] + points[i].distanceTo(points[i - 1]));
+    const back = i => atStart ? along[i] : along[n - 1] - along[i + 1];
+    let best = null;
+    roads.forEach((road, q) => {
+      const line = road.points;
+      for (let i = 0; i < line.length - 1; i++) {
+        // (not the stretch of its own road it has just come along, however short its chords)
+        if (q === r && back(i) < reach * 4) continue;
+        const a = line[i], b = line[i + 1], dx = b.x - a.x, dy = b.y - a.y, t = Math.max(0, Math.min(1, ((p.x - a.x) * dx + (p.y - a.y) * dy) / (dx * dx + dy * dy || 1)));
+        const at = new Vector(a.x + dx * t, a.y + dy * t), d = at.distanceTo(p);
+        if (d <= reach && (!best || d < best.d)) best = { d, at, tip: [line[0], line[line.length - 1]].find(end => end.distanceTo(at) < .5) ?? null };
+      }
+    });
+    if (!best) continue;
+    const heading = best.at.clone().sub(inner);
+    points[atStart ? 0 : n - 1] = best.tip ? best.tip.clone() : best.at.clone().add((heading.length() > .5 ? heading : p.clone().sub(inner)).setLength(overshoot));
+  }
+  return pruneNetwork(roads, { stub: 1, overshoot, fixed, Graph });
+}
+
 // Two roads that meet end to end at an angle make a corner that no junction
 // rounds and no bend was filleted into. Where one leg of the corner runs only
 // a few meters (under `near`) from a junction, that leg is a dog-leg: it goes,
 // and the other road is carried on to the junction instead. Elsewhere the
 // corner is rounded into a curve as wide as the legs allow, half on each road.
 // radiusOf(kind) is how round a road of that kind bends.
-export function joinCorners(roads, { near = 24, radiusOf = () => 35, minTurn = .2, end = 2, overshoot = .6, fixed = new Set(['coast', 'riverbank', 'ring']) } = {}) {
+export function joinCorners(roads, { near = 24, radiusOf = () => 35, minTurn = .2, end = 2, overshoot = .6, fixed = new Set(['riverbank', 'ring']) } = {}) {
   let list = roads.map(road => ({ ...road, points: road.points.map(p => p.clone()) }));
   const pointAt = (points, d) => { const slice = slicePolyline(points, 0, d); return slice[slice.length - 1]; };
   for (let pass = 0; pass < 3; pass++) {
@@ -878,7 +844,7 @@ export function joinCorners(roads, { near = 24, radiusOf = () => 35, minTurn = .
 // into a curve at least `minRadius` round, as far as the junctions either
 // side of it allow: the stretch replaced never holds a junction, so no
 // crossing moves.
-export function easeKinks(roads, { minRadius = 15, window = 3, clear = 2, fixed = new Set(['coast', 'riverbank', 'ring']) } = {}) {
+export function easeKinks(roads, { minRadius = 15, window = 3, clear = 2, fixed = new Set(['riverbank', 'ring']) } = {}) {
   let list = roads.map(road => ({ ...road, points: road.points.map(p => p.clone()) }));
   for (let pass = 0; pass < 3; pass++) {
     const { hits, cumulative } = crossings(list);
@@ -892,7 +858,8 @@ export function easeKinks(roads, { minRadius = 15, window = 3, clear = 2, fixed 
         let lo = 0, hi = points.length - 1;
         while (hi - lo > 1) { const mid = (lo + hi) >> 1; if (along[mid] <= d) lo = mid; else hi = mid; }
         const length = along[hi] - along[lo], t = length > 1e-9 ? Math.min(1, (d - along[lo]) / length) : 0;
-        return points[lo].clone().add(points[hi].clone().sub(points[lo]).multiplyScalar(t));
+        const a = points[lo], b = points[hi];
+        return new Vector(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
       };
       // The tightest kink along the road
       let worst = null;

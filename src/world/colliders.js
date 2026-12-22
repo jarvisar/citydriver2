@@ -234,23 +234,33 @@ function cut(shape, pieces, depth = 0) {
 export function convexPieces(ring) {
   const hull = convexHull(ring), whole = [{ points: hull }];
   if (hull.length < 3 || ring.length <= hull.length) return whole;
-  const outline = openOutline(ring, hull), pieces = [];
-  if (!outline || !cut({ points: outline.slice(), seams: outline.map(() => false) }, pieces)) return whole;
-  // (nothing lost or doubled, and every piece convex: else the hull, as before)
-  const sound = pieces.every(piece => piece.points.length >= 3 && area(piece.points) > 1e-3 && piece.points.every((p, i) => turn(piece.points, i) > -1e-4));
-  return sound && Math.abs(pieces.reduce((sum, piece) => sum + area(piece.points), 0) - area(outline)) < 1e-6 * area(outline) ? pieces : whole;
+  const outline = openOutline(ring, hull);
+  if (!outline) return whole;
+  const divide = outline => {
+    const pieces = [];
+    if (!cut({ points: outline.slice(), seams: outline.map(() => false) }, pieces)) return null;
+    // (nothing lost or doubled, and every piece convex: else the hull, as before)
+    const sound = pieces.every(piece => piece.points.length >= 3 && area(piece.points) > 1e-3 && piece.points.every((p, i) => turn(piece.points, i) > -1e-4));
+    return sound && Math.abs(pieces.reduce((sum, piece) => sum + area(piece.points), 0) - area(outline)) < 1e-6 * area(outline) ? pieces : null;
+  };
+  // (a front round a tight curve can have no wall long enough to cut to: tried
+  // again with fewer corners, eased in two halves since a chain needs two ends)
+  const half = outline.length >> 1, eased = () => [...ease(outline.slice(0, half + 1)).slice(0, -1), ...ease([...outline.slice(half), outline[0]]).slice(0, -1)];
+  return divide(outline) ?? divide(eased()) ?? whole;
 }
 // A building's footprint stood up to collide with, `top` its roof's height
 // (see CityChunk.polygonSolid): a solid for each convex piece of its outline,
 // most often one. The pieces of one footprint know their `seams` (see
 // convexPieces) and its `hull`, as [u, s], which the lawns' fringe keeps off.
-export function footprintSolids(c, ring, top) {
+// (`under`: a wall over an archway, and the height it starts at: see passesUnder)
+export function footprintSolids(c, ring, top, under) {
   if (c.distant) return [];
   const pieces = convexPieces(ring), solids = [];
   const hull = pieces.length > 1 ? convexHull(ring).map(p => [c.east + p.x, c.start + p.y]) : null;
   for (const piece of pieces) {
     const solid = c.polygonSolid(piece.points.map(p => [p.x, p.y]), top);
     if (!solid) continue;
+    if (under !== undefined) solid.under = under;
     if (hull) { solid.seams = piece.seams; solid.hull = hull; }
     solids.push(solid);
   }

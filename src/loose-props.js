@@ -3,7 +3,7 @@ import { ConvexHull } from 'three/addons/math/ConvexHull.js';
 import { surfaceAt, ROAD_LEVEL, PAVEMENT_LEVEL, WATER_LEVEL } from './world/city-route.js';
 import { MEDIAN_KERB } from './world/city-medians.js';
 import { collisionImpulse } from './impact.js';
-import { insideConvex, shapeHeight } from './collision.js';
+import { insideConvex, shapeHeight, passesUnder } from './collision.js';
 import { MIDDLE } from './car-profile.js';
 import { stableShadowDepth } from './world/shadow-depth.js';
 
@@ -435,7 +435,7 @@ function over(solid, x, y, z) {
     spot.x = x; spot.z = z;
     return y >= shapeHeight(solid.shape, spot) - .05;
   }
-  return ledge(solid) && y >= solid.top - .05;
+  return (ledge(solid) && y >= solid.top - .05) || passesUnder(solid, y);
 }
 
 // How far a point (x, z) stands inside a collider, and the way out of it:

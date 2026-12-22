@@ -1,27 +1,28 @@
 import Vector from './vector.js';
-import { mulberry32, randomRange } from './random.js';
+import { mulberry32 } from './random.js';
 import TensorField from './tensor-field.js';
 import { RK4Integrator } from './integrator.js';
 import StreamlineGenerator from './streamlines.js';
 import WaterGenerator from './water-generator.js';
 import Graph from './graph.js';
 import PolygonFinder from './polygon-finder.js';
-import { FIELD_TYPE } from './basis-field.js';
 import { RoadIndex } from './road-index.js';
 import { averagePoint, calcPolygonArea, offsetPolygon, insidePolygon, insideIndexed, polygonCentroid, bufferPolyline, polygonBounds, polylineLength } from './polygon-util.js';
-import { filletPolyline, closeLoop, ringRoad, clipInside, weldEnds, circuses, cleanNetwork, spreadJunctions, pruneNetwork, joinCorners, easeKinks, endJoints } from './road-network.js';
+import { islandRing } from './island.js';
+import { layGrids, layCentre, grandAvenue } from './street-field.js';
+import { filletPolyline, closeLoop, clipInside, circuses, cleanNetwork, spreadJunctions, pruneNetwork, joinCorners, easeKinks, endJoints, looseEnds, mendEnds } from './road-network.js';
 import { frontageLots, throughLots, chamferAcute } from './lots.js';
-import { islandOutline, landAndWater, seaSideOf, roadFootprints } from './shore.js';
+import { islandOutline, landAndWater } from './shore.js';
 import { insetPolygon, difference, solids } from './booleans.js';
 import { CLASS_PROFILES, PROFILES, RESERVE, reserved, assignProfiles } from './road-hierarchy.js';
 import { parkLayout, deepestPoint } from './park-paths.js';
 import { infillStreets } from './infill.js';
 import GridStorage from './grid-storage.js';
+import { landRaster, planDistricts, settleDistricts } from './districts.js';
 
-// The whole MapGenerator pipeline in meters, seeded: a tensor field of four
-// grids and a radial, a coastline and river, main, major and minor roads,
-// parks, a ring road round the edge, then blocks and lots. x runs east and y
-// runs north.
+// The whole MapGenerator pipeline in meters, seeded: an island and the ring
+// road round its edge, a tensor field of a few grids, a river, main, major
+// and minor roads, parks, then blocks and lots. x runs east and y runs north.
 //
 // Road widths are the game's street profiles (see road-hierarchy.js); the
 // generator needs them for setbacks, and the world draws them.
@@ -35,13 +36,10 @@ const BEND_RADIUS = { main: 80, major: 60, minor: 35, path: 14 };
 
 export const DEFAULT_OPTIONS = {
   seed: 1, width: 2880, height: 2160,
-  minor: { dsep: 90, dtest: 60, dstep: 4, dlookahead: 160, dcirclejoin: 20, joinangle: .1, pathIterations: 900, seedTries: 300, simplifyTolerance: 2, collideEarly: 0 },
+  minor: { dsep: 90, dtest: 60, dstep: 4, dlookahead: 160, dcirclejoin: 20, joinangle: .1, pathIterations: 900, seedTries: 100, simplifyTolerance: 2, collideEarly: 0 },
   major: { dsep: 400, dtest: 140, dlookahead: 700 },
   main: { dsep: 1400, dtest: 600, dlookahead: 1800 },
-  water: { coastNoise: { noiseEnabled: true, noiseSize: 150, noiseAngle: 20 }, riverNoise: { noiseEnabled: true, noiseSize: 150, noiseAngle: 20 },
-    riverBankSize: 14, riverSize: 58, pathIterations: 10000, simplifyTolerance: 5, coastRadius: 70, riverRadius: 90,
-    // The most of the domain the sea may take, so every city has room
-    seaMax: .15 },
+  water: { riverNoise: { noiseEnabled: true, noiseSize: 150, noiseAngle: 20 }, riverBankSize: 14, riverSize: 58, pathIterations: 10000, simplifyTolerance: 5, riverRadius: 90 },
   noise: { globalNoise: false, noiseSizePark: 80, noiseAnglePark: 90, noiseSizeGlobal: 150, noiseAngleGlobal: 20 },
   // A big park is a face of the main and major roads no bigger than maxArea,
   // chosen before the minor roads, which stop at its edge (park-paths.js lays
@@ -52,188 +50,33 @@ export const DEFAULT_OPTIONS = {
   // downtown) may give each block its own depth and frontages. Thin blocks
   // are cut across into lots between minArea and twice that.
   lots: { maxLength: 400, minArea: 380, downtownMinArea: 640, style: null },
-  // Streets within `align` meters of the ring road turn to meet it square
-  ring: { inset: 45, radius: 240, wander: 16, align: 300 },
+  // The island inside the ring road is `land` of width x height, whatever its
+  // shape (see island.js). Streets within `align` meters of the ring turn to
+  // meet it square.
+  island: { land: .88, inset: 45 }, ring: { align: 300 },
   // The city is an island whose edge is a harbor all round: the shore is a
-  // quay wall `quay` beyond the curb of the ring road and of the coast road,
-  // and the sea runs on to the edge of the world.
+  // quay wall `quay` beyond the curb of the ring road, and the sea runs on to
+  // the edge of the world.
   shore: { quay: 6.5, sea: 2400 },
   // Every dead end reaches the next street or is cut back to its last junction:
   // a road that stops inside a block would run under its pavement and lots
   network: { stub: 18, reach: 150, keepOver: Infinity },
   // Meters of boulevard every city has (the longest avenues through the
-  // middle are promoted), and style(point, district, downtown), the profile
-  // name for a side street there (see road-hierarchy.js)
-  streets: { boulevards: 2700, style: null },
-  // One district of each of `styles`, grown over the city's land from seeds
-  // spread across it (and one of `downtown` round downtown), each a single
-  // piece with wandering borders. A style's `prefer` { downtown, water } says
-  // whether its seed wants to be near (-) or far from (+) downtown and the
-  // water. `winding` gives a style rotational noise { angle, size } over its
-  // streets.
-  districts: { cell: 16, styles: [], downtown: null, prefer: {}, winding: {} },
-  coast: true, river: true, closed: true,
+  // middle are promoted), the share of cities that may have an avenue cut
+  // straight across the grids (see grandAvenue), and style(point, district,
+  // downtown), the profile name for a side street there (see
+  // road-hierarchy.js)
+  streets: { boulevards: 2700, grand: .3, style: null },
+  // One district each of `downtown`, `midtown` and `styles`, made of whole
+  // superblocks (see districts.js). `shares` is the least and most of the land
+  // each may want, by style: the city draws its own, and those of `styles`
+  // share what the center leaves. A style's `prefer` { downtown, water } says
+  // whether it would be near (-) or far from (+) downtown and the water.
+  // `winding` gives a style rotational noise { angle, size } over its streets.
+  // `cell` is the raster they are laid out on, in meters.
+  districts: { cell: 16, styles: [], downtown: null, midtown: null, shares: {}, prefer: {}, winding: {} },
+  river: true,
 };
-
-// A binary heap of (priority, value) pairs in flat arrays
-class Heap {
-  constructor() { this.keys = []; this.values = []; }
-  get size() { return this.keys.length; }
-  push(key, value) {
-    const keys = this.keys, values = this.values;
-    let i = keys.length; keys.push(key); values.push(value);
-    while (i > 0) {
-      const parent = (i - 1) >> 1;
-      if (keys[parent] <= key) break;
-      keys[i] = keys[parent]; values[i] = values[parent]; i = parent;
-    }
-    keys[i] = key; values[i] = value;
-  }
-  pop() {
-    const keys = this.keys, values = this.values, top = values[0], lastKey = keys.pop(), lastValue = values.pop();
-    if (keys.length) {
-      let i = 0;
-      for (;;) {
-        let child = 2 * i + 1;
-        if (child >= keys.length) break;
-        if (child + 1 < keys.length && keys[child + 1] < keys[child]) child++;
-        if (keys[child] >= lastKey) break;
-        keys[i] = keys[child]; values[i] = values[child]; i = child;
-      }
-      keys[i] = lastKey; values[i] = lastValue;
-    }
-    return top;
-  }
-}
-
-// The districts, on a raster over the domain. Each grows from its seed at
-// once, claiming the cells it reaches first, so each is one piece. They grow
-// at their own pace (so their sizes differ), slower one way than the other
-// (so some are long), through noise of their own (so the borders wander),
-// and hardly across water, so a river is usually a border. Midtown grows
-// from downtown, slowly; the others' seeds are spread as far apart as the
-// land allows, and each style takes the seed it likes best (see `prefer`).
-function layDistricts(options, origin, dimensions, onLand, downtown, noise2D, random) {
-  const { cell = 16, styles = [], prefer = {} } = options;
-  const cols = Math.ceil(dimensions.x / cell), rows = Math.ceil(dimensions.y / cell), count = cols * rows;
-  const centreOf = i => new Vector(origin.x + (i % cols + .5) * cell, origin.y + (Math.floor(i / cols) + .5) * cell);
-  const land = new Uint8Array(count);
-  for (let i = 0; i < count; i++) land[i] = onLand(centreOf(i)) ? 1 : 0;
-  // How far each cell is from the water, in cells (a chamfer distance)
-  const shore = new Float32Array(count).fill(Infinity);
-  for (let i = 0; i < count; i++) if (!land[i]) shore[i] = 0;
-  const steps = [[-1, 0, 1], [1, 0, 1], [0, -1, 1], [0, 1, 1], [-1, -1, Math.SQRT2], [1, -1, Math.SQRT2], [-1, 1, Math.SQRT2], [1, 1, Math.SQRT2]];
-  for (const pass of [0, 1]) {
-    for (let k = 0; k < count; k++) {
-      const i = pass ? count - 1 - k : k, c = i % cols, r = Math.floor(i / cols);
-      for (const [dc, dr, length] of steps) {
-        if ((pass ? dr < 0 || (dr === 0 && dc < 0) : dr > 0 || (dr === 0 && dc > 0))) continue;
-        const nc = c + dc, nr = r + dr;
-        if (nc < 0 || nr < 0 || nc >= cols || nr >= rows) continue;
-        shore[i] = Math.min(shore[i], shore[nr * cols + nc] + length);
-      }
-    }
-  }
-  const landCells = [];
-  for (let i = 0; i < count; i++) if (land[i]) landCells.push(i);
-  if (!landCells.length) landCells.push(Math.floor(count / 2));
-  // Seeds: downtown's, then the others far from every seed so far and from the water
-  const seeds = [];
-  // (each land cell's center made once)
-  const landCentres = landCells.map(centreOf);
-  const nearestLand = p => {
-    let best = 0, bestDistance = landCentres[0].distanceTo(p);
-    for (let k = 1; k < landCells.length; k++) { const d = landCentres[k].distanceTo(p); if (d < bestDistance) { best = k; bestDistance = d; } }
-    return landCells[best];
-  };
-  if (options.downtown && downtown) seeds.push(nearestLand(downtown));
-  for (let k = 0; k < styles.length; k++) {
-    const seedCentres = seeds.map(centreOf);
-    const scored = landCells.map((i, j) => {
-      const p = landCentres[j], apart = seeds.length ? Math.min(...seedCentres.map(c => c.distanceTo(p))) : 1e9;
-      return [Math.min(apart, shore[i] * cell * 3), i];
-    });
-    // one of the best few, so the same coast doesn't always give the same
-    // seeds (only they are sorted, best first, ties in cell order)
-    const best = scored.reduce((most, [score]) => Math.max(most, score), -Infinity);
-    const choices = scored.filter(([score]) => score >= best * .85).sort((a, b) => b[0] - a[0]);
-    seeds.push(choices[Math.floor(random() * choices.length)][1]);
-  }
-  // Styles to seeds: the arrangement the styles like best, with a little chance
-  const first = options.downtown && downtown ? 1 : 0, own = seeds.slice(first);
-  const size = Math.hypot(dimensions.x, dimensions.y) / 2;
-  const features = own.map(i => ({ downtown: downtown ? centreOf(i).distanceTo(downtown) / size : .5, water: Math.min(1, shore[i] * cell / 300) }));
-  const liking = styles.map(style => features.map(f => (prefer[style]?.downtown ?? 0) * f.downtown + (prefer[style]?.water ?? 0) * f.water + (random() - .5) * .5));
-  let order = styles.map((s, i) => i), bestScore = -Infinity;
-  const permute = (list, at) => {
-    if (at === list.length) {
-      const score = list.reduce((sum, seed, style) => sum + liking[style][seed], 0);
-      if (score > bestScore) { bestScore = score; order = list.slice(); }
-      return;
-    }
-    for (let i = at; i < list.length; i++) { [list[at], list[i]] = [list[i], list[at]]; permute(list, at + 1); [list[at], list[i]] = [list[i], list[at]]; }
-  };
-  if (styles.length <= 7) permute(styles.map((s, i) => i), 0);
-  const districts = seeds.map((seed, index) => {
-    const midtown = index < first, angle = random() * Math.PI;
-    return {
-      centre: centreOf(seed), style: midtown ? options.downtown : styles[order[index - first]] ?? null,
-      pace: midtown ? .62 : .8 + random() * .45, stretch: midtown ? .15 : random() * .8,
-      axis: [Math.cos(angle), Math.sin(angle)], noise: [random() * 200, random() * 200],
-    };
-  });
-  // Grow them all at once
-  const owner = new Int8Array(count).fill(-1), heap = new Heap();
-  districts.forEach((district, index) => heap.push(0, seeds[index] * 8 + index));
-  while (heap.size) {
-    const cost = heap.keys[0], value = heap.pop(), i = Math.floor(value / 8), index = value % 8;
-    if (owner[i] >= 0) continue;
-    owner[i] = index;
-    const d = districts[index], c = i % cols, r = Math.floor(i / cols);
-    for (const [dc, dr, length] of steps) {
-      const nc = c + dc, nr = r + dr, n = nr * cols + nc;
-      if (nc < 0 || nr < 0 || nc >= cols || nr >= rows || owner[n] >= 0) continue;
-      const along = (dc * d.axis[0] + dr * d.axis[1]) / length, x = origin.x + (nc + .5) * cell, y = origin.y + (nr + .5) * cell;
-      const rough = 1 + .55 * noise2D(x / 380 + d.noise[0], y / 380 + d.noise[1]);
-      heap.push(cost + length * (land[n] ? 1 : 12) * rough * (1 + d.stretch * along * along) / d.pace, n * 8 + index);
-    }
-  }
-  // Looked up through a small warp, so a border wanders within a cell or two too
-  const cellAt = (x, y) => {
-    const wx = x + noise2D(x / 150 + 3.1, y / 150) * 14, wy = y + noise2D(x / 150, y / 150 - 5.7) * 14;
-    const c = Math.max(0, Math.min(cols - 1, Math.floor((wx - origin.x) / cell))), r = Math.max(0, Math.min(rows - 1, Math.floor((wy - origin.y) / cell)));
-    return r * cols + c;
-  };
-  const neighbourhoodAt = (x, y) => Math.max(0, owner[cellAt(x, y)]);
-  const districtAt = (x, y) => districts[neighbourhoodAt(x, y)]?.style ?? null;
-  // How much a point is in a style's district, from 0 to 1: its cells,
-  // blurred over a street or so and looked up bilinearly (the streets ask at
-  // every step they trace)
-  const districtShare = style => {
-    let grid = new Float32Array(count);
-    for (let i = 0; i < count; i++) grid[i] = districts[owner[i]]?.style === style ? 1 : 0;
-    const radius = 3;
-    for (const horizontal of [true, false, true, false]) {
-      const out = new Float32Array(count);
-      for (let r = 0; r < rows; r++) for (let c = 0; c < cols; c++) {
-        let sum = 0, n = 0;
-        for (let k = -radius; k <= radius; k++) {
-          const cc = horizontal ? c + k : c, rr = horizontal ? r : r + k;
-          if (cc < 0 || rr < 0 || cc >= cols || rr >= rows) continue;
-          sum += grid[rr * cols + cc]; n++;
-        }
-        out[r * cols + c] = sum / n;
-      }
-      grid = out;
-    }
-    return point => {
-      const fx = Math.max(0, Math.min(cols - 1.001, (point.x - origin.x) / cell - .5)), fy = Math.max(0, Math.min(rows - 1.001, (point.y - origin.y) / cell - .5));
-      const c = Math.floor(fx), r = Math.floor(fy), tx = fx - c, ty = fy - r, at = (cc, rr) => grid[rr * cols + cc];
-      return (at(c, r) * (1 - tx) + at(c + 1, r) * tx) * (1 - ty) + (at(c, r + 1) * (1 - tx) + at(c + 1, r + 1) * tx) * ty;
-    };
-  };
-  return { neighbourhoods: districts, neighbourhoodAt, districtAt, districtShare };
-}
 
 function merge(base, extra) {
   const out = { ...base };
@@ -258,97 +101,99 @@ export function* generateCityStages(options = {}) {
   let mark = started;
   const lap = name => { const now = performance.now(); timings[name] = Math.round(now - mark); mark = now; };
   yield 'coast';
-  const { width, height } = o;
+  // The ring road is the island's outline, a shape of its own in every city
+  // (from its own random numbers), and the domain is the box round it
+  const ring = islandRing({ area: o.width * o.height * o.island.land }, mulberry32(seed ^ 0x51ab0c3d)), box = polygonBounds(ring);
+  const width = box.maxX - box.minX + 2 * o.island.inset, height = box.maxY - box.minY + 2 * o.island.inset;
+  const ringPolygon = ring.slice(0, -1), ringArea = offsetPolygon(ringPolygon, 3);
   const origin = new Vector(-width / 2, -height / 2), dimensions = new Vector(width, height);
   const field = new TensorField({ ...o.noise }, random);
-  // MapGenerator's recommended field: a grid at each corner of the middle 70%, and one radial
-  const spawnScale = .7, size = dimensions.clone().multiplyScalar(spawnScale);
-  const spawnOrigin = dimensions.clone().multiplyScalar((1 - spawnScale) / 2).add(origin);
-  const addGrid = location => field.addGrid(location, randomRange(random, width / 4, width), randomRange(random, 50), randomRange(random, Math.PI / 2));
-  addGrid(spawnOrigin); addGrid(spawnOrigin.clone().add(size));
-  addGrid(spawnOrigin.clone().add(new Vector(size.x, 0))); addGrid(spawnOrigin.clone().add(new Vector(0, size.y)));
-  const randomLocation = () => new Vector(random(), random()).multiply(size).add(spawnOrigin);
-  field.addRadial(randomLocation(), randomRange(random, width / 10, width / 5), randomRange(random, 50));
+  layGrids(field, ringPolygon, Math.hypot(width, height), random);
 
   const minorParams = { ...o.minor }, majorParams = { ...minorParams, ...o.major }, mainParams = { ...minorParams, ...o.main };
   // (two reaches of a river no nearer than both their bank roads need)
   const waterParams = { riverApart: 2 * (o.water.riverSize + reserved(PROFILES.riverbank)), ...minorParams, ...o.water };
   const integrator = new RK4Integrator(field, minorParams);
   const water = new WaterGenerator(integrator, origin, dimensions, waterParams, field, random);
-  if (o.coast) water.createCoast();
-  if (o.river) water.createRiver();
-  // The ring road closes every block at the edge of the city. It depends only
-  // on the domain and the sea, so the parks can already be closed by it.
-  const ring = o.closed ? ringRoad(origin, dimensions, { ...o.ring, noise: field.noise2D }) : null;
-  const ringArea = ring ? offsetPolygon(ring.slice(0, -1), 3) : null;
-  const insideRing = ring ? p => insideIndexed(p, ringArea) : () => true;
-  let ringRuns = [];
-  if (ring) {
-    // Start the loop on land so a run never wraps round its first point; it
-    // stops just across the coast road
-    const ringPolygon = ring.slice(0, -1), onShore = p => !insidePolygon(p, water.seaPolygon), start = Math.max(0, ringPolygon.findIndex(onShore));
-    const loop = [...ringPolygon.slice(start), ...ringPolygon.slice(0, start + 1)];
-    ringRuns = water.seaPolygon.length >= 3 ? clipInside(loop, water.seaPolygon, .6, false) : [loop];
-    // The runs either side of where the loop began are one road
-    const first = ringRuns[0], last = ringRuns[ringRuns.length - 1];
-    if (ringRuns.length > 1 && first[0].distanceTo(loop[0]) < 1e-6 && last[last.length - 1].distanceTo(loop[loop.length - 1]) < 1e-6) {
-      ringRuns = [[...last, ...first.slice(1)], ...ringRuns.slice(1, -1)];
-    }
-  }
+  if (o.river) water.createRiver(ringPolygon);
+  // (the river runs through; the streets stop just past the ring)
+  field.land = ringArea;
   lap('water');
   yield 'streets';
-  const radial = field.basisFields.find(basis => basis.FIELD_TYPE === FIELD_TYPE.Radial);
-  const downtownDistance = p => radial ? Math.hypot(p.x - radial.centre.x, p.y - radial.centre.y) / Math.max(1, radial._size) : 2;
-  // The neighborhoods (not the tensor field's grids: with their random sizes
-  // and decays one grid outweighs the rest nearly everywhere, and there are
-  // only four). They have their own random numbers, so the streets are the
-  // same whatever they are.
-  const { neighbourhoods, neighbourhoodAt, districtAt, districtShare } = layDistricts(o.districts, origin, dimensions, p => field.onLand(p) && insideRing(p), radial?.centre, field.noise2D, mulberry32(seed ^ 0x2c1b3c6d));
-  // The streets of a neighborhood with noise wind (not the coast or river,
-  // which have their own)
-  field.districtNoise = Object.entries(o.districts.winding ?? {}).filter(([style]) => neighbourhoods.some(n => n.style === style))
-    .map(([style, noise]) => ({ ...noise, share: districtShare(style) }));
-  // Near the ring the streets turn to meet it square or run along it, and
-  // for the side streets the ring is an existing streamline of the family
-  // that runs along it there, as MapGenerator keeps its coast: a street
-  // beside the ring stays a street's spacing from it, and the streets across
-  // it run on to it. (The avenues are left their own spacing, which the ring
-  // would crowd out.)
-  let edge = null;
-  if (ring && o.ring.align) {
-    field.alignWith(ring, o.ring.align);
-    edge = { majorGrid: new GridStorage(dimensions, origin, minorParams.dsep), minorGrid: new GridStorage(dimensions, origin, minorParams.dsep) };
-    for (let i = 0; i < ring.length - 1; i++) {
-      const a = ring[i], b = ring[i + 1], length = a.distanceTo(b), steps = Math.ceil(length / minorParams.dstep);
+  // The districts are planned before the streets, whose middle and winding
+  // depend on them, and settled once the avenues are there (see districts.js).
+  // They have their own random numbers: a draw more or less there leaves the
+  // generator's own as they were.
+  const districtRandom = mulberry32(seed ^ 0x2c1b3c6d);
+  const raster = landRaster(origin, dimensions, o.districts.cell, p => field.onLand(p));
+  const plan = planDistricts(o.districts, raster, districtRandom), { centre } = plan;
+  const downtownReach = plan.districts.find(d => d.role === 'downtown')?.radius ?? plan.radius * .35;
+  layCentre(field, centre, downtownReach, random);
+  // 0 at the middle of town, 1 at the edge of a round downtown
+  const downtown = { x: centre.x, y: centre.y, radius: downtownReach };
+  const downtownDistance = p => Math.hypot(p.x - downtown.x, p.y - downtown.y) / downtown.radius;
+  // The streets of a neighborhood with noise wind (not the river, which has
+  // its own): the avenues about where it is planned to be, the side streets
+  // where it is
+  const winding = shareOf => Object.entries(o.districts.winding).filter(([style]) => plan.districts.some(d => d.style === style)).map(([style, noise]) => ({ ...noise, share: shareOf(style) }));
+  field.districtNoise = winding(plan.shareOf);
+  // A road not traced from the field as it is now, as an existing streamline
+  // of the family that runs along it at each point, as MapGenerator keeps its
+  // coast: a street beside it stays a street's spacing from it, and the
+  // streets across it run on to it
+  const asStreamline = line => {
+    const grids = { majorGrid: new GridStorage(dimensions, origin, minorParams.dsep), minorGrid: new GridStorage(dimensions, origin, minorParams.dsep) };
+    for (let i = 0; i < line.length - 1; i++) {
+      const a = line[i], b = line[i + 1], length = a.distanceTo(b), steps = Math.ceil(length / minorParams.dstep);
       if (!length) continue;
       const tx = (b.x - a.x) / length, ty = (b.y - a.y) / length;
       for (let k = 0; k < steps; k++) {
         const p = new Vector(a.x + tx * length * k / steps, a.y + ty * length * k / steps);
         if (!field.onLand(p)) continue;
         const major = field.samplePoint(p).getMajor();
-        (Math.abs(major.x * tx + major.y * ty) >= Math.SQRT1_2 ? edge.majorGrid : edge.minorGrid).addSample(p);
+        (Math.abs(major.x * tx + major.y * ty) >= Math.SQRT1_2 ? grids.majorGrid : grids.minorGrid).addSample(p);
       }
     }
-  }
+    return grids;
+  };
+  const asStreamlines = roads => roads.allStreamlinesSimple.map(asStreamline);
+  // Near the ring the streets turn to meet it square or run along it. (The
+  // avenues are left their own spacing, which the ring would crowd out.)
+  // (its longer chords are near enough)
+  field.alignWith([...ringPolygon.filter((p, i) => i % 3 === 0), ringPolygon[0]], o.ring.align);
+  // An avenue through the middle of town, in half the cities one across it,
+  // and in some one more from there across the grids to the shore. Where
+  // there is a circus they meet in the middle of it, and are traced as if it
+  // were not there: by its own field an avenue would go round and round it.
+  const patches = field.patches, circus = patches.find(patch => patch.radial);
+  const middle = circus?.centre ?? new Vector(centre.x + (random() - .5) * downtownReach, centre.y + (random() - .5) * downtownReach);
+  const starts = circus || random() < .5 ? [middle, middle] : [middle];
+  field.patches = patches.filter(patch => patch !== circus);
+  const grand = random() < o.streets.grand ? grandAvenue(field, middle, ringPolygon, water.riverCentre, random) : null;
   // Each class of road is integrated, joined, simplified and then rounded,
   // so everything built on it later sees the final center lines.
-  const roads = (params, existing, ignoreRiver, radius) => {
+  const roads = (params, existing, ignoreRiver, radius, starts = []) => {
     const generator = new StreamlineGenerator(integrator, origin, dimensions, { ...params }, random);
     for (const s of existing) generator.addExistingStreamlines(s);
     field.ignoreRiver = ignoreRiver;
+    generator.starts = starts;
     generator.createAllStreamlines();
     field.ignoreRiver = false;
     generator.allStreamlinesSimple = generator.allStreamlinesSimple.map(s => filletPolyline(closeLoop(s), radius));
     return generator;
   };
-  const main = roads(mainParams, [water], true, BEND_RADIUS.main); lap('main');
-  const major = roads(majorParams, [water, main], true, BEND_RADIUS.major); lap('major');
+  lap('districts');
+  const main = roads(mainParams, [water], true, BEND_RADIUS.main, starts); lap('main');
+  field.patches = patches;
+  if (grand) main.allStreamlinesSimple.push(grand);
+  const major = roads(majorParams, [water, ...asStreamlines(main)], true, BEND_RADIUS.major); lap('major');
   const pickParks = (streamlines, count, cluster = false, target = 0) => {
     const graph = new Graph(streamlines, minorParams.dstep, false);
     const finder = new PolygonFinder(graph.nodes, { maxLength: o.parks.maxLength }, field);
     finder.findPolygons();
     // A park is a face of the finished network, so it must be closed inside the ring
-    const polygons = finder.polygons.filter(p => { const area = calcPolygonArea(p); return area >= o.parks.minArea && area <= o.parks.maxArea && p.every(insideRing); }), parks = [];
+    // (and not the middle of downtown, which is built up)
+    const polygons = finder.polygons.filter(p => { const area = calcPolygonArea(p); return area >= o.parks.minArea && area <= o.parks.maxArea && p.every(v => insideIndexed(v, ringArea)) && p.every(v => downtownDistance(v) > .7) && !insidePolygon(centre, p); }), parks = [];
     // Prefer faces near the size a park should be, then choose among the closest
     if (target) polygons.sort((a, b) => Math.abs(Math.log(calcPolygonArea(a) / target)) - Math.abs(Math.log(calcPolygonArea(b) / target))).splice(Math.max(count * 3, 3));
     if (polygons.length > count) {
@@ -362,37 +207,31 @@ export function* generateCityStages(options = {}) {
     } else parks.push(...polygons);
     return parks;
   };
-  const bigParks = pickParks(major.allStreamlinesSimple.concat(main.allStreamlinesSimple, water.streamlinesWithSecondaryRoad, ringRuns), o.parks.big, o.parks.clusterBig, o.parks.bigArea);
+  const bigParks = pickParks(major.allStreamlinesSimple.concat(main.allStreamlinesSimple, water.banks, [ring]), o.parks.big, o.parks.clusterBig, o.parks.bigArea);
   field.parks = bigParks.slice();
-  const minor = roads(minorParams, [water, main, major, ...(edge ? [edge] : [])], false, BEND_RADIUS.minor); lap('minor');
+  const { neighbourhoods, neighbourhoodAt, districtAt, shareOf, claim, downtown: settled } = settleDistricts(plan, raster, { avenues: [...main.allStreamlinesSimple, ...major.allStreamlinesSimple], parks: bigParks, field, random: districtRandom });
+  Object.assign(downtown, settled);
+  field.districtNoise = winding(shareOf); lap('superblocks');
+  const minor = roads(minorParams, [water, ...asStreamlines(main), major, asStreamline(ring)], false, BEND_RADIUS.minor); lap('minor');
   yield 'junctions';
 
   let roadList = [];
   for (const points of main.allStreamlinesSimple) roadList.push({ kind: 'main', points });
   for (const points of major.allStreamlinesSimple) roadList.push({ kind: 'major', points });
   for (const points of minor.allStreamlinesSimple) roadList.push({ kind: 'minor', points });
-  const waterRoads = water.allStreamlinesSimple.slice();
-  const coastLine = water.hasCoast ? waterRoads.shift() : null;
-  if (coastLine) roadList.push({ kind: 'coast', points: coastLine });
-  for (const points of waterRoads) roadList.push({ kind: 'riverbank', points });
-  if (water.riverSecondaryRoad.length > 1) roadList.push({ kind: 'riverbank', points: water.riverSecondaryRoad });
+  for (const points of water.banks) roadList.push({ kind: 'riverbank', points });
   // Minor streets stop at a park's edge, carried just across the street
   // round it; the park's own walks are laid out once the streets are final
   for (const park of field.parks) roadList = roadList.flatMap(road => road.kind !== 'minor' ? [road] : clipInside(road.points, park, .6, false).map(points => ({ ...road, points })));
   // Streets end on the ring
-  if (ring) {
-    const ringPolygon = ring.slice(0, -1);
-    roadList = roadList.flatMap(road => clipInside(road.points, ringPolygon).map(points => ({ ...road, points })));
-    for (const points of ringRuns) if (points.length > 1) roadList.push({ kind: 'ring', points });
-  }
-  // The ring and the waterside roads meet where each was clipped by the other
-  roadList = weldEnds(roadList);
+  roadList = roadList.flatMap(road => clipInside(road.points, ringPolygon).map(points => ({ ...road, points })));
+  roadList.push({ kind: 'ring', points: ring });
   // Loops too small for a block become circuses round a garden
   let circusList;
-  ({ roads: roadList, circuses: circusList } = circuses(roadList, { canPlace: p => field.onLand(p) && insideRing(p) && !field.inParks(p) }));
+  ({ roads: roadList, circuses: circusList } = circuses(roadList, { canPlace: p => field.onLand(p) && !field.inParks(p) }));
   // Trim overshoots, carry dead ends on to the next street, drop orphans
   roadList = cleanNetwork(roadList, { ...o.network, halfWidthOf: kind => reserved(ROAD_PROFILES[kind] ?? ROAD_PROFILES.minor),
-    canCross: (p, road) => field.onLand(p) && insideRing(p) && (road.kind === 'path') === field.inParks(p) });
+    canCross: (p, road) => field.onLand(p) && (road.kind === 'path') === field.inParks(p) });
   // Streets stopping on a road a few meters apart meet it in one place, or one gives way
   roadList = spreadJunctions(roadList);
   roadList = pruneNetwork(roadList, { stub: o.network.stub, Graph });
@@ -408,11 +247,11 @@ export function* generateCityStages(options = {}) {
       return faces.polygons;
     },
     directions: p => { const tensor = field.samplePoint(p); return [tensor.getMajor(), tensor.getMinor()]; },
-    canPlace: p => field.onLand(p) && insideRing(p) && !field.inParks(p),
+    canPlace: p => field.onLand(p) && !field.inParks(p),
   });
   // Boulevards, the ring's parkway, avenues, and each district's side streets
   // (the meters of boulevard are for a city the default size: a smaller one has fewer)
-  assignProfiles(roadList, { downtownDistance, boulevards: o.streets.boulevards * width * height / (DEFAULT_OPTIONS.width * DEFAULT_OPTIONS.height),
+  assignProfiles(roadList, { downtownDistance, boulevards: o.streets.boulevards * o.width * o.height / (DEFAULT_OPTIONS.width * DEFAULT_OPTIONS.height),
     streetStyle: p => o.streets.style?.(p, districtAt(p.x, p.y), downtownDistance(p)) ?? 'side' });
   // The streets round a big park can have moved since it was chosen (one cut
   // back where it met the ring at a slant, say, leaving the park open to the
@@ -439,12 +278,19 @@ export function* generateCityStages(options = {}) {
   }));
   for (const layout of parkLayouts) for (const points of layout.paths) roadList.push({ kind: 'path', points, profile: PROFILES.path });
   lap('network');
-  const roadIndex = new RoadIndex(roadList);
-  const streamlines = roadList.map(road => road.points);
+  let roadIndex = new RoadIndex(roadList), streamlines = roadList.map(road => road.points);
   // The navigation graph keeps dead ends; the lot graph drops them
-  const navGraph = new Graph(streamlines, minorParams.dstep, false);
+  let navGraph = new Graph(streamlines, minorParams.dstep, false);
+  // (a street the steps above left a little short of the one it met is
+  // carried on to it: see mendEnds)
+  const loose = looseEnds(navGraph);
+  if (loose.length) {
+    roadList = mendEnds(roadList, loose, { Graph });
+    roadIndex = new RoadIndex(roadList); streamlines = roadList.map(road => road.points);
+    navGraph = new Graph(streamlines, minorParams.dstep, false);
+  }
   lap('graph');
-  const lotGraph = new Graph(streamlines, minorParams.dstep, true);
+  const lotGraph = navGraph.trimmed();
   // Each block edge is set back by the width of the road it actually runs
   // along, which the graph knows; the nearest road is only a fallback.
   const edgeProfiles = new Map();
@@ -497,11 +343,7 @@ export function* generateCityStages(options = {}) {
     });
     // (on a carriageway by more than a graze, which only a segment within
     // its width can say: asked of every corner of every block's line)
-    const onRoad = p => {
-      let on = false;
-      roadIndex.each(p.x, p.y, widest, (segment, distance, t) => { if (!on && score(segment, distance, t, p.x, p.y) < -.75) on = true; });
-      return on;
-    };
+    const onRoad = p => roadIndex.some(p.x, p.y, widest, (segment, distance, t) => score(segment, distance, t, p.x, p.y) < -.75);
     const poked = polygon => {
       const b = polygonBounds(polygon);
       return endCorners.some(p => p.x > b.minX && p.x < b.maxX && p.y > b.minY && p.y < b.maxY && insidePolygon(p, polygon) && onRoad(p));
@@ -533,23 +375,13 @@ export function* generateCityStages(options = {}) {
     block.repaired = true;
     return kept;
   });
-  // Land and water for the whole world, from the ring road's promenade, the
-  // coast road's and the river's channel. The city stands on its blocks and
-  // its roads with their promenades: bare land on the shore past them (where
-  // the ring and the coast road round a corner) is sea.
+  // Land and water for the whole world, from the ring road's promenade and
+  // the river's channel
   yield 'waterfront';
-  let shore = null;
-  if (ring) {
-    let coast = null;
-    if (coastLine && water.seaPolygon.length >= 3) {
-      coast = { line: coastLine, reach: ROAD_PROFILES.coast.halfWidth + o.shore.quay, seaSide: seaSideOf(coastLine, new Vector(origin.x, origin.y), new Vector(width, height)) };
-    }
-    const island = islandOutline(ring, CLASS_PROFILES.ring.halfWidth + o.shore.quay);
-    const river = water.hasRiver && water.riverCentre?.length > 1 ? { centre: water.riverCentre, halfWidth: waterParams.riverSize - waterParams.riverBankSize } : null;
-    const bounds = { minX: origin.x - o.shore.sea, minY: origin.y - o.shore.sea, maxX: origin.x + width + o.shore.sea, maxY: origin.y + height + o.shore.sea };
-    shore = { island, coast, ...landAndWater({ island, coast, river, bounds,
-      keep: [...finder.polygons, ...bigParks, ...roadFootprints(roadList, road => road.profile.halfWidth + o.shore.quay + .5)] }), bounds };
-  }
+  const island = islandOutline(ring, CLASS_PROFILES.ring.halfWidth + o.shore.quay);
+  const river = water.hasRiver ? { centre: water.riverCentre, halfWidth: waterParams.riverSize - waterParams.riverBankSize } : null;
+  const bounds = { minX: origin.x - o.shore.sea, minY: origin.y - o.shore.sea, maxX: origin.x + width + o.shore.sea, maxY: origin.y + height + o.shore.sea };
+  const shore = { island, ...landAndWater({ island, river, bounds }), bounds };
   lap('shore');
   yield 'pavements';
   // Small parks and squares: whole blocks, well apart, away from the water
@@ -563,7 +395,7 @@ export function* generateCityStages(options = {}) {
   }
   const squares = o.parks.small + parks.length - bigParks.length;
   const candidates = blocks.map((block, index) => ({ block, index, area: calcPolygonArea(block.polygon), centre: polygonCentroid(block.polygon) }))
-    .filter(({ block, area }) => !block.park && area >= o.parks.smallArea[0] && area <= o.parks.smallArea[1] && block.polygon.every(p => insideRing(p) && field.onLand(p)));
+    .filter(({ block, area }) => !block.park && area >= o.parks.smallArea[0] && area <= o.parks.smallArea[1] && block.polygon.every(p => field.onLand(p)));
   for (let tries = 0; tries < 60 && parks.length < bigParks.length + squares && candidates.length; tries++) {
     const pick = candidates[Math.floor(random() * candidates.length)];
     if (parks.some(park => polygonCentroid(park.polygon).distanceTo(pick.centre) < o.parks.spacing)) continue;
@@ -576,16 +408,32 @@ export function* generateCityStages(options = {}) {
   const defaultStyle = (centre, district, downtown) => downtown < .7 ? { depth: 28, frontage: [24, 36], corner: [15, 22], minArea: o.lots.downtownMinArea }
     : downtown < 1.2 ? { depth: 25, frontage: [17, 26], corner: [12, 18], minArea: (o.lots.downtownMinArea + o.lots.minArea) / 2 }
       : { depth: 22, frontage: [14, 21], corner: [10, 15], minArea: o.lots.minArea };
-  finder.shrunkPolygons.forEach((shrunk, index) => {
+  const centres = finder.shrunkPolygons.map((shrunk, index) => {
     const block = blocks[index];
     // A repaired block steps in from the line it was left with
     if (block.repaired) shrunk = insetPolygon(reserveLines[index], -LOT_SETBACK);
     const inner = shrunk.length >= 3 ? chamferAcute(shrunk) : shrunk;
     block.inner = block.broken ? [] : inner;
-    if (block.inner.length < 3 || block.park) return;
-    const centre = polygonCentroid(inner), district = districtAt(centre.x, centre.y), downtown = downtownDistance(centre);
+    const centre = polygonCentroid(block.inner.length >= 3 ? inner : block.polygon);
+    block.district = claim(block.polygon, centre);
+    return centre;
+  });
+  // A block with none of its own district across any of its streets (those
+  // between went to another, their middles being there) joins the district it
+  // shares most street with
+  const sides = new Map(), nameOf = p => `${p.x.toFixed(2)},${p.y.toFixed(2)}`;
+  const facing = blocks.map(block => block.polygon.map((a, i) => { const b = block.polygon[(i + 1) % block.polygon.length], p = nameOf(a), q = nameOf(b); return { key: p < q ? p + q : q + p, length: a.distanceTo(b) }; }));
+  facing.forEach((list, index) => { for (const { key } of list) (sides.get(key) ?? sides.set(key, []).get(key)).push(index); });
+  blocks.forEach((block, index) => {
+    const shared = new Map();
+    for (const { key, length } of facing[index]) for (const other of sides.get(key)) if (other !== index) shared.set(blocks[other].district, (shared.get(blocks[other].district) ?? 0) + length);
+    if (!shared.size || shared.has(block.district) || bigParks.some(park => block.polygon.some(p => park.some(q => p.distanceTo(q) < .5)))) return;
+    block.district = claim(block.polygon, centres[index], [...shared].reduce((most, each) => each[1] > most[1] ? each : most)[0]);
+  });
+  blocks.forEach((block, index) => {
+    const { inner, district } = block, centre = centres[index], downtown = downtownDistance(centre);
+    if (inner.length < 3 || block.park) return;
     const style = { ...defaultStyle(centre, district, downtown), ...(o.lots.style?.(centre, district, downtown) ?? {}) };
-    block.district = district;
     // (A draw that once meant to keep a few blocks whole, though none ever
     // were; it stays so every city keeps the same lots.)
     random();
@@ -613,11 +461,9 @@ export function* generateCityStages(options = {}) {
   return {
     seed, width, height, origin: { x: origin.x, y: origin.y },
     roads: roadList, roadIndex, streamlines, ring,
-    coastline: water.coastline, coastLine, sea: water.seaPolygon, river: water.riverPolygon, riverStreamline: water.riverStreamline, riverCentre: water.riverCentre ?? null,
-    riverWidth: waterParams.riverSize - waterParams.riverBankSize, shore,
-    hasCoast: water.hasCoast, hasRiver: water.hasRiver,
+    river: water.riverPolygon, riverCentre: water.riverCentre, riverWidth: waterParams.riverSize - waterParams.riverBankSize, shore, hasRiver: water.hasRiver,
     parks: parks.map(park => park.polygon), parkInfo: parks, parkLayouts, blocks, lots, lotBlocks, lotEdges, lotDepths, nav, field, joints, reserveJoints: laid.joints,
-    districts: neighbourhoods, neighbourhoodAt, districtAt, downtownDistance,
+    districts: neighbourhoods, neighbourhoodAt, districtAt, downtown, downtownDistance,
     sampleDirection: (x, y) => field.samplePoint(new Vector(x, y)).getMajor(),
     timings,
   };
@@ -698,8 +544,8 @@ export function cityStats(city) {
   const areas = city.lots.map(calcPolygonArea).sort((a, b) => a - b);
   return {
     seed: city.seed, timings: city.timings,
-    roads: Object.fromEntries(['main', 'major', 'minor', 'ring', 'coast', 'riverbank', 'path'].map(kind => [kind, { count: city.roads.filter(r => r.kind === kind).length, km: Math.round(length(kind) / 100) / 10 }])),
-    hasCoast: city.hasCoast, hasRiver: city.hasRiver, seaVertices: city.sea.length, riverVertices: city.river.length,
+    roads: Object.fromEntries(['main', 'major', 'minor', 'ring', 'riverbank', 'path'].map(kind => [kind, { count: city.roads.filter(r => r.kind === kind).length, km: Math.round(length(kind) / 100) / 10 }])),
+    hasRiver: city.hasRiver, riverVertices: city.river.length,
     parks: city.parks.length, blocks: city.blocks.length, sidewalks: city.blocks.filter(b => b.sidewalk.length).length, lots: city.lots.length,
     lotArea: { min: Math.round(areas[0]), median: Math.round(areas[Math.floor(areas.length / 2)]), max: Math.round(areas[areas.length - 1]) },
     navNodes: city.nav.length, navEdges: city.nav.reduce((sum, n) => sum + n.adj.length, 0) / 2,

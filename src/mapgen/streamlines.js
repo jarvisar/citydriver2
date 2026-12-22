@@ -12,7 +12,7 @@ import { simplify } from './simplify.js';
 export default class StreamlineGenerator {
   constructor(integrator, origin, worldDimensions, params, random = Math.random) {
     this.integrator = integrator; this.origin = origin; this.worldDimensions = worldDimensions;
-    this.params = params; this.random = random;
+    this.params = params; this.random = random; this.starts = [];
     if (params.dstep > params.dsep) throw new Error('Streamline sample distance bigger than dsep');
     params.dtest = Math.min(params.dtest, params.dsep);
     this.majorGrid = new GridStorage(worldDimensions, origin, params.dsep);
@@ -73,8 +73,10 @@ export default class StreamlineGenerator {
   // Assumes s has already generated
   addExistingStreamlines(s) { this.majorGrid.addAll(s.majorGrid); this.minorGrid.addAll(s.minorGrid); }
   createAllStreamlines() {
-    let major = true;
-    while (this.createStreamline(major)) major = !major;
+    // One of each family by turns until there is no room for either.
+    // (MapGenerator stops at the first with none, which left stretches of one
+    // family's streets with next to none across them.)
+    for (let major = true, full = 0; full < 2; major = !major) full = this.createStreamline(major) ? 0 : full + 1;
     this.joinDanglingStreamlines();
   }
   simplifyStreamline(streamline) { return simplify(streamline, this.params.simplifyTolerance); }
@@ -99,14 +101,20 @@ export default class StreamlineGenerator {
   samplePoint() {
     return new Vector(this.random() * this.worldDimensions.x, this.random() * this.worldDimensions.y).add(this.origin);
   }
-  // A random seed clear of the other streamlines, or null after seedTries
+  // A seed clear of the other streamlines, one of `starts` first (if a
+  // streamline could pass there at all) and then anywhere at random, or null
+  // after seedTries
   getSeed(major) {
-    let seed = this.samplePoint(), i = 0;
-    while (!this.isValidSample(major, seed, this.paramsSq.dsep)) {
-      if (i >= this.params.seedTries) return null;
-      seed = this.samplePoint(); i++;
+    const start = this.starts.shift();
+    if (start && this.isValidSample(major, start, this.paramsSq.dtest)) return start;
+    // (only tries on land count: an island may fill little more than half its box)
+    for (let i = 0; i <= this.params.seedTries;) {
+      const seed = this.samplePoint();
+      if (!this.integrator.onLand(seed)) continue;
+      if (this.isValidSample(major, seed, this.paramsSq.dsep)) return seed;
+      i++;
     }
-    return seed;
+    return null;
   }
   isValidSample(major, point, dSq, bothGrids = false) {
     let gridValid = this.grid(major).isValidSample(point, dSq);

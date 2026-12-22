@@ -43,7 +43,7 @@ try {
           .sort((a, b) => { const p = middle(a), q = middle(b); return Math.hypot(p.u - d.centre.x, p.s - d.centre.y) - Math.hypot(q.u - d.centre.x, q.s - d.centre.y); })[0];
         return e && { name: d.style.toLowerCase().replaceAll(' ', '-'), ...middle(e), view: 'third' };
       }).filter(Boolean);
-      for (const kind of ['coast', 'riverbank', 'main', 'ring']) {
+      for (const kind of ['riverbank', 'main', 'ring']) {
         const e = edges.filter(e => e.kind === kind).sort((a, b) => b.length - a.length)[0];
         if (e) result.push({ name: kind, ...middle(e), view: 'first' });
       }
