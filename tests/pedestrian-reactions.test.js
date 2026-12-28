@@ -294,6 +294,33 @@ test('a waiting fare hopped over by a car is still at their spot, and a party ke
   } finally { view.dispose(); props.dispose(); }
 });
 
+test('the fares\' markers are in the scene only while there are fares to show, and are the same ones when they come back', () => {
+  const scene = new THREE.Scene(), view = new TaxiView(scene), start = journeyStart();
+  const run = { running: true, status: 'pickup', revision: 1, customers: [{ id: 'fare', s: start.s, u: start.u, axis: 'north', side: 1, heading: 0, passengers: 1, color: '#ffffff' }] };
+  const drawn = () => { let found = false; scene.traverse(object => { if (object.name === 'taxi-markers') found = true; }); return found; };
+  try {
+    view.render({ ...run, running: false }, car(1e4, 1e4), 0, 10); assert.equal(drawn(), false);
+    view.render(run, car(1e4, 1e4), 0, 10); assert.equal(drawn(), true);
+    const [marker] = view.markers;
+    view.render({ ...run, running: false }, car(1e4, 1e4), 0, 11); assert.equal(drawn(), false);
+    view.render(run, car(1e4, 1e4), 0, 12); assert.equal(drawn(), true); assert.equal(view.markers[0], marker);
+  } finally { view.dispose(); }
+});
+
+test('a fare\'s badge is full size nearby, shrinks away with distance and is not drawn far off', () => {
+  const view = new TaxiView(new THREE.Scene()), start = journeyStart(), material = new THREE.SpriteMaterial();
+  // (a badge is painted on a canvas, which there is none of here)
+  view.badge = () => material;
+  const run = { running: true, status: 'pickup', revision: 1, customers: [{ id: 'far-fare', s: start.s, u: start.u, axis: 'north', side: 1, heading: 0, passengers: 1, color: '#ffffff' }] };
+  try {
+    const at = metres => { view.render(run, { ...car(start.u, -(start.s - metres)), s: start.s - metres, u: start.u }, 0, 10); const { badge } = view.markers[0]; return badge.visible ? badge.scale.x : 0; };
+    const near = at(20); assert.ok(near > 3);
+    assert.equal(at(90), near);
+    assert.ok(at(130) < near * .7 && at(130) > 0); assert.equal(at(170), 0); assert.equal(at(300), 0);
+    assert.equal(at(20), near);
+  } finally { view.dispose(); material.dispose(); }
+});
+
 test('in the city, a pair knocked apart gets back together and walks on', () => {
   const scene = new THREE.Scene(), world = new CitydriverWorld(scene), start = journeyStart();
   const props = new LooseProps(scene, new THREE.MeshBasicMaterial()), contacts = new PedestrianContacts();

@@ -1,16 +1,12 @@
 import assert from 'node:assert/strict';
 import { mkdir, readFile } from 'node:fs/promises';
 import path from 'node:path';
-import { chromium } from '@playwright/test';
-import { build, createServer, preview } from 'vite';
+import { build, preview } from 'vite';
+import { LIMIT, launch, serve, standInPointerLock } from './browser.mjs';
 
 const out = path.resolve('.artifacts/startup');
 await mkdir(out, { recursive: true });
-const browser = await chromium.launch({
-  ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH }
-    : process.platform === 'win32' ? { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' } : {}),
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
-});
+const browser = await launch();
 let checks = 0;
 
 async function fixture(url, scenario, gamePath, loaderPath, mobile = false) {
@@ -20,7 +16,7 @@ async function fixture(url, scenario, gamePath, loaderPath, mobile = false) {
     ...(mobile ? { isMobile: true, hasTouch: true } : {}),
   });
   const page = await context.newPage();
-  page.setDefaultTimeout(90000);
+  page.setDefaultTimeout(LIMIT); await page.addInitScript(standInPointerLock);
   await context.addInitScript(() => {
     window.startupEvents = [];
     window.addEventListener('error', event => startupEvents.push(event.target.src ?? event.message), true);
@@ -89,10 +85,9 @@ async function fixture(url, scenario, gamePath, loaderPath, mobile = false) {
 }
 
 try {
-  const dev = await createServer({ server: { port: 0, host: '127.0.0.1', watch: null }, logLevel: 'error' });
-  await dev.listen();
+  const dev = await serve();
   try {
-    const url = `http://127.0.0.1:${dev.httpServer.address().port}/?seed=4817&ao=0`;
+    const url = `${dev.url}?seed=4817&ao=0`;
     for (const scenario of ['optional', 'module', 'throw', 'reject']) await fixture(url, scenario, '/src/main.js');
     await fixture(url, 'optional', '/src/main.js', null, true);
   } finally { await dev.close(); }

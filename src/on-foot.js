@@ -5,6 +5,7 @@ import { rock, rockFrom } from './impact.js';
 import { BUS_MODEL, BUS_DOORS } from './traffic-models.js';
 import { parkedSpec } from './special-models.js';
 import { PLAYER_LOOK, WALKER_SPEC } from './walker.js';
+import { markerCone } from './destination-arrow.js';
 import { cityCell } from './world/city.js';
 
 // Getting out of the car and into another, in free drive (the walking is
@@ -18,7 +19,9 @@ import { cityCell } from './world/city.js';
 // the car faces (see CityTraffic.giveBack). So can a car parked along the
 // curb, while there is traffic: its bay stays empty, and where they get out
 // it stands as though knocked loose to there, going back to its bay once
-// they are well away (see CityTraffic.leaveParked).
+// they are well away (see CityTraffic.leaveParked). With the traffic switched
+// off there is nobody to take a borrowed car: it stands where they left it
+// until they are LENT m away, or the traffic is back.
 //
 // On foot, E or Y picks the car they face within ENTER as GTA does (a marker
 // floats over it, see EnterMarker), they go to its door by themselves (a
@@ -44,7 +47,7 @@ const REACH = 1.1, ENTER = 8;
 // Left flying, it lands itself, unless it gets DRONE_FAR m from them first,
 // or out of the streets built round them, where nothing is solid
 // (skimming off out to sea), when the garage has it back.
-const HALT = .8, BAIL = 6, LEAP = 3, DRONE_FAR = 700;
+const HALT = .8, BAIL = 6, LEAP = 3, DRONE_FAR = 700, LENT = 150;
 // Seconds to get to a car before they give up, and to hop into it
 const APPROACH = 5, BOARD = .45;
 // Where they step out, in order: by the driver's door (they drive on the
@@ -78,7 +81,7 @@ export class OnFoot {
     this.vehicle = vehicle; this.traffic = traffic; this.appearance = appearance;
     // The garage actor stays alive while parked or landing. City cars are
     // owned by the traffic; the player's active actor identifies any loan.
-    this.garage = null;
+    this.garage = null; this.lent = null;
     // Stopping, to get out as soon as the car is still
     this.leaving = false;
     // Going to a car to get in ({ target, since }), and hopping in ({ target, side })
@@ -169,30 +172,45 @@ export class OnFoot {
     }
     if (this.boarding) {
       const { target } = this.boarding, walker = v.walker;
-      if (!walker || !this.shapeOf(target)) { this.boarding = null; if (walker) walker.board = null; }
+      // (a reset part way into it stands them up in the street: see Walker.takeOver)
+      if (!walker?.board || !this.shapeOf(target)) { this.boarding = null; if (walker) walker.board = null; }
       else if (walker.boarded) said = this.enter(target) || said;
       else if (!this.boarding.moving) this.hold(target);
     }
+    const lent = this.lent?.body;
+    if (lent) {
+      if (this.traffic.enabled || Math.hypot(lent.s - v.s, lent.u - v.u) > LENT) this.returnLent(); else this.stand(lent, dt, chunks);
+    }
     const car = this.parked;
     if (!car) return said;
-    car.previousPosition.copy(car.position); car.previousQuaternion.copy(car.quaternion);
-    if (car.actor.control === 'landing') return this.fly(car, dt, chunks) || said;
-    // (one left up on a roof stays just where it is: nothing but them reaches it there)
-    if (car.perch === undefined) this.traffic.slide(car, dt, chunks);
-    if (car.rock && !rock(car.rock, dt)) car.rock = null;
-    this.traffic.pose(car);
-    if (car.perch !== undefined) car.position.y = car.perch;
-    this.traffic.collidePlayer(car, v);
-    if (car.loose.vx || car.loose.vz || car.loose.spin) this.traffic.knockOn(car);
+    if (car.actor.control === 'landing') {
+      car.previousPosition.copy(car.position); car.previousQuaternion.copy(car.quaternion);
+      return this.fly(car, dt, chunks) || said;
+    }
+    this.stand(car, dt, chunks);
     return said;
   }
+  // A step of a car left standing: knocked about, and in their way
+  stand(car, dt, chunks) {
+    car.previousPosition.copy(car.position); car.previousQuaternion.copy(car.quaternion);
+    // (one left up on a roof or a ramp stays just as it is: nothing but them reaches it there)
+    if (car.perch === undefined) {
+      this.traffic.slide(car, dt, chunks);
+      if (car.rock && !rock(car.rock, dt)) car.rock = null;
+      this.traffic.pose(car);
+    }
+    this.traffic.collidePlayer(car, this.vehicle);
+    if (car.loose.vx || car.loose.vz || car.loose.spin) this.traffic.knockOn(car);
+  }
   render(alpha = 1, origin = 0) {
-    const car = this.parked;
-    if (!car) return;
-    if (car.actor.control === 'landing') { car.actor.motion.render(alpha, origin); return; }
-    const t = Math.min(1, Math.max(0, alpha));
-    car.car.position.lerpVectors(car.previousPosition, car.position, t); car.car.position.z += origin;
-    car.car.quaternion.slerpQuaternions(car.previousQuaternion, car.quaternion, t);
+    for (const actor of [this.garage, this.lent]) {
+      const car = actor && actor.control !== 'player' ? actor.body : null;
+      if (!car) continue;
+      if (actor.control === 'landing') { actor.motion.render(alpha, origin); continue; }
+      const t = Math.min(1, Math.max(0, alpha));
+      car.car.position.lerpVectors(car.previousPosition, car.position, t); car.car.position.z += origin;
+      car.car.quaternion.slerpQuaternions(car.previousQuaternion, car.quaternion, t);
+    }
   }
   // Something flying left with nobody aboard, setting itself down with
   // its existing pilot. Once it has stopped
@@ -239,6 +257,7 @@ export class OnFoot {
       if (actor.source === 'traffic') this.traffic.giveBack(actor.body);
       else if (actor.home) this.traffic.leaveParked(actor.home);
     }
+    this.returnLent(false);
     this.dropParked();
   }
   setCar(id, options) {
@@ -336,6 +355,8 @@ export class OnFoot {
     // (their own, unless it is still coming down with nobody aboard, or rolling)
     const own = this.parked, landing = own?.actor.control === 'landing' ? own.actor.motion : null;
     if (own && (!landing || (landing.pilot.landed && Math.abs(landing.speed) < 2)) && near(own.position.x, own.position.z)) visit({ car: own, own: true });
+    const lent = this.lent?.body;
+    if (lent && near(lent.position.x, lent.position.z)) visit({ car: lent, lent: true });
     if (!traffic.enabled) return;
     // (a traffic car sent round to turn up somewhere else is a new car: see shapeOf)
     for (const car of traffic.vehicles) if (car.edge && car.car.visible && near(car.position.x, car.position.z)) visit({ car, generation: car.generation });
@@ -352,7 +373,7 @@ export class OnFoot {
   shapeOf(found) {
     const shape = this.shape ??= {}, traffic = this.traffic;
     const of = (car, height) => Object.assign(shape, { x: car.position.x, z: car.position.z, y: car.position.y, heading: car.heading, halfWidth: car.spec.width / 2, halfLength: car.spec.length / 2, along: doorAlong(car.spec), seat: car.spec.seat ?? .3, top: height });
-    if (found.own) return found.car === this.parked ? of(found.car, found.car.profile?.height ?? 1.6) : null;
+    if (found.own || found.lent) return found.car === (found.own ? this.parked : this.lent?.body) ? of(found.car, found.car.profile?.height ?? 1.6) : null;
     if (found.car) {
       const car = found.car, same = found.generation === undefined || car.generation === found.generation;
       return same && traffic.enabled && car.edge && car.car.visible && traffic.vehicles.includes(car) ? of(car, car.profile?.height ?? 1.6) : null;
@@ -427,7 +448,7 @@ export class OnFoot {
   enter(found) {
     const side = this.boarding?.side ?? -1;
     this.boarding = null;
-    const said = found.own ? this.getBackIn() : found.bay ? this.borrowParked(found.bay) : this.borrow(found.car);
+    const said = found.own ? this.getBackIn() : found.lent ? this.getBackInLent() : found.bay ? this.borrowParked(found.bay) : this.borrow(found.car);
     // (the car dips on its springs toward the side they climbed in)
     if (!this.walking) rockFrom(this.vehicle.jolt, 0, side * CLIMB);
     return said;
@@ -482,6 +503,12 @@ export class OnFoot {
   // steps it next, without a second pose or a model packet to synchronize.
   leave(actor) {
     if (actor.source === 'garage') { this.park(actor); return this.parked; }
+    if (!this.traffic.enabled) {
+      this.returnLent(false); this.lent = actor; this.setDown(actor);
+      // (off its street, or it would make for its lane by itself: see CityTraffic.slide)
+      actor.body.edge = null;
+      return actor.body;
+    }
     if (actor.source === 'traffic') this.traffic.giveBack(actor.body, actor.body);
     else this.traffic.leaveParked(actor.home, actor.body);
     return actor.body;
@@ -525,7 +552,7 @@ export class OnFoot {
       if (solid.top === undefined || (floor < roofSurface(solid, at) - STEP && !passesUnder(solid, floor + 2))) blocked = true;
     });
     if (blocked) return NaN;
-    const traffic = this.traffic, cars = [...(traffic.enabled ? [...traffic.vehicles, ...traffic.woken.filter(car => car.parked)] : []), ...(this.parked ? [this.parked] : [])];
+    const traffic = this.traffic, cars = [...(traffic.enabled ? [...traffic.vehicles, ...traffic.woken.filter(car => car.parked)] : []), ...(this.parked ? [this.parked] : []), ...(this.lent ? [this.lent.body] : [])];
     return cars.some(car => {
       const dx = x - car.position.x, dz = z - car.position.z, cos = Math.cos(car.heading), sin = Math.sin(car.heading);
       return Math.abs(dx * cos + dz * sin) < car.spec.width / 2 + r && Math.abs(dx * sin - dz * cos) < car.spec.length / 2 + r;
@@ -536,26 +563,50 @@ export class OnFoot {
   // was, flown by nobody, until it has set down and stopped (see fly).
   park(actor) {
     this.garage = actor;
-    const model = actor.model, car = actor.body, motion = actor.motion, pilot = motion.pilot;
-    car.profile = car.spec.profile; car.handbrake = true; car.dazed = 0; car.moved = false;
-    car.loose = { vx: 0, vz: 0, spin: 0 }; car.rock = null;
+    const car = actor.body, motion = actor.motion, pilot = motion.pilot;
     if (pilot) {
+      car.profile = car.spec.profile; car.handbrake = true; car.dazed = 0; car.moved = false;
+      car.loose = { vx: 0, vz: 0, spin: 0 }; car.rock = null;
       actor.transfer('landing'); pilot.unmanned = true; pilot.events = [];
       motion.update(0, {});
       car.previousPosition.copy(car.position); car.previousQuaternion.copy(car.quaternion);
       return;
     }
+    this.setDown(actor);
+  }
+  setDown(actor) {
+    const model = actor.model, car = actor.body, motion = actor.motion;
+    car.profile = car.spec.profile; car.handbrake = true; car.dazed = 0; car.moved = false;
+    car.loose = { vx: 0, vz: 0, spin: 0 }; car.rock = null;
     car.speed = 0; actor.transfer('parked');
     model.body.rotation.set(0, 0, 0);
     for (const wheel of model.wheels) if (wheel.front) wheel.pivot.rotation.y = 0;
     for (const light of model.nightLights) light.material.emissiveIntensity = light.day;
-    this.traffic.pose(car); car.previousPosition.copy(car.position); car.previousQuaternion.copy(car.quaternion);
+    // (on a mound in the park or a river jump's deck, at the height and the
+    // tilt it stands at: put on the street under it, it was out of sight)
+    if (motion.carAir.shape || car.position.y > this.vehicle.route.height(car.s, car.u) + .5) car.perch = car.position.y; else this.traffic.pose(car);
+    car.previousPosition.copy(car.position); car.previousQuaternion.copy(car.quaternion);
     this.traffic.playerCars.push(car);
   }
-  unpark() {
-    const list = this.traffic.playerCars, at = list.indexOf(this.parked);
+  unpark() { this.unlist(this.parked); this.garage = null; }
+  unlist(car) {
+    const list = this.traffic.playerCars, at = list.indexOf(car);
     if (at >= 0) list.splice(at, 1);
-    this.garage = null;
+  }
+  // A borrowed car left standing with the traffic off goes back to it, driving
+  // on from there if the traffic is back (`here`), or to its bay
+  returnLent(here = this.traffic.enabled) {
+    const actor = this.lent;
+    if (!actor) return;
+    this.lent = null; this.unlist(actor.body); actor.body.handbrake = false; actor.body.perch = undefined;
+    if (actor.source === 'traffic') this.traffic.giveBack(actor.body, here ? actor.body : null);
+    else this.traffic.leaveParked(actor.home, here ? actor.body : null);
+  }
+  getBackInLent() {
+    const actor = this.lent;
+    this.lent = null; this.unlist(actor.body); actor.body.handbrake = false;
+    this.vehicle.takeControl(actor, { paint: actor.motion.paintColor, speed: 0 });
+    return '';
   }
   // Into their own car, where it stands (a rotor or a propeller still
   // winding down picks up from there)
@@ -587,13 +638,12 @@ export class OnFoot {
 // A marker over the car E or Y would get them into (see OnFoot.target), as
 // Sleeping Dogs and Hit & Run float one over a car to take: a small point in
 // free drive's teal, bobbing and turning over its roof, a little bigger
-// while they go to it
-const MARKER_LIFT = .55;
+// while they go to it. Its faces are two tones and a light top (see
+// markerCone), or it was a flat triangle that never seemed to turn.
+const MARKER_LIFT = .62;
 export class EnterMarker {
   constructor(scene) {
-    const geometry = new THREE.ConeGeometry(.19, .34, 4);
-    geometry.rotateX(Math.PI);
-    this.mesh = new THREE.Mesh(geometry, new THREE.MeshBasicMaterial({ color: '#5fd0c0' }));
+    this.mesh = new THREE.Mesh(markerCone(.25, .45), new THREE.MeshBasicMaterial({ color: '#7be8d6', vertexColors: true, toneMapped: false }));
     this.mesh.name = 'enter-marker'; this.mesh.visible = false; this.mesh.userData.ambientOcclusion = false;
     scene.add(this.mesh);
     this.target = null; this.checked = -Infinity;

@@ -26,7 +26,9 @@ export function setupMenuIdle({ app, welcome, fade, rendering, enabled }) {
     const woke = wake();
     // A tap on the sleeping menu should not become a driving gesture.
     if (woke && ['pointerdown', 'keydown', 'click', 'wheel'].includes(event.type)) {
-      event.preventDefault(); event.stopImmediatePropagation();
+      // (a page is never let stop the wheel from up here, and says so in the console)
+      if (event.type !== 'wheel') event.preventDefault();
+      event.stopImmediatePropagation();
       // (nor its click, which comes once the menu is awake: on a phone it
       // pressed whatever button was under the finger, and started a drive)
       if (event.type === 'pointerdown') swallow = performance.now() + 1000;

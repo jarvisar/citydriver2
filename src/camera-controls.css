@@ -1,10 +1,7 @@
-.camera-settings .weather-setting { margin: 0 0 12px; }
 .camera-settings .weather-setting select { min-width: 0; max-width: 65%; }
-.camera-settings .camera-input-controls { margin-top: 18px; padding-top: 16px; border-top: 1px solid var(--city-line); }
+.camera-settings .camera-input-controls { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: 6px; padding-top: 14px; border-top: 1px solid var(--city-line); }
 .camera-settings .panel-button { width: 100%; }
-.camera-settings .weather-note { margin: 8px 0 12px; }
 .camera-settings input:disabled { opacity: .4; cursor: default; }
-.camera-input-controls #reset-look { margin-top: 6px; }
 /* A second row under the pause bar on a tablet. A phone has no room to
    spare for them: the distance is in the Camera settings, and the camera
    recenters by itself once the look thumb lets go. */

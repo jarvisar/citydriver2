@@ -8,7 +8,7 @@ import { calcPolygonArea, insidePolygon } from '../mapgen/polygon-util.js';
 // a slant, a strip between the ring road and a street beside it) is a planted
 // island rather than bare paving: a lawn inside a paved rim, with trees where
 // there is room and on the bigger ones a flower bed or a sculpture. What
-// stands on each is placed with the street furniture (city-streets.js).
+// stands on each is placed with the street furniture (street-furniture.js).
 export const ISLAND_RIM = 1.5;
 let islands = null, byBlock = null;
 export function cityIslands() {

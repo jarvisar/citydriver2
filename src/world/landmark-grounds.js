@@ -39,7 +39,7 @@ export const GROUNDS = {
 };
 // Paint for the rolling stock, by the place's variant
 const TRAMS = ['#c9463d', '#2f6b8a', '#d49a2e'], TRAINS = ['#6d2c34', '#2f5d4a', '#34507a'];
-const RAIL = '#5d6061', PATH = '#d2c7ae', BALLAST = '#8b857a', BUFFER = '#8a3b32', POST_RED = '#b8453a';
+const RAIL = '#5d6061', PATH = '#d2c7ae', BALLAST = '#8b857a', TRACKBED = '#938d80', BUFFER = '#8a3b32', POST_RED = '#b8453a';
 const STAND_SEATS = '#3b6e96', RAILING = '#3d4246', COPING = '#e4dfd2';
 // The heights things stand at: the lawn, the forecourt's paving, a slab laid on either
 const LAWN_TOP = G + .05, PAVED_TOP = G + .07, SLAB_TOP = G + .1;
@@ -121,10 +121,11 @@ export function planGrounds(g) {
       if (r) { add('platforms', r, { paint, across: true, tracks: 2 }); continue; }
       add('platforms', spot(6.6, Math.min(g.D, 36), ['left', 'right'], 1), { paint, across: false, tracks: 1 });
     } else if (kind === 'tracks') {
-      // A track out of each workshop door across the yard toward the street
+      // A track out of each workshop door across the yard to a buffer short of the lot's edge
       for (const u of g.doors) {
-        const r = { u, v: g.front - g.setback / 2, w: 3, d: g.setback - .5 };
-        if (r.d > 2 && fits({ ...r, w: 1, d: r.d - 2 })) { features.push({ kind: 'track', ...r }); held.push(r); }
+        let d = 0;
+        while (d < 30 && [-1.4, 1.4].every(side => g.onLot(u + side, g.front - d - 1.5))) d += .5;
+        if (d > 3) { const r = { u, v: g.front - d / 2, w: 3, d }; features.push({ kind: 'track', ...r }); held.push(r); }
       }
     } else if (kind === 'siding') {
       // and a tram standing on a siding beside or behind the sheds
@@ -231,6 +232,11 @@ export function buildGrounds(g, plan) {
       else box(u + side * GAUGE / 2, G + .15, v, .08, .1, length, RAIL);
     }
   };
+  // Where a track ends, at v
+  const buffer = (u, v) => {
+    box(u, G + .55, v, 2.1, .9, .5, BUFFER); box(u, G + .72, v - .27, 1.7, .22, .06, COPING);
+    hold(u, v, 2.1, .5, G + 1);
+  };
   // Street furniture that a car can knock over, standing on the ground at `y`
   const fitting = (kind, u, v, yaw, y, collider) => {
     const p = at(u, v), item = c.prop?.(kind, p.x, p.s, yaw, y);
@@ -255,12 +261,11 @@ export function buildGrounds(g, plan) {
     if (f.build) { f.build(g, f); continue; }
     if (f.kind === 'platforms') { platforms(g, f, { slab, hold, stock, rails, fitting }); continue; }
     if (c.distant) continue;
-    if (f.kind === 'track') rails(u, v, d);
+    if (f.kind === 'track') { slab(2.3, d, v, u, SLAB_TOP, TRACKBED); rails(u, v + .3, d - .6); buffer(u, v - d / 2 + .5); }
     else if (f.kind === 'siding') {
       slab(3.6, d, v, u, SLAB_TOP, BALLAST);
       rails(u, v, d - .4);
-      box(u, G + .55, v + d / 2 - .45, 2.1, .9, .5, BUFFER);
-      hold(u, v + d / 2 - .45, 2.1, .5, G + 1);
+      buffer(u, v + d / 2 - .45);
       stock(`rail-tram-${f.paint}`, tram(f.paint), u, v - .6);
       hold(u, v - .6, 2.6, TRAM_LENGTH);
     } else if (f.kind === 'stall') monument({ kind: 'stall', colour: f.colour, yaw: g.facing }, u, v);

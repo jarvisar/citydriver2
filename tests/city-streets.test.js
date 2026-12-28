@@ -9,7 +9,9 @@ import { reserved } from '../src/mapgen/road-hierarchy.js';
 import { junctionGeometry, stopLineDistance, CROSSWALK } from '../src/world/junction-geometry.js';
 import { difference, intersection, region, solids } from '../src/mapgen/booleans.js';
 import { junctionControls } from '../src/city-junctions.js';
-import { placeStreetFurniture, findBridges, cityCrosswalks, convexOverlap, parkingGaps, clearParkingMark, harbourRoutes, buildStreetSurfaces, KERBSIDE } from '../src/world/city-streets.js';
+import { findBridges, cityCrosswalks, convexOverlap, parkingGaps, clearParkingMark, harbourRoutes, buildStreetSurfaces, onDeck } from '../src/world/city-streets.js';
+import { placeStreetFurniture, KERBSIDE } from '../src/world/street-furniture.js';
+import { onJumpQuay } from '../src/world/city-jumps.js';
 import { Surface } from '../src/world/surface.js';
 import { cityIslands } from '../src/world/city-islands.js';
 import { cityParks } from '../src/world/city-parks.js';
@@ -168,6 +170,43 @@ test('curbside fittings stand on the lamps\' line, clear of the rest and of the 
   }
 });
 
+test('a paved square has lawns, planting beside its walks and nothing in the way of them', () => {
+  const seen = new Set();
+  for (const entry of cityParks().filter(e => e.paved && e.plaza && !e.circus)) {
+    const { design, plaza, features, panels, walks, park, promenade } = entry, at = `${design} ${entry.index}`, edge = [...park.lawn, park.lawn[0]], straight = walks.filter(walk => walk.length === 2);
+    const deep = distanceToPolyline(plaza, edge), planted = features.filter(f => f.kind === 'bed' || f.kind === 'planter');
+    seen.add(design);
+    if (deep > 14) assert.ok(promenade && panels.length, `${at} is all paving`);
+    assert.ok(planted.length >= 5, `${at} has only ${planted.length} beds and planters`);
+    if (design === 'clock') assert.ok(planted.filter(f => f.kind === 'bed' && Math.hypot(f.x - plaza.x, f.y - plaza.y) < 8).length === 4, 'four beds round the tower');
+    for (const [i, f] of features.entries()) {
+      const middle = Math.hypot(f.x - plaza.x, f.y - plaza.y), half = f.kind === 'bed' ? f.d / 2 : 1.2;
+      assert.ok(insidePolygon(f, park.lawn) && distanceToPolyline(f, edge) > 3, `${at}: a ${f.kind} over the edge`);
+      if (middle < plaza.radius) continue;
+      for (const walk of straight) assert.ok(distanceToPolyline(f, walk) > 1.8 + half, `${at}: a ${f.kind} on a walk`);
+      // (the walk round the circle, which residents go round, too)
+      assert.ok(middle - half > plaza.radius + 1.8 + .9, `${at}: a ${f.kind} on the circle`);
+      for (const other of features.slice(i + 1)) if (['kiosk', 'cafe', 'planter'].includes(f.kind) && ['kiosk', 'cafe', 'planter'].includes(other.kind)) assert.ok(Math.hypot(f.x - other.x, f.y - other.y) >= f.r + other.r - 1e-6, `${at}: a ${f.kind} against a ${other.kind}`);
+    }
+  }
+  assert.ok(seen.size, 'a city has paved squares');
+});
+
+test('the quay walls have buttresses and ladders, none under a deck or a jump', () => {
+  const surfaces = Object.fromEntries(['ground', 'roads', 'paths', 'water', 'walls'].map(name => [name, new Surface()]));
+  buildStreetSurfaces(surfaces, navGraph(), findBridges());
+  const { positions: p, colors: c } = surfaces.walls, stone = new THREE.Color('#a5a091'), iron = new THREE.Color('#3d4246'), found = { stone: 0, iron: 0 };
+  for (let i = 0; i < p.length; i += 9) {
+    const kind = Math.abs(c[i] - stone.r) < 1e-6 && Math.abs(c[i + 1] - stone.g) < 1e-6 ? 'stone' : Math.abs(c[i] - iron.r) < 1e-6 && p[i + 1] < PAVEMENT_LEVEL + .2 && Math.min(p[i + 1], p[i + 4], p[i + 7]) < PAVEMENT_LEVEL - .1 ? 'iron' : null;
+    if (!kind) continue;
+    const x = (p[i] + p[i + 3] + p[i + 6]) / 3, y = -(p[i + 2] + p[i + 5] + p[i + 8]) / 3;
+    found[kind]++;
+    assert.ok(!onDeck(x, y, 0) && !onJumpQuay(x, y), `${kind} under a deck at ${x.toFixed(1)},${y.toFixed(1)}`);
+    assert.ok(Math.max(p[i + 1], p[i + 4], p[i + 7]) <= PAVEMENT_LEVEL + .2, 'none stands over the coping');
+  }
+  assert.ok(found.stone > 2500 && found.iron > 600, JSON.stringify(found));
+});
+
 test('gratings, manhole covers and mended patches are set in the asphalt, clear of the crosswalks', () => {
   const surfaces = { ground: new Surface(), roads: new Surface(), paths: new Surface(), water: new Surface(), walls: new Surface() };
   buildStreetSurfaces(surfaces, navGraph(), findBridges());
@@ -305,6 +344,8 @@ test('a block with no lot is a planted island: a lawn inside its curb, with only
 test('the parks, squares and islands have longer grass round and over their lawns, off the walks', () => {
   const lawns = [...cityParks().flatMap(e => e.paved ? e.panels.map(panel => panel.outer) : [e.park.lawn]), ...cityIslands().map(island => island.lawn)];
   const grass = furniture.filter(piece => piece.kind === 'grass');
+  // (upright blades take a third of a lawn's light: in its own color they were dark spikes)
+  assert.ok(grass.every(piece => piece.tint > 1.6 && piece.tint < 2.6), 'blades are painted paler than the lawn');
   for (const piece of grass) {
     const at = `${piece.u.toFixed(1)},${piece.s.toFixed(1)}`;
     assert.ok(lawns.some(lawn => lawn.length >= 3 && insidePolygon({ x: piece.u, y: piece.s }, lawn)), `grass off the lawns at ${at}`);

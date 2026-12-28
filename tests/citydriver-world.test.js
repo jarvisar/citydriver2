@@ -196,7 +196,7 @@ test('roofs follow the buildings under them and trees keep their crowns off the 
 // ahead: it streams over later frames, is built ahead of time when the car is
 // heading for it, and what the car has just left is kept aside.
 test('at the lowest detail the ring ahead streams in, is built ahead of time, and the ring left behind is kept', () => {
-  setResidentWindow({ behind: 1, ahead: 3 });
+  setResidentWindow({ cells: 1 });
   const scene = new THREE.Scene(), world = new CitydriverWorld(scene);
   try {
     const start = journeyStart(), cell = cityCell(start.s, start.u), s = (cell.iz + .5) * CITY_CELL, middle = (cell.ix + .5) * CITY_CELL;
@@ -276,7 +276,7 @@ test('the open sea is one frame round the city\'s own sea, and no water is laid 
 });
 
 test('a frame\'s first draw goes to the furnished blocks, then to the nearest skyline block', () => {
-  setResidentWindow({ behind: 1, ahead: 3 });
+  setResidentWindow({ cells: 1 });
   const world = new CitydriverWorld(new THREE.Scene());
   try {
     const start = journeyStart(), cell = cityCell(start.s, start.u), s = (cell.iz + .5) * CITY_CELL, middle = (cell.ix + .5) * CITY_CELL;

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TaxiFleet, TAXI_FLEET, FLEET_KEY, KONAMI_PAY } from '../src/taxi-fleet.js';
+import { TaxiFleet, FLEET_KEY, KONAMI_PAY } from '../src/taxi-fleet.js';
 import { TaxiRun } from '../src/taxi-run.js';
 import { CARS, GARAGE_IDS, GARAGE_PRICES, GEAR, carPrice, testDrivePrice } from '../src/cars.js';
 import { PAINT_PRICE, RAINBOW_PAINT } from '../src/car-paint.js';
@@ -197,7 +197,7 @@ test('two tabs on one fleet keep both tabs\' money and purchases', () => {
 const straight = { frame: () => ({ angle: 0, scale: 1 }), position: (s, u) => ({ x: u, y: 0, z: -s }), height: () => 0, bounds: () => [-100, 100] };
 test('upgrades actually cover a block faster, brake harder and turn tighter at every tick rate', () => {
   for (const hz of [30, 60, 144]) {
-    const results = TAXI_FLEET.map(({ id }) => {
+    const results = ['taxi', 'taxiGT', 'taxiFormula'].map(id => {
       const car = new DrivingController(straight, {}, id); car.arcade = true;
       try {
         car.s = 0; car.speed = 0;
@@ -222,12 +222,11 @@ test('upgrades actually cover a block faster, brake harder and turn tighter at e
   assert.ok(CARS.taxi.stats.acceleration >= 22 * .95);
 });
 
-test('taxi variants carry their sports engine voices, taxi signs, and two-seat Formula cockpit', () => {
+test('taxi variants carry their sports engine voices and the two-seat Formula cockpit', () => {
   assert.equal(engineFor('taxiGT'), engineFor('sports'));
   assert.equal(engineFor('taxiFormula'), engineFor('formula'));
   const sports = createCar('taxiGT'), formula = createCar('taxiFormula');
   try {
-    assert.ok(sports.car.getObjectByName('taxi-sign'));
     assert.equal(formula.car.userData.seats, 2);
     assert.equal(formula.nightLights.length, 2);
     assert.ok(CARS.taxiFormula.shape.cabin[0] > CARS.formula.shape.cabin[0] * 1.5);

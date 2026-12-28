@@ -163,14 +163,7 @@ function edgeClip(points, a, b, inset = 0, inside = true) {
   }
   return result.filter((p, i) => Math.hypot(p[0] - result[(i + 1) % result.length][0], p[1] - result[(i + 1) % result.length][1]) > EPS);
 }
-export function containsPoint(polygon, x, s, margin = 0) {
-  const sign = Math.sign(signedArea(polygon));
-  return polygon.length >= 3 && polygon.every((a, i) => {
-    const b = polygon[(i + 1) % polygon.length], dx = b[0] - a[0], ds = b[1] - a[1];
-    return sign * (dx * (s - a[1]) - ds * (x - a[0])) >= margin * Math.hypot(dx, ds) - EPS;
-  });
-}
-// A polygon's edges, for containsPoint asked of many points (see
+// A polygon's edges, for asking which of many points it holds (see
 // edgesContain): which way it winds, then for each edge where it starts, its
 // way along and its length
 export function polygonEdges(polygon) {
@@ -182,9 +175,10 @@ export function polygonEdges(polygon) {
   }
   return edges;
 }
-// containsPoint of the polygon those edges are, to the bit. An edge's length
-// here is a square root's, within a part in 1e15 of Math.hypot's (which is
-// many times slower): hypot is asked only where that could tell
+// Whether a point is in the convex polygon those edges are, `margin` in from
+// every side (or that far out, under 0). An edge's length here is a square
+// root's, within a part in 1e15 of Math.hypot's (which is many times slower):
+// hypot is asked only where that could tell
 export function edgesContain(edges, x, s, margin = 0) {
   const sign = edges[0], end = edges.length;
   if (end < 16) return false;

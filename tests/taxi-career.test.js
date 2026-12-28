@@ -72,6 +72,18 @@ test('a fare counts toward the rank when paid, so a shift left half way still co
   assert.equal(run.summary.promoted, true); assert.equal(run.summary.before.id, 'rookie');
 });
 
+test('a rank tipped over by a place found in the shift is still the shift\'s promotion', () => {
+  const run = new TaxiRun(storage()), car = player();
+  run.career.earnings = DRIVER_RANKS[1].earnings - 1300;
+  run.start(car); run.cash = 1000; run.bank(1000); assert.deepEqual(run.drainEvents(), [], 'not there yet');
+  // (as main.js pays for a place)
+  run.career.earn(600); run.finish();
+  assert.equal(run.summary.promoted, true); assert.equal(run.summary.before.id, 'rookie'); assert.equal(run.summary.text, 'Promoted · Cabbie · Checker Cream livery');
+  // and one a fare brings is said as it is paid, for a shift that is left before its results
+  run.start(car); run.career.earnings = DRIVER_RANKS[2].earnings - 10; run.bank(50);
+  assert.deepEqual(run.drainEvents().map(event => [event.kind, event.text]), [['promotion', 'Promoted · Regular · Signal Red livery']]);
+});
+
 test('two tabs on one career keep both tabs\' earnings', () => {
   const disk = storage(), a = new TaxiCareer(disk), b = new TaxiCareer(disk);
   a.earn(500); b.earn(300);

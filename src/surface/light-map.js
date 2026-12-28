@@ -54,8 +54,10 @@ export function shopOpen(since, group) {
 export const shopTurn = since => Math.max(CLOSES, Math.min(CLOSES + 2.1 + LASTS, since)) + Math.max(OPENS, Math.min(OPENS + 2 + LASTS, since));
 export const LIGHT_ON = /* glsl */`
 uniform vec4 lightLevels; // the street lamps' (0 to 1), the shops', hours since noon, and 1 for no flicker
+float lampTurn( float moment ) { return clamp( ( lightLevels.x - moment * ${(1 - FLICKER * 1.5).toFixed(3)} ) / ${FLICKER.toFixed(3)}, 0.0, 1.0 ); }
+float lampSteady( float moment ) { return smoothstep( 0.0, 1.0, lampTurn( moment ) ); }
 float lampOn( float moment ) {
-	float t = clamp( ( lightLevels.x - moment * ${(1 - FLICKER * 1.5).toFixed(3)} ) / ${FLICKER.toFixed(3)}, 0.0, 1.0 );
+	float t = lampTurn( moment );
 	if ( lightLevels.w > 0.5 ) return smoothstep( 0.0, 1.0, t );
 	return smoothstep( 0.0, 0.2, t ) * ( 1.0 - 0.8 * smoothstep( 0.24, 0.36, t ) * ( 1.0 - smoothstep( 0.46, 0.6, t ) ) ) * ( 0.7 + 0.3 * smoothstep( 0.5, 1.0, t ) );
 }
@@ -67,6 +69,18 @@ float shopOpen( float group ) {
 // (a lamp's moment is 0 to 1, a shop's number is kept as -1 less than it, and 2 is a light worked out elsewhere)
 float lightOn( float moment ) { return moment > 1.5 ? 1.0 : moment >= 0.0 ? lampOn( moment ) : shopOpen( - 1.0 - moment ) * lightLevels.y; }`;
 export const ALWAYS = 2;
+// How far each cell of the city has its lights on, a texel each: none until
+// something is drawn there for them to stand on (see CityLights.show, whose
+// map it is). A place is in the cell it lies in, or the one `off` cells from it.
+const EVERY = new THREE.DataTexture(new Uint8Array([255]), 1, 1, THREE.RedFormat); EVERY.needsUpdate = true;
+export const cellLit = {
+  map: { value: EVERY }, place: { value: new THREE.Vector4(0, 0, 1, 1) },
+  reset() { this.map.value = EVERY; this.place.value.set(0, 0, 1, 1); },
+};
+export const CELL_LIT = /* glsl */`
+uniform sampler2D cellLit;
+uniform vec4 cellLitPlace; // its corner (along x and against z), and one over its width and depth (m)
+float cellOn( vec2 at, vec2 off ) { return texture2D( cellLit, ( vec2( at.x, - at.y ) - cellLitPlace.xy ) * cellLitPlace.zw + off / vec2( textureSize( cellLit, 0 ) ) ).r; }`;
 // One set, shared by whatever goes by it
 export const lightLevels = { value: new THREE.Vector4(0, 0, 0, 0) };
 
@@ -82,13 +96,18 @@ vec4 lampsAt( vec2 at ) {
 	return texture2D( lampMap, vec2( way.x, - way.y ) + 0.5 ) * ( lampMapPlace.w * ( 1.0 - smoothstep( 0.4, 0.5, edge ) ) );
 }`;
 const vec = color => `vec3( ${color.r.toFixed(4)}, ${color.g.toFixed(4)}, ${color.b.toFixed(4)} )`;
-// The plain surfaces' (see plain.js): the lamps near the player, and none past them
+// The plain surfaces' (see plain.js): the same two maps, and little else
 export const PLAIN_LIGHT = /* glsl */`
 ${LAMPS_AT}
+uniform sampler2D townMap;
+uniform vec4 townMapPlace;
 vec3 lampLight( vec3 place, vec3 normal ) {
 	if ( lampMapPlace.w <= 0.0 ) return vec3( 0.0 );
 	float up = place.y - ${GROUND.toFixed(1)}, over = max( up - 3.5, 0.0 ) * 0.25;
-	vec4 lamps = lampsAt( place.xz + normal.xz * ${REACH.toFixed(1)} );
+	vec2 at = place.xz + normal.xz * ${REACH.toFixed(1)}, way = ( at - lampMapPlace.xy ) * lampMapPlace.z;
+	vec4 lamps;
+	if ( max( abs( way.x ), abs( way.y ) ) < 0.496 ) lamps = texture2D( lampMap, vec2( way.x, - way.y ) + 0.5 );
+	else lamps = vec4( texture2D( townMap, ( at - townMapPlace.xy ) * townMapPlace.zw ).rgb * ( 1.0 + 2.4 * smoothstep( 0.5, 2.0, length( way ) ) ), 0.0 );
 	return ( lamps.rgb * ( 0.8 - 0.1 * max( up, 0.0 ) * abs( normal.y ) ) + ${vec(HEADLIGHTS)} * ( lamps.a * step( up, 2.4 ) * step( - 1.5, up ) ) ) / ( 1.0 + over * over );
 }`;
 export const LIGHT_MAP = /* glsl */`
@@ -133,12 +152,13 @@ varying vec2 vPlace;
 varying vec4 vLight;
 varying vec4 vKind;
 ${LIGHT_ON}
+${CELL_LIT}
 void main() {
 	vec2 q = position.xy * at.zw;
 	vPlace = at.xy + vec2( turn.x * q.x + turn.y * q.y, turn.x * q.y - turn.y * q.x );
 	bool car = turn.z >= 2.0;
 	vAt = car ? vec2( q.x, q.y + at.w - 7.0 - ( turn.z - 2.0 ) ) : position.xy;
-	vLight = vec4( light.rgb * ( car ? 1.0 : lightOn( light.w ) ), light.w );
+	vLight = vec4( light.rgb * ( car ? 1.0 : lightOn( light.w ) * cellOn( at.xy, vec2( 0.0 ) ) ), light.w );
 	vKind = vec4( turn.zw, at.z, 0.0 );
 	vec2 way = ( vPlace - frame.xy ) * frame.zw;
 	gl_Position = vec4( way.x, - way.y, 0.0, 1.0 );
@@ -236,10 +256,12 @@ export class LightMapPainter {
     // (half floats, so overlapping lamps add up without steps or a ceiling)
     this.near = this.target(SIZES.high, SIZES.high, 'lamp-light'); this.town = null;
     lightMap.uniforms.lampMap.value = this.near.texture;
-    const splash = () => new THREE.ShaderMaterial({ name: 'LampSplashes', uniforms: { lightLevels, frame: { value: new THREE.Vector4() }, middle: { value: new THREE.Vector3() }, soften: { value: 0 } }, vertexShader: splashVertex, fragmentShader: splashFragment, transparent: true, ...ADDED, ...FLAT });
+    // (the town's lamps come on steadily: painted every few frames, it caught each at moments of its flicker)
+    this.townLevels = { value: new THREE.Vector4(0, 0, 0, 1) };
+    const splash = (levels = lightLevels) => new THREE.ShaderMaterial({ name: 'LampSplashes', uniforms: { lightLevels: levels, cellLit: cellLit.map, cellLitPlace: cellLit.place, frame: { value: new THREE.Vector4() }, middle: { value: new THREE.Vector3() }, soften: { value: 0 } }, vertexShader: splashVertex, fragmentShader: splashFragment, transparent: true, ...ADDED, ...FLAT });
     this.camera = new THREE.Camera(); this.scene = new THREE.Scene(); this.townScene = new THREE.Scene();
     this.scene.matrixAutoUpdate = this.townScene.matrixAutoUpdate = false;
-    this.splashes = new Splashes(count, splash()); this.townSplashes = new Splashes(1, splash());
+    this.splashes = new Splashes(count, splash()); this.townSplashes = new Splashes(1, splash(this.townLevels));
     this.splashes.mesh.name = 'lamp-splashes'; this.townSplashes.mesh.name = 'town-splashes';
     this.ground = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), new THREE.ShaderMaterial({ name: 'TownGround', uniforms: { frame: this.splashes.mesh.material.uniforms.frame, middle: this.splashes.mesh.material.uniforms.middle, town: lightMap.uniforms.townMap, townPlace: { value: townPlace } }, vertexShader: groundVertex, fragmentShader: groundFragment, ...FLAT, blending: THREE.NoBlending }));
     this.ground.name = 'town-ground'; this.ground.frustumCulled = false; this.ground.renderOrder = -1; this.ground.matrixAutoUpdate = false;
@@ -260,6 +282,7 @@ export class LightMapPainter {
     const uniforms = this.townSplashes.mesh.material.uniforms, texel = Math.max(TOWN_TEXEL, width / TOWN_MOST, depth / TOWN_MOST);
     // (upside down in the picture, so that it is read the plain way up)
     uniforms.frame.value.set((minX + maxX) / 2, (minZ + maxZ) / 2, 2 / width, -2 / depth); uniforms.soften.value = 1;
+    const { x, y, z } = lightLevels.value; this.townLevels.value.set(x, y, z, 1);
     if (!renderer) return;
     this.town ??= this.target(Math.ceil(width / texel), Math.ceil(depth / texel), 'town-light');
     lightMap.uniforms.townMap.value = this.town.texture;

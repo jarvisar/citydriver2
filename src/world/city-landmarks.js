@@ -17,7 +17,7 @@ import { faceYaw, alongYaw, itemFrame } from './city-layout-render.js';
 import { cityStyleDistrict } from './city.js';
 import { buildMonument } from './city-monuments.js';
 import { BED_COLOURS } from './city-parks.js';
-import { nightLit } from './city-glass.js';
+import { HALL_WARM, nightLit } from './city-glass.js';
 import { planGrounds, buildGrounds } from './landmark-grounds.js';
 import { basketballHoop, tennisNet, flagpole, basketball, BASKETBALL } from './venue-props.js';
 import { TALL_LANDMARKS } from './tall-landmarks.js';
@@ -64,8 +64,23 @@ const icing = donutShell(true), dough = donutShell(false);
 // The half-disc that closes each end of a vaulted roof
 const gable = new THREE.CircleGeometry(1, 14, 0, Math.PI);
 const frontGlazing = new THREE.PlaneGeometry(1, 1);
-const STONE = '#e3d7bd', TRIM = '#efe4c9', COPPER = '#62958b', GLASS = '#5e8a9a', LAWN = '#7f9a5e', PAVING = '#c9bfa9';
+const PALE_STONE = '#e3d7bd', PALE_TRIM = '#efe4c9', COPPER = '#62958b', GLASS = '#5e8a9a', LAWN = '#7f9a5e', PAVING = '#c9bfa9';
+// What each kind of venue is built of, and its trim, where that is not the
+// City Hall's pale stone: they were all of it, and none could be told from
+// the next down the street
+const LOOKS = {
+  museum: ['#d2ba94', '#ebdfc6'], library: ['#a1685a', '#e6d8bd'], postoffice: ['#c6c1b5', '#ebe6da'], bathhouse: ['#e6d2ba', '#f4e9d3'],
+  hospital: ['#eef0ec', '#dbe3e4'], station: ['#bd9a80', '#ece0c8'], depot: ['#a98c72', '#ddcfb2'], market: ['#d8c49c', '#f1e5c8'], farmersmarket: ['#c1c8a6', '#eee8d0'], observatory: ['#e6e6de', '#f4f1e6'],
+};
+// A venue's upright sign, in bars: each letter's strokes [across, up, long, lean] in a square of 1
+const STROKES = {
+  A: [[-.38, 0, 1, 0], [.38, 0, 1, 0], [0, .42, .6, Math.PI / 2], [0, -.05, .6, Math.PI / 2]], C: [[-.38, 0, 1, 0], [.06, .42, .7, Math.PI / 2], [.06, -.42, .7, Math.PI / 2]],
+  E: [[-.38, 0, 1, 0], [.06, .42, .7, Math.PI / 2], [.02, 0, .6, Math.PI / 2], [.06, -.42, .7, Math.PI / 2]], I: [[0, 0, 1, 0]],
+  J: [[.3, .08, .84, 0], [-.04, -.42, .7, Math.PI / 2], [-.32, -.28, .3, 0]], M: [[-.4, 0, 1, 0], [.4, 0, 1, 0], [-.18, .2, .62, .62], [.18, .2, .62, -.62]],
+  N: [[-.38, 0, 1, 0], [.38, 0, 1, 0], [0, 0, 1.1, .66]], Z: [[0, .42, .92, Math.PI / 2], [0, -.42, .92, Math.PI / 2], [0, 0, 1.06, -.72]],
+};
 // This week's films in the cinema's poster cases
+const CROSS = '#ff4a3c';
 const POSTERS = ['#c9463d', '#e8b64a', '#3f6f9c', '#6b4c8a', '#2f8f83', '#e07b39'];
 // The observatory's telescope out through its dome, in a unit dome, aimed
 // along the street so that its tube shows side on
@@ -103,6 +118,7 @@ export function* buildLandmarkSteps(c, lot, place) {
     if (c.distant && kind === 'glass') c.item('distant-glass', frontGlazing, c.materials.glass, [p.x, y, -p.s], [w, h, 1], colour, facing);
     else c.box(p.x, y, p.s, w, h, d, colour, kind, along);
   };
+  const [STONE, TRIM] = LOOKS[place.type] ?? [PALE_STONE, PALE_TRIM];
   const colour = place.color, wall = kind === 'firehouse' ? '#a4574a' : kind === 'diner' ? '#e8c9c9' : kind === 'tower' ? '#d8c7a8' : STONE;
   const bodies = c.bodies, front = -D / 2;
   const sign = discoverySignFor(place.type, place.variant);
@@ -183,6 +199,7 @@ export function* buildLandmarkSteps(c, lot, place) {
     // (brackets behind the board hold it off the wall)
     const core = signCore(sign, w, h);
     for (const side of [-1, 1]) box(side * core.width * .3, y + core.y, wall - .05, .14, core.height * .8, .1, '#2f3538');
+    return { half: w / 2, bottom: y - h / 2, top: y + h / 2 };
   };
   // Or free-standing on a low stone plinth, facing the street
   const plinthSign = (u, into, width = 4.6) => {
@@ -222,10 +239,11 @@ export function* buildLandmarkSteps(c, lot, place) {
   // pass so that no sill or pilaster runs across the doorway. The same few
   // pieces serve a glazed pair of public doors or a single staff door. The
   // public doors are lit at night, a staff door dimly.
+  const shops = kind === 'diner' || place.type === 'market' || place.type === 'farmersmarket';
   const entrance = (u = 0, wall = front, w = 2.8, h = 3.1, level = .1) => {
     keepClear(wall, w / 2 + .35, G + level, G + level + h + .3, u);
     box(u, G + level + h / 2, wall - .12, w + .3, h + .24, .16, TRIM);
-    box(u, G + level + h / 2, wall - .23, w, h, .08, nightLit('#375563', w > 1.6 ? 0 : 2), 'glass');
+    box(u, G + level + h / 2, wall - .23, w, h, .08, nightLit('#375563', w <= 1.6 ? 2 : shops ? 0 : HALL_WARM), 'glass');
     if (w > 1.6) glow(u, wall, w + 2, 0);
     if (w > 1.6) box(u, G + level + h / 2, wall - .3, .1, h, .08, TRIM);
     if (!c.distant) for (const side of w > 1.6 ? [-1, 1] : [1]) box(u + side * (w > 1.6 ? .18 : w * .32), G + level + 1.25, wall - .36, .06, .42, .08, '#cfb88a');
@@ -236,6 +254,20 @@ export function* buildLandmarkSteps(c, lot, place) {
     if (!c.distant) { box(u, y, v, size, size, size, tint, 'lit'); return; }
     const p = at(u, v);
     for (const yaw of [facing, facing + Math.PI]) c.item('distant-lit', frontGlazing, c.materials.lit, [p.x, y, -p.s], [size, size, 1], tint, yaw);
+  };
+  // A sign standing out from the front at `u`, a word down both its sides to
+  // be read along the street, in lit letters between two lit edges
+  const uprightSign = (word, u, bottom, top, board, ink, edge) => {
+    const deep = 1.5, v = front - .1 - deep / 2, step = (top - bottom - .5) / word.length, size = Math.min(step * .74, deep * .62);
+    keepClear(front, .75, bottom, top, u);
+    box(u, (bottom + top) / 2, v, .42, top - bottom, deep, board);
+    for (const side of [-1, 1]) {
+      const p = at(u + side * .23, v), yaw = along + side * Math.PI / 2;
+      if (c.distant) { c.item('distant-lit', frontGlazing, c.materials.lit, [p.x, (bottom + top) / 2, -p.s], [size * .5, top - bottom - 1, 1], ink, yaw); continue; }
+      [...word].forEach((letter, i) => { for (const [across, up, long, lean] of STROKES[letter]) { const q = at(u + side * .23, v + side * across * size); c.box(q.x, top - .25 - step * (i + .5) + up * size, q.s, size * .16, long * size, .05, ink, 'lit', yaw, lean); } });
+    }
+    if (!c.distant) for (const y of [bottom + .1, top - .1]) box(u, y, v, .5, .1, deep + .1, edge, 'lit');
+    if (!c.distant) box(u, (bottom + top) / 2, v - deep / 2 - .03, .14, top - bottom, .08, edge, 'lit');
   };
   const civic = kind === 'hall' || place.type === 'station';
   // Loading bays need an apron across all their doors, not a narrow footpath
@@ -441,6 +473,20 @@ export function* buildLandmarkSteps(c, lot, place) {
       c.item(street ? 'landmark-gable-front' : `landmark-gable${glass}`, gable, street && material === c.materials.solid ? c.materials.glass : material, [q.x, base, -q.s], [width / 2 - .1, rise - .1, 1], street ? '#8fb3b4' : endColour, end < 0 ? facing : facing + Math.PI);
     }
   };
+  // The glazing bars of a vault's front gable (see vault): uprights cut to the
+  // arch and a transom, stopping short of the clock or the board on it
+  // (`clear`, its half width and its foot and head over the gable's own)
+  const gableBars = (base, rise, clear) => {
+    if (c.distant) return;
+    const a = W / 2 - .1, b = rise - .1, out = front + .02, count = Math.max(6, 2 * Math.round(W / 6)), line = b * .36;
+    const arch = u => b * Math.sqrt(Math.max(0, 1 - (u / a) ** 2)), pieces = (from, to, cut) => (cut ? [[from, cut[0]], [cut[1], to]] : [[from, to]]).filter(([p, q]) => q - p > .3);
+    for (let k = 1; k < count; k++) {
+      const u = (k / count - .5) * 2 * a;
+      for (const [p, q] of pieces(0, Math.min(arch(u - .07), arch(u + .07)) - .02, clear && Math.abs(u) < clear.half + .2 && [clear.bottom - .1, clear.top + .1])) box(u, base + (p + q) / 2, out, .14, q - p, .12, TRIM);
+    }
+    const reach = a * Math.sqrt(1 - ((line + .08) / b) ** 2) - .02;
+    for (const [p, q] of pieces(-reach, reach, clear && line > clear.bottom - .2 && line < clear.top + .2 && [-clear.half - .1, clear.half + .1])) box((p + q) / 2, base + line, out, q - p, .14, .1, TRIM);
+  };
   // A works' north-light roof: a row of sawtooth bays across the front, each
   // a sheeted slope and a glazed upright face, the ends in the walls' stone.
   // Plain faces in the chunk's body mesh, near and far.
@@ -514,7 +560,25 @@ export function* buildLandmarkSteps(c, lot, place) {
         box(side * (shelter / 2 - .5), G + .15, front - 3.8, .6, .3, .6, '#cfc5ad');
         c.post(p.x, p.s, .3);
       }
-      box(0, G + H - 3.2, front - .15, 4.2, 1.2, .3, '#c9463d'); box(0, G + H - 3.2, front - .15, 1.2, 4.2, .3, '#c9463d');
+      // (lit after dark, over a pale blue band round the walls)
+      const band = localRing(W + .16, D + .16);
+      bodies.prism(band, G + H - 3.75, G + H - 2.65, '#a3c6d2'); bodies.polygon(band, G + H - 2.65, '#a3c6d2', null, true, [localRing(W - .1, D - .1)]);
+      // (a lit cross within a painted one: by day a lit pane is dark)
+      const cross = (long, wide, bar) => { bar(0, long, wide); for (const side of [-1, 1]) bar(side * (long + wide) / 4, wide, (long - wide) / 2); };
+      cross(4.4, 1.4, (y, w, h) => box(0, G + H - 3.2 + y, front - .15, w, h, .3, '#c9463d'));
+      cross(3.7, .7, (y, w, h) => {
+        const p = at(0, front - .34);
+        if (c.distant) c.item('distant-lit', frontGlazing, c.materials.lit, [p.x, G + H - 3.2 + y, -p.s], [w, h, 1], CROSS, facing); else box(0, G + H - 3.2 + y, front - .31, w, h, .04, CROSS, 'lit');
+      });
+      // A glazed stair up either end of the front, lit all night
+      if (W > 20) for (const side of [-1, 1]) {
+        const u = side * (W / 2 - 2.9), low = G + 4.9, high = G + H - 4.3;
+        keepClear(front, 1.75, low - .4, high + .3, u);
+        box(u, (low + high) / 2, front - .14, 2.9, high - low + .3, .28, TRIM);
+        box(u, (low + high) / 2, front - .3, 2.5, high - low, .08, nightLit('#5f8794', 1), 'glass');
+        if (!c.distant) for (let k = 1; k < 3; k++) box(u, low + (high - low) * k / 3, front - .35, 2.5, .14, .06, TRIM);
+        if (!c.distant) box(u, (low + high) / 2, front - .35, .1, high - low, .06, TRIM);
+      }
       // The ambulance under the canopy, a meter clear of the doors and inside
       // its posts, its nose to the doors and its driver's side to the street
       // (see CityChunk.parkedCar: it can be knocked loose or taken)
@@ -642,13 +706,16 @@ export function* buildLandmarkSteps(c, lot, place) {
       entrance(0, front - .2, 3.4, doorHeight);
     }
     if (place.type === 'station') {
-      clock(c, at(0, front - .2).x, G + H + rise * .45, at(0, front - .2).s, Math.min(3.4, rise * .7), facing);
+      const dial = Math.min(3.4, rise * .7);
+      clock(c, at(0, front - .2).x, G + H + rise * .45, at(0, front - .2).s, dial, facing);
+      gableBars(G + H, rise, { half: dial / 2, bottom: rise * .45 - dial / 2, top: rise * .45 + dial / 2 });
       nameBoard(G + 5.9, G + H - .3, W * .5);
     } else if (place.type === 'depot') nameBoard(G + 5.3, G + H - .2, W * .5);
     else {
       // (on the gable's glass, the whole board inside its curve)
       const a = W / 2 - .1, b = rise - .1;
-      nameBoard(G + H + .3, G + H + rise * .7, W * .45, front + .08, (w, top) => w / 2 + .4 <= a * Math.sqrt(Math.max(0, 1 - ((top - G - H) / b) ** 2)));
+      const board = nameBoard(G + H + .3, G + H + rise * .7, W * .45, front + .08, (w, top) => w / 2 + .4 <= a * Math.sqrt(Math.max(0, 1 - ((top - G - H) / b) ** 2)));
+      gableBars(G + H, rise, board && { half: board.half, bottom: board.bottom - G - H, top: board.top - G - H });
     }
     if (market) {
       // The shops' sloping fabric awnings, with a gap at the central doorway.
@@ -689,6 +756,8 @@ export function* buildLandmarkSteps(c, lot, place) {
         box(u, G + 1.75, front - .16, 1.1, 1.75, .04, POSTERS[(k * 2 + (side > 0 ? 1 : 0) + place.variant) % POSTERS.length]);
       }
     }
+    const corner = (place.variant % 2 ? -1 : 1) * (W / 2 - (music ? 1.5 : 1));
+    if (music) uprightSign('JAZZ', corner, G + 6.6, G + H + 1.4, '#2c2a44', '#ff8fc4', '#5fd8ff'); else uprightSign('CINEMA', corner, G + 5.5, G + H + 2.2, '#7d2f2b', '#ffe7ae', '#ffd98a');
     for (const side of [-1, 1]) entrance(side * 1.65, front, 2.6, 3.2);
     onRoof(G + H, W, D, 0, music ? Math.min(3, Math.floor(W / 7)) : 0);
     top = G + H;

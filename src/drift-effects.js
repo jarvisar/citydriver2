@@ -10,7 +10,7 @@ import * as THREE from 'three';
 
 // Each stage's color (blue, orange, pink, as Mario Kart's), and the boost's
 export const STAGE_COLOURS = [null, '#57c3ff', '#ffa12e', '#ff58d8'];
-const BOOST_COLOUR = '#ffc84a';
+const BOOST_COLOUR = '#ffb02e';
 // Sparks a second from each back wheel at each stage, how many at once when
 // a stage is reached, and how many there can be
 const SPARK_RATE = [0, 34, 44, 56], BURST = 14, SPARKS = 160;
@@ -22,12 +22,20 @@ const SMOKE_RATE = [12, 5], PUFFS = 64;
 const MARKS = 600, MARK_STEP = .6;
 const GRAVITY = 9.8;
 
-const colour = new THREE.Color(), matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), size = new THREE.Vector3();
+const colour = new THREE.Color(), matrix = new THREE.Matrix4(), turn = new THREE.Quaternion(), lean = new THREE.Quaternion(), size = new THREE.Vector3();
 const point = new THREE.Vector3(), way = new THREE.Vector3(), side = new THREE.Vector3(), up = new THREE.Vector3(0, 1, 0), forward = new THREE.Vector3(0, 0, 1);
 const WHITE = new THREE.Color('#ffffff');
 // A jetpack's nozzles on the walker's figure (x right, z back, from its feet),
 // and turning a flame from pointing back to pointing down
 const NOZZLES = [-.09, .09], NOZZLE_Y = .93, NOZZLE_Z = .2, DOWNWARD = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(1, 0, 0), Math.PI / 2);
+
+// A car's flame, as it leaves either side of the back: a tongue with a core in
+// it and two smaller ones off it, each flickering at its own pace. The first
+// streams a long way back, and the others lick up and out: short and straight
+// back, the chase camera looked down their length and saw two flat hexagons.
+// [up, out (radians), length, width, whether a core]
+const TONGUES = [[-.02, .1, 1.75, 1, false], [-.02, .1, 1.05, .55, true], [.62, .12, .5, .62, false], [.02, .42, .95, .55, false]];
+const LEANS = [-1, 1].map(side => TONGUES.map(([rise, out]) => new THREE.Quaternion().setFromEuler(new THREE.Euler(-rise, side * out, 0, 'YXZ'))));
 
 function glowMaterial() {
   return new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: .92, depthWrite: false, toneMapped: false, fog: false });
@@ -40,6 +48,23 @@ function instanced(geometry, material, count, colours = true) {
   return mesh;
 }
 
+// A puff of smoke, its faces lighter the more they look up
+function puffGeometry() {
+  const geometry = new THREE.IcosahedronGeometry(1, 0), { normal, position: { count } } = geometry.attributes, colors = new Float32Array(count * 3);
+  for (let i = 0; i < count; i++) colors.fill(.72 + .28 * THREE.MathUtils.smoothstep(normal.getY(i), -.7, .6), i * 3, i * 3 + 3);
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geometry;
+}
+// MARKS lengths of tread, four corners each, flat until they are laid. (Joined
+// end to end: laid a little over each other, every joint was a dark rung.)
+function markStrip() {
+  const geometry = new THREE.BufferGeometry(), index = [];
+  geometry.setAttribute('position', new THREE.BufferAttribute(new Float32Array(MARKS * 12), 3).setUsage(THREE.DynamicDrawUsage));
+  for (let i = 0; i < MARKS; i++) index.push(i * 4, i * 4 + 1, i * 4 + 2, i * 4 + 2, i * 4 + 1, i * 4 + 3);
+  geometry.setIndex(index); geometry.setDrawRange(0, 6);
+  return geometry;
+}
+
 export class DriftEffects {
   constructor(scene, random = Math.random) {
     this.random = random; this.group = new THREE.Group(); this.group.name = 'drift-effects'; scene.add(this.group);
@@ -49,17 +74,15 @@ export class DriftEffects {
     this.sparks = instanced(streak, this.glow, SPARKS);
     // A glow at each back wheel in the stage's color
     this.flares = instanced(new THREE.IcosahedronGeometry(.16, 0), this.glow, 2);
-    // Flames: a colored cone from each side of the back, a white core in each
-    // (the cone's point out behind, its base at the back of the car)
+    // Flames (see TONGUES), a cone each, its base at the back of the car
     const cone = new THREE.ConeGeometry(.17, 1, 7, 1, true); cone.rotateX(Math.PI / 2); cone.translate(0, 0, .5);
-    this.flames = instanced(cone, this.glow, 4);
-    // Smoke: pale puffs that rise and swell as they thin out
-    this.smokeMaterial = new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: .34, depthWrite: false });
-    this.puffs = instanced(new THREE.IcosahedronGeometry(1, 0), this.smokeMaterial, PUFFS);
-    // Tire marks, a length of tread at a time, each from where the wheel last laid one
-    const mark = new THREE.PlaneGeometry(.24, 1); mark.rotateX(-Math.PI / 2);
+    this.flames = instanced(cone, this.glow, TONGUES.length * 2);
+    // Smoke: pale puffs, darker underneath, that rise and swell as they thin out
+    this.smokeMaterial = new THREE.MeshBasicMaterial({ color: '#ffffff', vertexColors: true, transparent: true, opacity: .34, depthWrite: false });
+    this.puffs = instanced(puffGeometry(), this.smokeMaterial, PUFFS);
+    // Tire marks, a length of tread at a time, each from the end of the last
     this.markMaterial = new THREE.MeshBasicMaterial({ color: '#1e2324', transparent: true, opacity: .42, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 });
-    this.marks = instanced(mark, this.markMaterial, MARKS, false);
+    this.marks = new THREE.Mesh(markStrip(), this.markMaterial); this.marks.count = 0; this.marks.frustumCulled = false; this.marks.userData.ambientOcclusion = false;
     this.group.add(this.marks, this.puffs, this.sparks, this.flares, this.flames);
     this.list = []; this.smoke = []; this.markIndex = 0; this.laid = [null, null];
     this.spawn = [0, 0]; this.fume = 0; this.seen = null; this.flicker = 0;
@@ -68,6 +91,7 @@ export class DriftEffects {
   // drawn the moment they are wanted (with instance colors where they have them)
   warmupObjects() {
     return [this.sparks, this.flames, this.puffs, this.marks].map(mesh => {
+      if (!mesh.isInstancedMesh) return new THREE.Mesh(mesh.geometry, mesh.material);
       const standIn = new THREE.InstancedMesh(mesh.geometry, mesh.material, 1);
       standIn.setMatrixAt(0, matrix.identity());
       if (mesh.instanceColor) standIn.setColorAt(0, colour.set('#ffffff'));
@@ -116,7 +140,7 @@ export class DriftEffects {
           for (; this.spawn[i] >= 1; this.spawn[i]--) this.spark(car, wheel, velocity, out, stage, 1);
         });
         if (rose) for (const wheel of wheels) for (let k = 0; k < BURST; k++) this.spark(car, wheel, velocity, out, stage, 1.7);
-        this.flare(car, wheels, stage);
+        this.flare(car, wheels, stage, dt);
       }
       wheels.forEach((wheel, i) => this.mark(car, wheel, i, vehicle.modelScale ?? 1));
     } else { this.spawn[0] = this.spawn[1] = 0; this.laid = [null, null]; }
@@ -139,10 +163,10 @@ export class DriftEffects {
   puff(car, wheel, velocity, out, strength = 1) {
     if (this.smoke.length >= PUFFS) this.smoke.shift();
     const r = this.random, p = this.at(car, wheel.x + out * .15, .18, wheel.z + .25).clone();
-    this.smoke.push({ p, v: new THREE.Vector3(velocity.x * .18 + (r() - .5) * 1.2, .5 + r() * .7, velocity.z * .18 + (r() - .5) * 1.2), age: 0, life: .55 + r() * .4, size: (.22 + r() * .12) * strength * (this.built ?? 1), grey: .82 + r() * .14 });
+    this.smoke.push({ p, v: new THREE.Vector3(velocity.x * .18 + (r() - .5) * 1.2, .5 + r() * .7, velocity.z * .18 + (r() - .5) * 1.2), age: 0, life: .55 + r() * .4, size: (.22 + r() * .12) * strength * (this.built ?? 1), grey: .86 + r() * .14, turn: r() * 6.3, spin: (r() - .5) * 3 });
   }
-  flare(car, wheels, stage) {
-    this.flicker += .7;
+  flare(car, wheels, stage, dt) {
+    this.flicker += dt * 42;
     wheels.forEach((wheel, i) => {
       const pulse = 1 + Math.sin(this.flicker * 1.7 + i * 2) * .18 + stage * .12;
       matrix.compose(this.at(car, wheel.x, .1, wheel.z + .05), car.quaternion, size.set(pulse, pulse * .8, pulse * 1.3));
@@ -155,18 +179,19 @@ export class DriftEffects {
   // A length of tread from where this wheel last laid one to where it is
   mark(car, wheel, index, built = 1) {
     const p = this.at(car, wheel.x, 0, wheel.z), y = (Number.isFinite(wheel.floor) ? wheel.floor : p.y) + .025, last = this.laid[index];
-    if (!last) { this.laid[index] = { x: p.x, y, z: p.z }; return; }
+    if (!last) { this.laid[index] = { x: p.x, y, z: p.z, ax: NaN, az: NaN }; return; }
     const dx = p.x - last.x, dz = p.z - last.z, length = Math.hypot(dx, dz);
     if (length < MARK_STEP) return;
     // (a jump, a reset: start again rather than streak across)
-    if (length > 4 || Math.abs(y - last.y) > .3) { this.laid[index] = { x: p.x, y, z: p.z }; return; }
-    // (as wide as this car's tires: see vehicle-scale.js)
-    matrix.compose(point.set((p.x + last.x) / 2, (y + last.y) / 2, (p.z + last.z) / 2), turn.setFromAxisAngle(up, Math.atan2(dx, dz)), size.set(built, 1, length + .08));
-    this.marks.setMatrixAt(this.markIndex, matrix);
+    if (length > 4 || Math.abs(y - last.y) > .3) { this.laid[index] = { x: p.x, y, z: p.z, ax: NaN, az: NaN }; return; }
+    // (half as wide as this car's tires either way: see vehicle-scale.js. The first length begins as square as it ends)
+    const ax = -dz / length * .12 * built, az = dx / length * .12 * built, bx = Number.isNaN(last.ax) ? ax : last.ax, bz = Number.isNaN(last.az) ? az : last.az;
+    const { position } = this.marks.geometry.attributes, corners = position.array;
+    [last.x - bx, last.y, last.z - bz, last.x + bx, last.y, last.z + bz, p.x - ax, y, p.z - az, p.x + ax, y, p.z + az].forEach((value, k) => { corners[this.markIndex * 12 + k] = value; });
+    position.addUpdateRange(this.markIndex * 12, 12); position.needsUpdate = true;
     this.markIndex = (this.markIndex + 1) % MARKS;
-    this.marks.count = Math.min(MARKS, this.marks.count + 1);
-    this.marks.instanceMatrix.needsUpdate = true;
-    this.laid[index] = { x: p.x, y, z: p.z };
+    this.marks.count = Math.min(MARKS, this.marks.count + 1); this.marks.geometry.setDrawRange(0, this.marks.count * 6);
+    this.laid[index] = { x: p.x, y, z: p.z, ax, az };
   }
   age(dt) {
     for (const list of [this.list, this.smoke]) for (let i = list.length - 1; i >= 0; i--) {
@@ -182,19 +207,21 @@ export class DriftEffects {
   // bigger one, the boost's gold
   flame(vehicle, dt) {
     const drift = vehicle.drift, boost = drift.boost, turbo = boost > 0;
-    const burning = turbo ? Math.min(1, .4 + boost) * (1 + drift.turboStage * .15) : vehicle.boosting ? .65 : 0;
+    const burning = turbo ? Math.min(1, .4 + boost) * (1 + drift.turboStage * .15) : vehicle.boosting ? .85 : 0;
     if (!burning || (vehicle.aloft && !turbo)) { this.flames.count = 0; return; }
     this.flicker += dt * 38;
     const hue = turbo ? STAGE_COLOURS[drift.turboStage] : BOOST_COLOUR;
     // (out of the body, so they rock and lift with it, from where its tail is: see tailPipes)
     const body = vehicle.body ?? vehicle.car, tail = vehicle.spec?.tail ?? { x: .34, y: .36, z: (vehicle.spec?.length ?? 4) / 2 - .05 };
     body.updateWorldMatrix(true, false); body.getWorldQuaternion(turn);
+    // (sized to the car they come out of)
+    const built = vehicle.modelScale ?? 1;
     let n = 0;
-    for (const x of [-tail.x, tail.x]) for (const core of [false, true]) {
-      const flicker = 1 + Math.sin(this.flicker + x * 9 + (core ? 2 : 0)) * .14;
-      // (sized to the car they come out of)
-      const built = vehicle.modelScale ?? 1, length = (core ? .55 : 1) * burning * flicker * built, width = (core ? .55 : 1.05) * Math.min(1.2, .8 + burning * .3) * built;
-      matrix.compose(point.set(x, tail.y, tail.z).applyMatrix4(body.matrixWorld), turn, size.set(width, width, length));
+    for (const side of [0, 1]) for (let k = 0; k < TONGUES.length; k++) {
+      const [, , long, wide, core] = TONGUES[k], pace = 1 + k * .37, phase = side * 2.6 + k * 1.9;
+      const flicker = 1 + Math.sin(this.flicker * pace + phase) * .2 + Math.sin(this.flicker * pace * .43 + phase * 2) * .16;
+      const length = long * burning * flicker * built, width = wide * Math.min(1.2, .8 + burning * .3) * built;
+      matrix.compose(point.set(side ? tail.x : -tail.x, tail.y, tail.z).applyMatrix4(body.matrixWorld), lean.multiplyQuaternions(turn, LEANS[side][k]), size.set(width, width, length));
       this.flames.setMatrixAt(n, matrix);
       // (the core only a little paler than the flame, so the stage's color holds)
       this.flames.setColorAt(n, core ? colour.set(hue).lerp(WHITE, .45) : colour.set(hue));
@@ -222,11 +249,11 @@ export class DriftEffects {
     }
     this.flames.count = n;
     this.flames.instanceMatrix.needsUpdate = true; this.flames.instanceColor.needsUpdate = true;
-    this.fume += dt * 18 * burn;
+    this.fume += dt * 34 * burn;
     for (const r = this.random; this.fume >= 1; this.fume--) {
       if (this.smoke.length >= PUFFS) this.smoke.shift();
       const p = point.set((r() - .5) * .2, NOZZLE_Y - .45, NOZZLE_Z).applyMatrix4(figure.matrixWorld).clone();
-      this.smoke.push({ p, v: new THREE.Vector3(walker.vx * .3 + (r() - .5) * .8, -3 - r() * 2, walker.vz * .3 + (r() - .5) * .8), age: 0, life: .35 + r() * .2, size: .09 + r() * .07, grey: .8 + r() * .12 });
+      this.smoke.push({ p, v: new THREE.Vector3(walker.vx * .3 + (r() - .5) * .8, -3 - r() * 2, walker.vz * .3 + (r() - .5) * .8), age: 0, life: .45 + r() * .3, size: .13 + r() * .1, grey: .84 + r() * .14, turn: r() * 6.3, spin: (r() - .5) * 3 });
     }
   }
   draw() {
@@ -244,7 +271,7 @@ export class DriftEffects {
     const smoke = this.smoke;
     for (let i = 0; i < smoke.length; i++) {
       const puff = smoke[i], age = puff.age / puff.life, scale = puff.size * (1 + age * 2.6) * (1 - age * age);
-      matrix.compose(puff.p, turn.identity(), size.set(scale, scale * .8, scale));
+      matrix.compose(puff.p, turn.setFromAxisAngle(up, puff.turn + puff.spin * puff.age), size.set(scale, scale * .8, scale));
       this.puffs.setMatrixAt(i, matrix);
       this.puffs.setColorAt(i, colour.setScalar(puff.grey));
     }
@@ -252,7 +279,7 @@ export class DriftEffects {
     if (smoke.length) { this.puffs.instanceMatrix.needsUpdate = true; this.puffs.instanceColor.needsUpdate = true; }
   }
   dispose() {
-    for (const mesh of [this.sparks, this.flares, this.flames, this.puffs, this.marks]) { mesh.geometry.dispose(); mesh.dispose(); }
+    for (const mesh of [this.sparks, this.flares, this.flames, this.puffs, this.marks]) { mesh.geometry.dispose(); mesh.dispose?.(); }
     for (const material of [this.glow, this.smokeMaterial, this.markMaterial]) material.dispose();
     this.group.removeFromParent();
   }

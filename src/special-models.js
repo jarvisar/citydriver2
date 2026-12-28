@@ -1,7 +1,8 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { stableShadowDepth } from './world/shadow-depth.js';
-import { bodyMaterial, lampGlow, markedBody, busGeometry, BUS_MODEL, BUS_AXLES, BUS_WHEEL, TRAFFIC_MODELS } from './traffic-models.js';
+import { bodyMaterial, lampGlow, markedBody, wheelMaterial, busGeometry, BUS_MODEL, BUS_AXLES, BUS_WHEEL, CABIN_GLOW, TRAFFIC_MODELS } from './traffic-models.js';
+import { drivenWheel, fixedWheel } from './wheels.js';
 import { CAR_SCALE, SLEEK_SCALE, modeled, sized } from './vehicle-scale.js';
 
 // The garage's oddballs: machines that share no bodywork with the road fleet
@@ -79,7 +80,7 @@ const SHOCK = '#d9a441', AMBER = '#e0a23a', CANVAS = '#e9e2cb', LEATHER = '#8a5a
 // garage color; everything in `details` carries its own, and so do an
 // emergency vehicle's two sets of beacons (see markedBody).
 function partsKit() {
-  const parts = { paint: [], details: [], headlights: [], taillights: [], beaconA: [], beaconB: [] };
+  const parts = { paint: [], details: [], headlights: [], taillights: [], beaconA: [], beaconB: [], cabin: [], rims: [] };
   function add(geometry, location, category = 'paint', color) {
     geometry.deleteAttribute('uv');
     geometry.translate(...location);
@@ -257,8 +258,9 @@ const BUILDERS = {
   },
 
   // A long-nose tractor unit running bobtail: a raised-roof sleeper, twin
-  // stacks and a fifth wheel with nothing on it.
-  rig({ box, tapered, glass, tube }) {
+  // stacks and a fifth wheel with nothing on it. (`demolition`: the
+  // contractor's, in hazard stripes with amber beacons on its roof)
+  rig({ box, tapered, glass, tube }, { demolition = false }) {
     const RED = '#e0513d', BLUE = '#3f68b0';
     // Two rails, the axles under them, and the fifth wheel on its mounting
     // with its throat open to the back.
@@ -294,9 +296,25 @@ const BUILDERS = {
     box([.5, .05, .06], [0, 1.9, 1.68], 'details', CHROME);
     box([.11, .55, .11], [-.11, 1.6, 1.71], 'details', RED);
     box([.11, .55, .11], [.11, 1.6, 1.71], 'details', BLUE);
-    // A chrome bar across the tail carries the lamps, the mud flaps under it.
-    box([2.2, .12, .08], [0, .94, 3.61], 'details', CHROME);
+    // Over them the sleeper's window in a frame, and either side a rib down
+    // the panel and a rail to climb by
+    box([1.12, .52, .04], [0, 2.6, 1.66], 'details', DARK);
+    box([1, .4, .04], [0, 2.6, 1.672], 'details', GLASS);
+    // A bar across the tail carries the lamps, the mud flaps under it.
+    if (demolition) {
+      // Bars in the ramps' yellow and black, across the panel and the tail,
+      // and two beacons on the roof
+      hazard(box, 2.02, .26, [0, 2.12, 1.665], 11);
+      hazard(box, 2.2, .14, [0, .94, 3.61], 11, .09);
+      for (const [side, set] of [[-1, 'beaconA'], [1, 'beaconB']]) {
+        box([.3, .05, .3], [side * .68, 3.195, 1.2], 'details', DARK);
+        box([.2, .2, .2], [side * .68, 3.32, 1.2], set, '#f0a52c');
+      }
+    } else box([2.2, .12, .08], [0, .94, 3.61], 'details', CHROME);
     for (const side of [-1, 1]) {
+      box([.09, demolition ? .62 : 1.62, .05], [side * .8, demolition ? 1.62 : 2.12, 1.67]);
+      box([.045, .74, .045], [side * .96, 1.66, 1.74], 'details', CHROME);
+      for (const y of [1.33, 1.99]) box([.045, .045, .1], [side * .96, y, 1.69], 'details', CHROME);
       // Fenders run back to the cab, with a mud flap behind each front wheel.
       tapered([.4, .25, 1.72], [side * 1.05, 1.22, -2.41], { at: -1, y: .55 });
       box([.36, .44, .03], [side * 1.05, .88, -1.6], 'details', DARK);
@@ -518,6 +536,11 @@ const BUILDERS = {
   },
 };
 
+// A band of yellow and black bars side by side, as the loading ramps' (see hazardBars)
+function hazard(box, width, height, [x, y, z], bars, depth = .03) {
+  for (let k = 0; k < bars; k++) box([width / bars, height, depth], [x + width * ((k + .5) / bars - .5), y, z], 'details', k % 2 ? DARK : '#e8b93a');
+}
+
 // Shapes the kit has no call for, cut from its own pieces as they go in: a
 // tube from one point to another (pipes and stays that lean both ways, round
 // lamps), and a block given by its two ends, each [bottom z, top z, half width
@@ -557,33 +580,20 @@ function mergedParts(kit) {
 // are knocked about in it (see PARKED_SPECIALS).
 export function specialGeometry(built) {
   const shape = modeled(built), kit = partsKit();
-  BUILDERS[shape.name](kit);
-  for (const { radius, width, x, z } of Object.values(shape.wheels)) for (const side of [-1, 1]) {
-    // (a vertex at the bottom keeps the tire on the road, as the traffic's do)
-    const tire = new THREE.CylinderGeometry(radius, radius, width, 10);
-    tire.rotateY(Math.PI / 2); tire.rotateZ(Math.PI / 2);
-    kit.parts.details.push(tinted(tire, [side * x, radius, z], DARK));
-    const hub = new THREE.CircleGeometry(radius * .48, 8); hub.rotateY(side * Math.PI / 2);
-    kit.parts.details.push(tinted(hub, [side * (x + width / 2 + .006), radius, z], CHROME));
+  BUILDERS[shape.name](kit, shape);
+  for (const { x, z, ...size } of Object.values(shape.wheels)) for (const side of [-1, 1]) {
+    const { tire, rim } = fixedWheel(size, side * x, z);
+    kit.parts.details.push(tire); kit.parts.rims.push(rim);
   }
   return mergedParts(kit);
-}
-function tinted(geometry, location, color) {
-  geometry.deleteAttribute('uv');
-  const tint = new THREE.Color(color), colors = [];
-  for (let i = 0; i < geometry.attributes.position.count; i++) colors.push(tint.r, tint.g, tint.b);
-  geometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
-  return geometry.translate(...location);
 }
 
 export function createSpecialCar(entry) {
   const shape = modeled(entry.shape), kit = partsKit();
-  BUILDERS[shape.name](kit);
-  const mat = (color, extra = {}) => new THREE.MeshStandardMaterial({ color, roughness: .74, flatShading: true, ...extra });
-  // One draw for the body (see markedBody), its beacons dark until lit (see flash in vehicle.js)
-  const head = lampGlow('#e9cc84', .24), tail = lampGlow('#b8220d', .1), beacons = { value: new THREE.Vector2() };
-  const paint = bodyMaterial(entry.paint, { head: head.uniform, tail: tail.uniform, beacons });
-  const tireMaterial = mat('#2b3434', { roughness: .9 }), hubMaterial = mat(CHROME);
+  BUILDERS[shape.name](kit, shape);
+  // One draw for the body (see markedBody), its beacons dark until lit (see flash in vehicle.js), and one a wheel
+  const head = lampGlow('#e9cc84', .24), tail = lampGlow('#b8220d', .1), cabin = lampGlow(CABIN_GLOW, 0), beacons = { value: new THREE.Vector2() }, brakeLamp = { value: 0 }, rolling = { value: new THREE.Vector2() };
+  const paint = bodyMaterial(entry.paint, { head: head.uniform, tail: tail.uniform, cabin: cabin.uniform, beacons, brake: brakeLamp }), wheelPaint = wheelMaterial(rolling);
   const shells = mergedParts(kit), flashes = Boolean(shells.beaconA || shells.beaconB);
   const shellGeometry = markedBody(shells, { head: '#fff5cf', tail: '#8e3328' });
 
@@ -593,28 +603,26 @@ export function createSpecialCar(entry) {
   shell.castShadow = true; shell.receiveShadow = true; body.add(shell);
   const wheels = [], wheelGeometries = [];
   for (const [axle, { radius, width, x, z }] of Object.entries(shape.wheels)) {
-    const tire = new THREE.CylinderGeometry(radius, radius, width, 14);
-    const hubGeometry = new THREE.CylinderGeometry(radius * .48, radius * .48, width + .02, 10);
-    wheelGeometries.push(tire, hubGeometry);
+    const geometry = drivenWheel({ radius, width }, { segments: 14 });
+    wheelGeometries.push(geometry);
     for (const side of [-1, 1]) {
       const pivot = new THREE.Group(); pivot.position.set(side * x, radius, z); car.add(pivot);
-      const wheel = new THREE.Mesh(tire, tireMaterial); wheel.rotation.z = Math.PI / 2; wheel.castShadow = true; pivot.add(wheel);
-      const hub = new THREE.Mesh(hubGeometry, hubMaterial); hub.rotation.z = Math.PI / 2; pivot.add(hub);
+      const wheel = new THREE.Mesh(geometry, wheelPaint); wheel.rotation.z = Math.PI / 2; wheel.castShadow = true; pivot.add(wheel);
       // The controller spins wheels for the wagon's tire; these turn at their own size.
-      wheels.push({ pivot, wheel, hub, front: axle === 'front', spinRatio: .48 / radius });
+      wheels.push({ pivot, wheel, front: axle === 'front', spinRatio: .48 / radius });
     }
   }
   car.traverse(stableShadowDepth);
   return {
-    car, body, wheels, beacons: flashes ? beacons.value : null,
-    nightLights: [{ material: head.material, day: .24, night: 2.2 }, { material: tail.material, day: .1, night: 2.5 }],
+    car, body, wheels, beacons: flashes ? beacons.value : null, brakeLamp, rolling,
+    nightLights: [{ material: head.material, day: .24, night: 2.2 }, { material: tail.material, day: .1, night: 2.5 }, ...(shells.cabin ? [{ material: cabin.material, day: 0, night: 1 }] : [])],
     // A chosen car keeps its own paint and kit.
     applyTrim() {},
     paintCar(color) { paint.color.set(color || entry.paint); },
     disposeModel() {
       shellGeometry.dispose();
       for (const geometry of wheelGeometries) geometry.dispose();
-      for (const material of [paint, tireMaterial, hubMaterial]) material.dispose();
+      for (const material of [paint, wheelPaint]) material.dispose();
     },
   };
 }

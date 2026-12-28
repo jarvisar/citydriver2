@@ -23,6 +23,10 @@ const DIP_RISE = 4, DIP_TILT = .21;
 // How far the player can turn the view up and down from where it rests: to
 // 50 degrees above level or so, and nearly straight down
 const TILT_UP = 1, TILT_DOWN = 1.25;
+// Zoomed out past an arm of FAR_ARM m it tilts further down with it, FAR_TILT
+// (radians) at FULL_ARM: at a car's low angle it stood 70 m back among the
+// houses of the street before, and lunged past each of them
+const FAR_ARM = 26, FULL_ARM = 66, FAR_TILT = .5;
 // The wheel takes it this much nearer or farther, easing there at ZOOM_RATE
 const ZOOM_RATE = 10;
 // However it is turned, it keeps this far over the ground under it (and
@@ -30,7 +34,10 @@ const ZOOM_RATE = 10;
 // the ground over the last GROUND_EASE m, then slides in along it, to
 // GROUND_IN of its distance or just behind the car, as the view goes on up.
 // The ground moves the camera, never the angle the player looks at.
-const GROUND_CLEAR = .6, LID_CLEAR = .5, GROUND_EASE = .5, GROUND_IN = .4;
+// The ground is never lower than what a car or someone on foot stands on: out
+// past a quay it was the water, and looking up put the lens down behind the
+// wall. It eases to what they stand on next at FOOT_RATE.
+const GROUND_CLEAR = .6, LID_CLEAR = .5, GROUND_EASE = .5, GROUND_IN = .4, FOOT_RATE = 5;
 // Walls (see CameraSight). Behind a car running along one, the camera swings
 // up to SLIDE_MOST round it, at SLIDE_RATE, rather than come in. With a
 // wall right behind the car and less than CROWDED m of room, it rises over
@@ -166,7 +173,7 @@ export class ThirdPersonCamera {
     this.pivot = new THREE.Vector3(); this.spot = new THREE.Vector3(); this.eased = new THREE.Vector3();
     // `ground(x, z)` is the height of the ground under a point, `decked(x, z)`
     // whether a bridge's deck is over it, and `lid` the deck it keeps under
-    this.ground = null; this.decked = null; this.lid = null;
+    this.ground = null; this.decked = null; this.lid = null; this.footing = -Infinity;
     this.zoom = 1; this.zoomTarget = 1;
     // How far toward framing someone on foot it has come (see SCALE_RATE),
     // the lift it has come to, and how far it has risen over something low (see CRANE)
@@ -316,15 +323,19 @@ export class ThirdPersonCamera {
     const rise = (4.5 - PIVOT) * scale - lean * distance + this.dip * DIP_RISE;
     const rest = Math.atan2(-2.3 * scale - .65 * lift + lean * (distance + 7 * scale), distance + 7 * scale) - this.dip * DIP_TILT;
     this.pivot.set(focus.x, this.height + PIVOT * scale + lift, focus.z);
+    let footing = data.flies ? -Infinity : this.ground?.(focus.x, focus.z) ?? -Infinity;
+    // (a roof or a jump's deck they are up on counts too)
+    if (footing > -Infinity && data.travel == null && !data.loose) footing = Math.max(footing, focus.y);
+    this.footing = this.reach === null || !Number.isFinite(footing + this.footing) ? footing : settle(this.footing, footing, FOOT_RATE, dt);
     // On foot, once the player has looked up or down, what they look at stays put however the framing changes
     if (own && mine && gaze.pitch && !gaze.centering && this.rest !== null) gaze.pitch += rest - this.rest;
     this.rest = rest;
     // The view is its angles, turned from there by the player, and the camera
     // stands back along an arm from the pivot, whose place in the frame that keeps
-    const yaw = this.yaw, arm = Math.hypot(rise, distance) * this.zoom, tilt = Math.atan2(rise, distance) + gaze.tilted;
+    const yaw = this.yaw, arm = Math.hypot(rise, distance) * this.zoom, steep = THREE.MathUtils.smoothstep(arm, FAR_ARM, FULL_ARM) * FAR_TILT * (1 - this.dip), tilt = Math.atan2(rise, distance) + steep + gaze.tilted;
     const room = this.walls(car, yaw, tilt, arm, dt);
     const over = this.crane ? Math.atan(this.crane / Math.max(2, this.reachDistance)) * CRANE_AIM : 0;
-    this.aim.set(Math.max(-1.5, rest - gaze.tilted - Math.min(RISE_AIM, this.rising.value * RISE_AIM / RISE_MOST * 1.6) - over), -yaw - this.sliding.value, 0);
+    this.aim.set(Math.max(-1.5, rest - steep - gaze.tilted - Math.min(RISE_AIM, this.rising.value * RISE_AIM / RISE_MOST * 1.6) - over), -yaw - this.sliding.value, 0);
     this.camera.quaternion.setFromEuler(this.aim);
     this.camera.position.copy(this.spot);
     if (this.crane) { this.camera.position.y += this.crane; this.pivot.y += this.crane; }
@@ -339,7 +350,7 @@ export class ThirdPersonCamera {
     this.clampHeight(this.camera.position, lid);
     // Whether it has come in so close that whoever it follows would fill the view (see draw in rendering.js)
     this.camera.userData.inside = own ? this.reachDistance < HIDE : this.reachDistance < (data.reach ?? 2) + .4;
-    const floor = (this.ground?.(this.camera.position.x, this.camera.position.z) ?? -Infinity) + GROUND_CLEAR;
+    const floor = this.floor(this.camera.position);
     // Zoomed out or flying, give thin road and paving layers more depth precision.
     // Fit after collision/ground clamps so a wall pulling us in cannot clip the car:
     // the corners reach no further than a tenth of the way to the pivot, or in
@@ -352,6 +363,8 @@ export class ThirdPersonCamera {
     setNear(this.camera, nearPlane(this.camera, wantedNear, space, below, lid != null ? (lid - this.camera.position.y) * .5 : Infinity));
     this.camera.updateMatrixWorld();
   }
+  // The least height the lens may be at over (or under) a point
+  floor(at) { return Math.max(this.footing, this.ground?.(at.x, at.z) ?? -Infinity) + GROUND_CLEAR; }
   // Where the camera would stand, `yaw` round and `tilt` up from the pivot at
   // the end of an arm, over the ground and under a lid, into `out`
   place(car, yaw, tilt, arm, out) {
@@ -359,14 +372,14 @@ export class ThirdPersonCamera {
     let back = arm * Math.cos(tilt);
     const y = pivot.y + arm * Math.sin(tilt);
     out.set(pivot.x - sin * back, y, pivot.z + cos * back);
-    let floor = (this.ground?.(out.x, out.z) ?? -Infinity) + GROUND_CLEAR, over = y - floor;
+    let floor = this.floor(out), over = y - floor;
     if (over < GROUND_EASE && tilt < 0) {
       // (in along the ground, by how much further up than where they met it looks)
       const met = Math.asin(THREE.MathUtils.clamp((floor + GROUND_EASE - pivot.y) / arm, -1, 0)), k = THREE.MathUtils.smoothstep(met - tilt, 0, TILT_UP);
       const least = Math.min(back, Math.max(back * GROUND_IN, (car.userData.reach ?? 0) + 1.8 * this.scale));
       back += (least - back) * k;
       out.x = pivot.x - sin * back; out.z = pivot.z + cos * back;
-      floor = (this.ground?.(out.x, out.z) ?? -Infinity) + GROUND_CLEAR; over = y - floor;
+      floor = this.floor(out); over = y - floor;
     }
     if (over < GROUND_EASE) out.y = floor + (over > -GROUND_EASE ? (over + GROUND_EASE) ** 2 / (4 * GROUND_EASE) : 0);
     // Under a bridge the arm is held down: cast after this, never before, or
@@ -464,8 +477,8 @@ export class ThirdPersonCamera {
     camera.userData.glide = dt > 0 ? Math.max(0, this.reachDistance - before) / dt : 0;
   }
   clampHeight(point, lid) {
-    const before = point.y, floor = (this.ground?.(point.x, point.z) ?? -Infinity) + GROUND_CLEAR;
-    point.y = Math.max(point.y, floor);
+    const before = point.y;
+    point.y = Math.max(point.y, this.floor(point));
     if (lid != null) point.y = Math.min(point.y, lid - LID_CLEAR);
     return point.y !== before;
   }

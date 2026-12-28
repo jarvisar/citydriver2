@@ -3,10 +3,10 @@
 // draw it (the build itself allows none). Outside a page, the tests and
 // scripts, the stages simply run on.
 export const LOADING_STAGES = {
-  coast: 'Generating coastline…', streets: 'Generating streets…', junctions: 'Generating junctions…',
-  waterfront: 'Generating waterfront…', pavements: 'Generating lots…',
-  bridges: 'Generating bridges…', furniture: 'Placing street props…', buildings: 'Generating buildings…',
-  skyline: 'Loading skyline…', graphics: 'Compiling shaders…',
+  coast: 'Generating coastline...', streets: 'Generating streets...', junctions: 'Generating junctions...',
+  waterfront: 'Generating waterfront...', pavements: 'Generating lots...',
+  bridges: 'Generating bridges...', furniture: 'Placing street props...', buildings: 'Generating buildings...',
+  skyline: 'Loading skyline...', graphics: 'Compiling shaders...',
 };
 
 export function startupErrorMessage(error) {

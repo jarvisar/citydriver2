@@ -1,17 +1,15 @@
 import { refreshesFor } from './timing.js';
 
-// Graphics quality: what each level renders, how a device's starting level is
-// guessed, and the adaptive controller that keeps the frame rate near the
-// display's refresh rate.
+// Graphics quality: what each level renders, what each kind of machine starts
+// with (see LADDERS), and the controller that gives some of it up when frames
+// come too slowly.
 //
 // A level changes the drawing buffer's density, the sun shadow's detail, and
-// how much of the route stays built around the car. AO (soft shading) is a
+// how much of the city stays built around the car. AO (soft shading) is a
 // separate setting that no preset switches. The player's own choice always
-// stands; without one it is on only on hardware that affords it comfortably
-// (see setGpu), and the first thing given up if it proves too slow (see
-// judge). While it is on it costs what the level can afford: it is drawn from
-// the same drawing buffer, so it shrinks with `density`, and `aoQuality`
-// bounds it on dense screens.
+// stands; without one it is on only on hardware that affords it comfortably.
+// It is drawn from the same drawing buffer, so it shrinks with it, and
+// `aoQuality` bounds it on dense screens.
 // Lighting and the city layout are identical at
 // every level; distant models replace decoration outside the detail range. Nothing here
 // changes the shader light counts, which would make the browser recompile every
@@ -31,7 +29,7 @@ import { refreshesFor } from './timing.js';
 // fixed reach blurred Basic's to 43. Without `shadowDetail` only buildings,
 // trees, vehicles and tall posts cast: people, short street furniture and
 // facade trim (window frames, sills, courses), whose shadows are a texel or
-// two wide, do not (see SMALL_CASTERS in citydriver-world.js).
+// two wide, do not (see SMALL_CASTERS in chunk-batches.js).
 //
 // The city is drawn in three tiers: furnished blocks round the car (`chunks`:
 // two cells out on High and Balanced, one on Smooth and Basic), then a ring
@@ -48,15 +46,15 @@ import { refreshesFor } from './timing.js';
 // than the fog let anyone see. Smooth and Basic have one: 160 to 320 m of
 // furniture, where the fog ended at 205.
 export const QUALITY_LEVELS = [
-  { id: 'high', label: 'High', summary: 'Full detail · sharp shadows', density: 1, shadowMap: 2048, shadowDistance: 100, shadowDetail: true, chunks: { behind: 2, ahead: 4 }, skyline: 2, view: 6000, antialias: true, aoQuality: 'high' },
-  { id: 'balanced', label: 'Balanced', summary: '85% resolution · medium shadows', density: .85, shadowMap: 1536, shadowDistance: 80, shadowDetail: true, chunks: { behind: 2, ahead: 4 }, skyline: 1, view: 4000, antialias: true, aoQuality: 'high' },
-  { id: 'smooth', label: 'Smooth', summary: '70% resolution · nearer shadows · nearby detail', density: .7, shadowMap: 1024, shadowDistance: 60, shadowDetail: false, chunks: { behind: 1, ahead: 3 }, skyline: 1, view: 2000, antialias: true, aoQuality: 'low' },
-  { id: 'basic', label: 'Basic', summary: '50% resolution · near shadows · nearby detail', density: .5, shadowMap: 512, shadowDistance: 45, shadowDetail: false, chunks: { behind: 1, ahead: 3 }, skyline: 1, view: 1000, antialias: false, aoQuality: 'low' },
+  { id: 'high', label: 'High', density: 1, shadowMap: 2048, shadowDistance: 100, shadowDetail: true, chunks: 2, skyline: 2, view: 6000, antialias: true, aoQuality: 'high', effects: 1 },
+  { id: 'balanced', label: 'Balanced', density: .85, shadowMap: 1536, shadowDistance: 80, shadowDetail: true, chunks: 2, skyline: 1, view: 4000, antialias: true, aoQuality: 'high', effects: 1 },
+  { id: 'smooth', label: 'Smooth', density: .7, shadowMap: 1024, shadowDistance: 60, shadowDetail: false, chunks: 1, skyline: 1, view: 2000, antialias: true, aoQuality: 'low', effects: 0 },
+  { id: 'basic', label: 'Basic', density: .5, shadowMap: 512, shadowDistance: 45, shadowDetail: false, chunks: 1, skyline: 1, view: 1000, antialias: false, aoQuality: 'low', effects: 0 },
 ];
 // Below High a phone, a tablet or a standalone headset furnishes one cell out
 // at every level: draw calls are what they have least of, and a furnished
 // block that far off is a few pixels of lamp posts on their screens.
-export const MOBILE_CHUNKS = { behind: 1, ahead: 3 };
+export const MOBILE_CHUNKS = 1;
 // The view distance's settings, as the pause menu's slider has them: null is
 // Auto (the level's `view`, less on a phone or a standalone headset) and the
 // last is the whole city, with the sea beyond it.
@@ -64,8 +62,8 @@ export const VIEW_DISTANCES = [null, 500, 1000, 2000, 4000, 6000];
 // Without a choice, a phone or tablet draws no further than this, and a
 // standalone headset (two eyes, a phone's chip) no further than that.
 export const MOBILE_VIEW = 3000, HEADSET_VIEW = 1500;
-// On a graphics card of its own (see dedicatedGpu) High's shadows reach to the
-// fog and stay sharper. A headset draws every frame twice and can look any
+// On a graphics card of its own (see dedicatedGpu) High's shadows reach further
+// and stay sharper. A headset draws every frame twice and can look any
 // way: its shadows reach round the head (see fitSunShadowAround), and a
 // standalone one's, from a phone's chip, are nearer and from big casters only.
 export const DEDICATED_HIGH_SHADOWS = { shadowMap: 4096, shadowDistance: 140 };
@@ -88,6 +86,30 @@ export const HEADSET_LADDERS = {
   dedicated: [['high', 1], ['balanced', 1], ['balanced', .85], ['smooth', .85], ['basic', .85], ['basic', .7]],
 };
 const HEADSET_SCALES = [1, .85, .7];
+// How much of the weather's and the light's extra effects is drawn. Each is a
+// pass or a draw of its own, compiled behind the loading screen, so they come
+// and go without a hitch. Auto draws all of them only on a graphics card of
+// its own that also has soft shading, and none on a phone. A headset has none,
+// whatever is chosen: they are worked out for one eye.
+export const EFFECTS = ['Off', 'Light', 'Full'];
+// What Auto draws on each kind of machine, best rung first: a level, the share
+// of its resolution (of each side), and whether soft shading is on. Auto
+// starts at the level the machine is rated for (see detectLevel) and, while
+// driving, only goes down. A display's refresh rate hides how much room is
+// left, so climbing was a guess: a phone went up to High a quarter of a minute
+// into every visit, stuttered, and came back down. A rung given up is tried
+// again where the change is not seen, behind a menu (see rest).
+// Resolution goes first: it is the least seen, and changes nothing that has to
+// be built. A phone has no High here. It is there to be chosen.
+export const LADDERS = {
+  card: [['high', 1, true], ['high', .75, true], ['high', .75, false], ['balanced', 1, false], ['smooth', 1, false], ['basic', 1, false]],
+  computer: [['high', 1, false], ['balanced', 1, false], ['smooth', 1, false], ['basic', 1, false]],
+  phone: [['balanced', 1, false], ['balanced', .8, false], ['smooth', 1, false], ['basic', 1, false]],
+};
+// How long after a rung was given up a menu may try it again (ms), doubling
+// each time it fails. A visit starts where the last one ended only once a
+// rung has failed this many times: one slow spell is not a slow machine.
+const REST_RETRY = 120000, REST_RETRY_MOST = 5, FAILED = 2, SPELL = 60000, TRIM_ABOVE = 72;
 // Auto's frame rate (see Graphics.pace). A display is drawn at its own rate
 // or a whole share of it, never in between (see timing.js). Auto gives up a
 // share when too many frames miss their refresh and the page already runs
@@ -112,7 +134,7 @@ const WORK_FITS = .8, WORK_MISSES = .02, PACE_LATE = 2, PACE_CLEAR = 4, PACE_TRI
 export const lateLimit = interval => Math.min(LATE_MOST, Math.max(LATE_LEAST, LATE_JUDDER / (interval * interval)));
 const validFrameRate = fps => fps === 0 || (Number.isFinite(fps) && fps >= 10 && fps <= 1000);
 // A headset's refresh rate when the player hasn't picked one, and the rate it
-// drops to if even the lowest rung can't hold it (see judgeHeadset)
+// drops to if even the lowest rung can't hold it (see giveUp)
 export const HEADSET_RATE = 90, HEADSET_FALLBACK_RATE = 72;
 const WORST = QUALITY_LEVELS.length - 1;
 export const levelIndex = id => QUALITY_LEVELS.findIndex(level => level.id === id);
@@ -136,11 +158,14 @@ export const PIXEL_BUDGETS = {
   high: { ratio: 2, pixels: 3840000 }, balanced: { ratio: 1.5, pixels: 2073600 },
   smooth: { ratio: 1.25, pixels: 1280000 }, basic: { ratio: 1, pixels: 640000 },
 };
+// High on a graphics card of its own draws every pixel of a 4K display. (With
+// the budget above it drew 46% of them.)
+export const DEDICATED_PIXELS = 3840 * 2160;
 export function drawingPixelRatio(settings, devicePixelRatio, width, height) {
   const native = renderScale(settings.density, devicePixelRatio);
   if (settings.customDensity) return native;
-  const budget = PIXEL_BUDGETS[settings.id] ?? PIXEL_BUDGETS.high;
-  return Math.min(native, budget.ratio, Math.sqrt(budget.pixels / Math.max(1, width * height)));
+  const { ratio, pixels } = settings.budget ?? PIXEL_BUDGETS[settings.id] ?? PIXEL_BUDGETS.high;
+  return (settings.scale ?? 1) * Math.min(native, ratio, Math.sqrt(pixels / Math.max(1, width * height)));
 }
 
 // Measure over windows long enough to average a stutter, and ignore the first
@@ -149,6 +174,10 @@ const WINDOW_MS = 1500, SETTLE_MS = 2000, FIRST_SETTLE_MS = 4000;
 // 59.5 would read a 59.94 Hz display as slow; 0.92 leaves room for that and for
 // the odd dropped frame without reacting to a single hitch.
 const SLOW = .92, FAST = .97;
+// Near 60 frames a second a missed refresh is seen (17 ms on a 60 Hz display),
+// and 56 frames a second is four of them every second. So more than this share
+// of late frames is slow too, however close the average comes.
+const LATE_SLOW = .06, LATE_SEEN = 1000 / 80;
 const SLOW_WINDOWS = 2, FAST_WINDOWS = 4;
 // A step down that changes almost nothing means something other than the scene
 // is setting the pace: a capped display, a busy CPU, or a throttled browser.
@@ -207,6 +236,11 @@ export function dedicatedGpu(name) {
   return DEDICATED.some(pattern => pattern.test(name)) && !BUILT_IN.some(pattern => pattern.test(name));
 }
 
+// Cards that draw a 4K display's every pixel, soft shading and all, at 60
+// frames a second or more (4K counts against the rest: see detectLevel).
+const STRONG = [/\bRTX\b/, /\bRX (6[6-9]|7\d|9\d)\d{2}\b/, /\bApple M\d+ (Max|Ultra)\b/];
+export const strongGpu = name => dedicatedGpu(name) && STRONG.some(pattern => pattern.test(name));
+
 // What the browser will actually draw with. Cores and memory cannot tell a
 // laptop's integrated chip from the discrete card in a tower, and that is the
 // difference this scene feels most, so ask the GPU for its own name.
@@ -241,11 +275,13 @@ export function mobileDevice(hints = {}) {
   const coarsePointer = hints.coarsePointer ?? Boolean(globalThis.matchMedia?.('(pointer: coarse)').matches);
   return hints.mobile ?? (headsetBrowser(nav) || nav.userAgentData?.mobile === true || coarsePointer);
 }
-// A first guess from what the browser will tell us. Deliberately cautious: the
-// controller below raises the level within a few seconds when the device turns
-// out to be quick, which looks better than starting too high and stuttering
-// through the first corner. Desktops are tiered too, so a thin laptop with an
-// integrated chip does not start where a tower with a discrete card does.
+// The level a machine is rated for, from what the browser will tell us: where
+// Auto starts, and as high as it goes. A little cautious, since starting too
+// high stutters through the first corner, and High is there to be chosen.
+// Desktops are tiered too, so a thin laptop with an integrated chip does not
+// start where a tower with a discrete card does.
+let probed;
+const cardName = () => probed ??= probeRenderer();
 export function detectLevel(hints = {}) {
   const nav = hints.navigator ?? globalThis.navigator ?? {};
   const mobile = mobileDevice(hints);
@@ -253,48 +289,46 @@ export function detectLevel(hints = {}) {
   // Safari reports no deviceMemory at all, so absent is treated as "unknown"
   // rather than "small"; getting it wrong costs a few seconds of adapting.
   const memory = hints.memory ?? nav.deviceMemory ?? 0;
+  // Safari on an iPhone or an iPad says it has two cores and nothing of its
+  // memory. Any that runs the game's WebGL 2 well enough to play is no Basic.
+  if (mobile && /iPhone|iPad|iPod|Macintosh/.test(nav.userAgent ?? '')) return levelIndex('balanced');
   if (mobile) {
     if (cores >= 6 && (memory === 0 || memory >= 4)) return 1;
     if (cores >= 4 && memory !== 0 && memory < 2) return WORST;
     if (cores >= 4) return 2;
     return WORST;
   }
-  const gpu = hints.gpu ?? probeRenderer();
+  const gpu = hints.gpu ?? cardName();
   if (SOFTWARE_RENDERER.test(gpu)) return WORST;
-  // One step down per signal that this is not a machine built to draw. Each is
-  // weak on its own and none is worth much argument: a level costs a few
-  // seconds to win back, and stuttering through the opening mile does not.
+  // One step down per signal that this is not a machine built to draw.
   let steps = 0;
   if (INTEGRATED_RENDERER.test(gpu)) steps++;
   if (cores !== 0 && cores <= 4) steps++;
   if (memory !== 0 && memory <= 4) steps++;
-  if ((hints.pixels ?? displayPixels()) >= 4e6) steps++;
+  if ((hints.pixels ?? displayPixels()) >= 4e6 && !strongGpu(gpu)) steps++;
   return Math.min(steps, WORST);
 }
 
 export class Graphics {
-  constructor({ storage = defaultStorage(), ambientOcclusion = null, detect = detectLevel, mobile = mobileDevice() } = {}) {
+  constructor({ storage = defaultStorage(), ambientOcclusion = null, detect = detectLevel, mobile = mobileDevice(), gpu = mobile ? '' : cardName() } = {}) {
     const stored = readStored(storage);
     this.storage = storage; this.mobile = mobile;
     this.listeners = new Set();
     this.detected = detect();
-    const storedLevel = levelIndex(stored.level);
-    this.level = storedLevel === -1 ? this.detected : storedLevel;
     this.mode = QUALITY_LEVELS.some(level => level.id === stored.mode) ? stored.mode : 'auto';
-    if (this.mode !== 'auto') this.level = levelIndex(this.mode);
     // AO follows a saved true or false, the player's own choice, whatever the
-    // hardware, and otherwise the device's default (see setGpu). Every save
-    // from when AO was opt-in holds false, chosen or not: it is kept, since it
-    // might be a choice. (The older preset defaults, null and softShading, are
-    // none.) `?ao=0` turns it off for this visit, unsaved.
+    // hardware, and otherwise the rung's. Every save from when AO was opt-in
+    // holds false, chosen or not: it is kept, since it might be a choice. (The
+    // older preset defaults, null and softShading, are none.) `?ao=0` turns it
+    // off for this visit, unsaved.
     this.aoChoice = typeof stored.ambientOcclusion === 'boolean' ? stored.ambientOcclusion : null;
     this.aoVisit = ambientOcclusion;
-    this.aoCapable = false; this.dedicated = false; this.headset = false;
-    // xrScale is the share of each eye's framebuffer drawn. page holds the page's
-    // level and controller state while a headset is on.
-    this.xrScale = 1; this.page = this.ladder = null;
-    // The default proved too slow here, so the next visit starts without it.
-    this.aoDropped = stored.aoDropped === true;
+    // The player's effects (a place in EFFECTS), null for none (Auto)
+    this.effectsChoice = EFFECTS[stored.effects] ? stored.effects : null;
+    // (its own context names the card for good: see setGpu)
+    this.dedicated = dedicatedGpu(gpu); this.headset = false;
+    // The page's state while a headset is on (see setHeadset)
+    this.page = null;
     this.densityOverride = Number.isFinite(stored.density) && stored.density >= MIN_DENSITY && stored.density <= 1 ? stored.density : null;
     // The player's view distance in meters, null for none (Auto). Saves from
     // when this was the fog's distance (a share of 310 m at most) hold none.
@@ -307,22 +341,41 @@ export class Graphics {
     // `paceStep` the refreshes Auto has added to hold an even rate
     this.cap = null; this.display = null; this.every = 1;
     this.resetPace();
-    // Never probe above the level a downgrade settled on, so quality ratchets
-    // one way and the picture cannot flicker between two levels all drive.
-    this.ceiling = 0;
-    this.target = 60;
-    this.cascade = null;
+    // Rungs given up and not won back since, and the lowest one, from the last visit
+    this.misses = Number.isInteger(stored.misses) && stored.misses > 0 ? Math.min(REST_RETRY_MOST, stored.misses) : 0;
+    this.settled = Number.isInteger(stored.rung) ? stored.rung : 0;
+    this.now = 0; this.missedAt = -Infinity; this.retryAt = this.misses ? REST_RETRY * 2 ** (this.misses - 1) : 0;
+    Object.assign(this, this.begin());
     this.suspend(FIRST_SETTLE_MS);
   }
 
   get auto() { return this.mode === 'auto'; }
+  get kind() { return this.mobile ? 'phone' : this.dedicated ? 'card' : 'computer'; }
+  // Where the page starts: its rungs ([level, share of the resolution, soft
+  // shading]), the one the machine is rated for, and nothing measured yet. A
+  // pinned level has nothing to give up but the soft shading and the effects nobody chose.
+  begin() {
+    const ladder = this.auto ? LADDERS[this.kind].map(([id, scale, ao]) => [levelIndex(id), scale, ao])
+      : [true, false].map(ao => [levelIndex(this.mode), 1, ao && this.dedicated && this.detected <= levelIndex('balanced')]);
+    const rated = this.auto ? Math.max(0, ladder.findIndex(([level]) => level >= this.detected)) : 0;
+    const rung = this.misses >= FAILED ? Math.min(ladder.length - 1, Math.max(rated, this.settled)) : rated;
+    return { ladder, rated, rung, ceiling: 0, target: 60, allow: LATE_SLOW, cascade: null, trimmed: undefined, trial: null };
+  }
+  get level() { return this.ladder[this.rung][0]; }
   get levelId() { return QUALITY_LEVELS[this.level].id; }
-  get ambientOcclusion() { return this.aoVisit ?? this.aoChoice ?? (this.aoCapable && !this.aoDropped); }
-  // On only because it is the default: the one thing the controller may take.
-  get aoByDefault() { return this.aoVisit === null && this.aoChoice === null && this.ambientOcclusion; }
+  // The share of each eye's framebuffer drawn
+  get xrScale() { return this.headset ? this.ladder[this.rung][1] : 1; }
+  get ambientOcclusion() { return this.aoVisit ?? this.aoChoice ?? (this.page ?? this).ladder[(this.page ?? this).rung][2]; }
+  get effects() {
+    if (this.headset) return 0;
+    const [level, , ao] = this.ladder[this.rung], { effects } = QUALITY_LEVELS[level];
+    return this.effectsChoice ?? (this.dedicated ? ao && effects ? 2 : effects : level === 0 ? 1 : 0);
+  }
   get settings() {
-    return { ...QUALITY_LEVELS[this.level], ...this.shadows, chunks: this.chunks, density: this.densityOverride ?? QUALITY_LEVELS[this.level].density,
-      customDensity: this.densityOverride !== null, ambientOcclusion: this.ambientOcclusion, viewDistance: this.viewDistance, viewChoice: this.viewChoice };
+    const level = QUALITY_LEVELS[this.level];
+    return { ...level, ...this.shadows, chunks: this.chunks, density: this.densityOverride ?? level.density, scale: this.headset ? 1 : this.ladder[this.rung][1],
+      budget: { ...PIXEL_BUDGETS[level.id], ...(this.dedicated && level.id === 'high' ? { pixels: DEDICATED_PIXELS } : {}) },
+      customDensity: this.densityOverride !== null, ambientOcclusion: this.ambientOcclusion, effects: this.effects, effectsChoice: this.effectsChoice, viewDistance: this.viewDistance, viewChoice: this.viewChoice };
   }
   // How many cells of furnished blocks (see MOBILE_CHUNKS)
   get chunks() {
@@ -354,9 +407,11 @@ export class Graphics {
     return { shadowMap, shadowDistance, shadowDetail };
   }
   // Whether this page draws puddles, patches of snow, cloud shadows and
-  // mirrored housefronts (see surface/plain.js): from Balanced up as it
-  // starts, on a phone or tablet only at High, and never in a headset's own browser, which draws it all twice.
-  get surfaceDetail() { return this.level <= (this.mobile ? 0 : 1) && !headsetBrowser(); }
+  // mirrored housefronts (see surface/plain.js). They cost a weak graphics
+  // chip half as much again as the plain ones, so it goes by the card, High,
+  // or effects asked for, whose reflections are part of it. Never in a
+  // headset's own browser, which draws it all twice.
+  get surfaceDetail() { return (this.dedicated || this.level === 0 || this.effectsChoice > 0) && !headsetBrowser(); }
   // Antialiasing belongs to the WebGL context, which cannot be reconfigured
   // without rebuilding it, so it follows the level this page started on.
   get antialias() { return QUALITY_LEVELS[this.level].antialias; }
@@ -368,36 +423,34 @@ export class Graphics {
 
   // AO is saved as the player's choice (null for none), never the default.
   save() {
-    writeStored(this.storage, { mode: this.mode, level: QUALITY_LEVELS[this.page?.level ?? this.level].id, density: this.densityOverride, ambientOcclusion: this.aoChoice, aoDropped: this.aoDropped,
+    const page = this.page ?? this;
+    writeStored(this.storage, { mode: this.mode, rung: page.rung, misses: this.misses, density: this.densityOverride, ambientOcclusion: this.aoChoice, effects: this.effectsChoice,
       frameCap: this.capChoice, headsetRate: this.rateChoice, viewDistance: this.viewChoice });
   }
 
   // The card drawing the game, as its own context names it (see gpuName): made
-  // after the level is chosen, since the level decides its antialiasing. AO is
-  // on by default only on a card of its own (see dedicatedGpu) in a machine
-  // detection starts at Balanced or better: phones, integrated and unknown
-  // graphics, and thin machines start without it. High's shadows reach farther
-  // on one too (see DEDICATED_HIGH_SHADOWS). Call it before the first frame.
+  // after the level is chosen, since the level decides its antialiasing. A card
+  // of its own (see dedicatedGpu) has a ladder of its own, the only one with
+  // soft shading. Call it before the first frame.
   setGpu(name) {
-    this.dedicated = dedicatedGpu(name);
-    this.aoCapable = this.dedicated && this.detected <= levelIndex('balanced');
+    if (dedicatedGpu(name) === this.dedicated) return;
+    this.dedicated = !this.dedicated;
+    Object.assign(this, this.begin());
   }
 
   // A headset session starts or ends. In a headset, shadows follow HEADSET_SHADOWS
   // and quality follows HEADSET_LADDERS, measured against the headset's refresh
-  // rate. The page's level and controller state come back when it ends, and
-  // nothing the ladder decides is saved.
+  // rate. The page's rung and controller state come back when it ends, and
+  // nothing the headset's ladder decides is saved.
   setHeadset(presenting, { frameRate, scalable = true } = {}) {
     if (presenting === this.headset) return;
     this.headset = presenting;
     if (presenting) {
-      this.page = { level: this.level, ceiling: this.ceiling, target: this.target, cascade: this.cascade };
-      this.cascade = null; this.target = frameRate || 72; this.scalable = scalable;
+      const { ladder, rated, rung, ceiling, target, allow, cascade, trimmed, trial } = this;
+      this.page = { ladder, rated, rung, ceiling, target, allow, cascade, trimmed, trial };
+      this.target = frameRate || 72; this.scalable = scalable;
       this.climbHeadset();
-    } else {
-      ({ level: this.level, ceiling: this.ceiling, target: this.target, cascade: this.cascade } = this.page);
-      this.page = this.ladder = null; this.xrScale = 1;
-    }
+    } else { Object.assign(this, this.page); this.page = null; }
     this.suspend();
     this.announce('headset');
   }
@@ -405,7 +458,7 @@ export class Graphics {
   // again at a new rate.
   setHeadsetRate(frameRate) {
     if (!this.headset || !frameRate || frameRate === this.target) return;
-    this.target = frameRate; this.ceilingRung = 0; this.cascade = null; this.suspend();
+    this.target = frameRate; this.ceiling = 0; this.cascade = null; this.suspend();
   }
   // The rate to ask a headset for: the player's, else HEADSET_RATE
   get headsetRate() { return this.rateChoice ?? HEADSET_RATE; }
@@ -484,7 +537,9 @@ export class Graphics {
     const every = this.autoRefreshes(this.display) + this.paceStep;
     if (late / frames > lateLimit(1000 / this.display) && fps <= this.display / (every + PACE_NEAR)) {
       this.clearRun = 0;
-      if (++this.lateRun < (this.paceTrial ? 1 : PACE_LATE) || this.display / (every + 1) < PACE_FLOOR) return false;
+      if (++this.lateRun < (this.paceTrial ? 1 : PACE_LATE)) return false;
+      if (!this.paceTrial && this.trim()) return true;
+      if (this.display / (every + 1) < PACE_FLOOR) return false;
       if (this.paceTrial) this.paceRetry = Math.min(PACE_RETRY_MOST, this.paceRetry * 2);
       this.paceStep++; this.paceTrial = 0; this.lateRun = 0; this.paceAfter = timestamp + this.paceRetry;
       return true;
@@ -497,75 +552,64 @@ export class Graphics {
     this.paceStep--; this.paceTrial = PACE_TRIAL; this.clearRun = 0;
     return true;
   }
-  // Start on the ladder at the page's level or below. A standalone headset starts
-  // one rung below the top and climbs from there, like the page does.
+  // Before Auto shows every frame for another refresh, it gives up resolution,
+  // where that is all the next rung takes: a card short of pixels keeps its
+  // frame rate. It comes back if that is not enough, and is tried once. (Nearer
+  // 60 frames a second than this the level's own rules apply: see judge.)
+  trim() {
+    const tried = this.trimmed, next = this.beside(1);
+    if (tried === undefined && this.auto && this.display / this.every > TRIM_ABOVE && next !== null && this.ladder[next][0] === this.level && this.ladder[next][2] === this.ladder[this.rung][2]) {
+      this.trimmed = { rung: this.rung };
+      this.miss();
+      return this.move(next);
+    }
+    this.trimmed = null;
+    if (tried && this.rung === tried.rung + 1) { this.misses = Math.max(0, this.misses - 1); this.move(tried.rung); }
+    return false;
+  }
+  // Start on the headset's ladder at the page's level or below. A standalone
+  // headset starts one rung below the top and climbs from there.
   climbHeadset() {
-    let rungs = !this.auto ? HEADSET_SCALES.map(scale => [this.page.level, scale])
+    const { ladder, rung } = this.page, level = ladder[rung][0];
+    let rungs = !this.auto ? HEADSET_SCALES.map(scale => [level, scale])
       : HEADSET_LADDERS[this.dedicated ? 'dedicated' : 'standalone'].map(([id, scale]) => [levelIndex(id), scale]);
     // Without viewport scaling each level is one rung at full scale
     if (!this.scalable) rungs = rungs.filter(([level], i) => rungs.findIndex(([other]) => other === level) === i).map(([level]) => [level, 1]);
-    const below = rungs.findIndex(([level]) => level >= this.page.level);
-    this.ladder = rungs; this.ceilingRung = 0; this.cascade = null;
+    const below = rungs.findIndex(([each]) => each >= level);
+    this.ladder = rungs; this.ceiling = 0; this.cascade = null;
     // (a pinned level without viewport scaling is a ladder of one rung)
-    this.setRung(Math.min(rungs.length - 1, Math.max(this.dedicated ? 0 : 1, below === -1 ? rungs.length - 1 : below)));
+    this.rung = Math.min(rungs.length - 1, Math.max(this.dedicated ? 0 : 1, below === -1 ? rungs.length - 1 : below));
   }
-  setRung(rung) {
-    [this.level, this.xrScale] = this.ladder[rung];
+
+  // What a rung draws, with the player's own choices over it
+  drawn(rung) {
+    const [level, scale, ao] = this.ladder[rung];
+    return this.headset ? `${level} ${scale}` : `${level} ${this.densityOverride === null ? scale : 1} ${this.aoVisit ?? this.aoChoice ?? ao} ${this.effectsChoice ?? ao}`;
+  }
+  // The nearest rung down (1) or up (-1) that would change the picture, or null
+  beside(step) {
+    for (let rung = this.rung + step; this.ladder[rung]; rung += step) if (this.drawn(rung) !== this.drawn(this.rung)) return rung;
+    return null;
+  }
+  // `reason` is 'auto' for a change that shows, and 'resolution' for one of nothing else
+  move(rung, reason = null) {
+    const [level, , ao] = this.ladder[this.rung], was = this.ambientOcclusion;
     this.rung = rung;
-    return true;
-  }
-  // Same rules as the page: two slow windows step down, four fast ones step up,
-  // and never back above a rung that was too slow. If giving up rungs doesn't
-  // help, something else sets the pace, so the last useful rung comes back and
-  // the rate it reaches becomes the target.
-  judgeHeadset(fps) {
-    if (fps < this.target * SLOW) {
-      this.fast = 0;
-      if (++this.slow < SLOW_WINDOWS) return false;
-      this.slow = 0;
-      let spent = this.rung >= this.ladder.length - 1;
-      if (this.cascade) {
-        if (fps >= this.cascade.fps * WORTHWHILE) this.cascade = { rung: this.rung, fps, failures: 0 };
-        else if (++this.cascade.failures >= GIVE_UP_AFTER) spent = true;
-      }
-      if (!spent) {
-        this.cascade ??= { rung: this.rung, fps, failures: 0 };
-        this.ceilingRung = this.rung + 1;
-        return this.moveRung(this.rung + 1);
-      }
-      // Out of rungs, or they bought nothing. With no rate chosen the headset
-      // drops to HEADSET_FALLBACK_RATE (see setHeadsetRate) and tries again there.
-      if (this.rateChoice === null && this.lowerHeadsetRate?.()) { this.cascade = null; this.suspend(); return true; }
-      const rung = this.cascade?.rung ?? this.rung;
-      this.cascade = null; this.target = Math.max(24, fps); this.ceilingRung = rung;
-      return rung !== this.rung && this.moveRung(rung);
-    }
-    this.slow = 0;
-    if (fps < this.target * FAST) { this.fast = 0; this.cascade = null; return false; }
-    this.cascade = null;
-    if (++this.fast < FAST_WINDOWS || this.rung <= this.ceilingRung) return false;
-    this.fast = 0;
-    return this.moveRung(this.rung - 1);
-  }
-  moveRung(rung) {
-    this.setRung(rung);
-    this.suspend();
-    this.announce('headset');
+    this.relaxPace(); this.suspend();
+    if (!this.headset) this.save();
+    this.announce(this.headset ? 'headset' : reason ?? (level !== this.level || was !== this.ambientOcclusion ? 'auto' : 'resolution'));
     return true;
   }
 
   setMode(mode) {
     const index = levelIndex(mode);
     if (mode !== 'auto' && index === -1) return false;
-    this.mode = mode;
-    // A fresh choice clears adaptive history and the density override.
-    // The independent AO choice stays as the player left it. In a headset this
-    // resets the page's state and the ladder starts again from the choice.
-    const page = this.page ?? this;
-    page.ceiling = 0; page.cascade = null; page.target = 60;
-    this.densityOverride = null;
-    if (index !== -1) page.level = index;
-    if (this.headset) this.climbHeadset();
+    // A fresh choice clears what was learned and the density override. The AO
+    // choice stays as the player left it. In a headset this is the page's
+    // state, and the headset's ladder starts again from the choice.
+    this.mode = mode; this.densityOverride = null; this.misses = 0; this.settled = 0; this.retryAt = 0;
+    const state = this.begin();
+    if (this.headset) { this.page = state; this.climbHeadset(); } else Object.assign(this, state);
     this.relaxPace(); this.suspend();
     this.save();
     this.announce('mode');
@@ -592,6 +636,16 @@ export class Graphics {
     return true;
   }
 
+  // How much of the effects (a place in EFFECTS), null for Auto
+  chooseEffects(effects) {
+    if (effects !== null && !EFFECTS[effects]) return false;
+    this.effectsChoice = effects;
+    this.relaxPace(); this.suspend();
+    this.save();
+    this.announce('effects');
+    return true;
+  }
+
   // The player's own choice from here on, over the default and `?ao=0` alike.
   toggleAmbientOcclusion() {
     const enabled = !this.ambientOcclusion;
@@ -611,31 +665,6 @@ export class Graphics {
     return true;
   }
 
-  // Put back everything a descent gave up, AO included, once that descent has
-  // proved it was not buying anything.
-  restore({ level, aoDropped }) {
-    const next = Math.max(0, Math.min(WORST, level));
-    const changed = next !== this.level || aoDropped !== this.aoDropped;
-    this.level = next;
-    this.aoDropped = aoDropped;
-    this.ceiling = next;
-    if (!changed) return false;
-    this.relaxPace(); this.suspend();
-    this.save();
-    this.announce('auto');
-    return true;
-  }
-
-  // A new route is a different amount of work, so allow one step better than
-  // the last one settled on. Lifting it a step at a time keeps route hopping
-  // from walking the whole ladder up and back down. The measured target is kept:
-  // the display's own limit did not change with the route.
-  relax() {
-    if (this.ceiling > 0) this.ceiling--;
-    this.cascade = null;
-    this.suspend();
-  }
-
   // Pause measuring: after a change, and whenever the drive is not running.
   suspend(settle = SETTLE_MS) {
     this.settle = settle; this.startedAt = null; this.windowStart = null;
@@ -647,12 +676,12 @@ export class Graphics {
 
   // One sample per displayed frame. `active` is false while paused, hidden or
   // changing route, when frame times say nothing about how the scene performs.
-  // A pinned level adapts to nothing, but AO that is only the default still
-  // goes if it proves too slow, and Auto's frame rate follows what the
-  // display is shown (see judgePace): `late` is whether the frame before
+  // A pinned level gives up nothing but AO that is only the default, and
+  // Auto's frame rate follows what the display is shown (see judgePace): `late` is whether the frame before
   // this one missed its refresh, `work` the ms it took on the page's thread.
   sample(timestamp, active, late = false, work = 0) {
-    const quality = this.headset || this.auto || this.aoByDefault || Boolean(this.cascade);
+    this.now = timestamp;
+    const quality = this.headset || this.beside(1) !== null || Boolean(this.cascade);
     const paced = !this.headset && this.capChoice === null && Boolean(this.display);
     if (!quality && !paced) return false;
     if (!active) { this.startedAt = null; this.windowStart = null; this.frames = 0; this.lateFrames = 0; this.heavyFrames = 0; return false; }
@@ -669,72 +698,68 @@ export class Graphics {
     this.fps = fps;
     // (a new rate is a new measure: the level is judged from the next window)
     if (paced && this.judgePace(lateFrames, heavy, frames, timestamp, fps)) return true;
-    return quality ? this.judge(fps) : false;
+    return quality ? this.judge(fps, this.display && this.every * 1000 / this.display > LATE_SEEN ? lateFrames / frames : 0) : false;
   }
 
-  judge(fps) {
-    if (this.headset) return this.judgeHeadset(fps);
+  // Two slow windows give up a rung. One that buys nothing twice over means
+  // something other than the scene sets the pace (a capped display, a busy
+  // processor, a throttled browser), so the last rung worth having comes back
+  // and what it reaches is good enough from then on.
+  judge(fps, late = 0) {
     // (a cap under the target is the target: 30 fps held is not slow)
-    const target = Math.min(this.target, this.cap ?? Infinity);
-    if (fps < target * SLOW) {
+    const target = Math.min(this.target, this.headset ? Infinity : this.cap ?? Infinity);
+    if (fps < target * SLOW || late > this.allow) {
       this.fast = 0;
       if (++this.slow < SLOW_WINDOWS) return false;
       this.slow = 0;
-      if (this.cascade) {
-        if (fps >= this.cascade.fps * WORTHWHILE) {
-          // That step worked. Judge the next one against what this one bought,
-          // not against the rate before it: a big early saving must not go on
-          // excusing three later steps that save nothing.
-          this.cascade = { level: this.level, aoDropped: this.aoDropped, fps, failures: 0 };
-        } else if (++this.cascade.failures >= GIVE_UP_AFTER || !this.auto) {
-          // Giving up detail twice over bought nothing (once, for a pinned
-          // level, which has only AO to give). Go back to the last state that
-          // was worth reaching and measure against the rate this device
-          // actually delivers.
-          const cascade = this.cascade;
-          this.cascade = null;
-          this.target = Math.max(24, fps);
-          return this.restore(cascade);
-        }
-      }
-      // AO nobody chose goes first: it is drawn on top of the level, a second
-      // pass over the whole scene, and so the least picture to give up.
-      const dropAO = this.aoByDefault;
-      if (dropAO || (this.auto && this.level < WORST)) {
-        this.cascade ??= { level: this.level, aoDropped: this.aoDropped, fps, failures: 0 };
-        return dropAO ? this.dropAmbientOcclusion() : this.change(this.level + 1);
-      }
-      this.cascade = null;
-      this.target = Math.max(24, fps);
-      return false;
+      return this.giveUp(fps, late);
     }
     this.slow = 0;
     if (fps < target * FAST) { this.fast = 0; this.cascade = null; return false; }
     this.cascade = null;
-    if (!this.auto || ++this.fast < FAST_WINDOWS || this.level <= this.ceiling) return false;
+    // (a rung won back behind a menu has held)
+    if (this.trial !== null && this.now > this.trial + REST_RETRY) { this.trial = null; this.misses = Math.max(0, this.misses - 1); this.save(); }
+    // Only a headset climbs as it goes: its rungs are mostly shares of the
+    // framebuffer, and it never goes back above one that was too slow.
+    if (!this.headset || ++this.fast < FAST_WINDOWS || this.rung <= this.ceiling) return false;
     this.fast = 0;
-    return this.change(this.level - 1);
+    return this.move(this.rung - 1);
   }
-
-  // AO nobody chose, given up for frame rate (see judge). Later visits start
-  // without it too, unless the descent it began proves it bought nothing (see
-  // restore). It never comes back by climbing, only by the player's choice.
-  dropAmbientOcclusion() {
-    this.aoDropped = true;
-    this.relaxPace(); this.suspend();
-    this.save();
-    this.announce('auto');
-    return true;
+  giveUp(fps, late = 0) {
+    let next = this.beside(1);
+    if (this.cascade) {
+      // A step that worked is what the next is judged against, not the rate
+      // before it: a big early saving must not excuse later ones that save nothing.
+      if (fps >= this.cascade.fps * WORTHWHILE || late < this.cascade.late / 2) this.cascade = { ...this.cascade, rung: this.rung, fps, late, failures: 0 };
+      // (a level among them: resolution and effects are nothing to a busy processor)
+      else if (++this.cascade.failures >= GIVE_UP_AFTER && this.level !== this.ladder[this.cascade.rung][0] || next === null) next = null;
+    }
+    if (next !== null) {
+      if (!this.cascade) { this.cascade = { from: this.rung, rung: this.rung, fps, late, failures: 0 }; if (!this.headset) this.miss(); }
+      this.ceiling = next;
+      return this.move(next);
+    }
+    // Out of rungs, or they bought nothing. With no rate chosen a headset
+    // drops to HEADSET_FALLBACK_RATE (see setHeadsetRate) and tries again there.
+    if (this.headset && this.rateChoice === null && this.lowerHeadsetRate?.()) { this.cascade = null; this.suspend(); return true; }
+    const { rung = this.rung, from = null } = this.cascade ?? {};
+    this.cascade = null; this.target = Math.max(24, fps); this.allow = Math.max(this.allow, late * 1.5); this.ceiling = rung;
+    if (rung === from && !this.headset) this.misses = Math.max(0, this.misses - 1);
+    return rung !== this.rung && this.move(rung);
   }
-
-  change(level) {
-    const next = Math.max(0, Math.min(WORST, level));
-    if (next === this.level) return false;
-    if (next > this.level) this.ceiling = next;
-    this.level = next;
-    this.relaxPace(); this.suspend();
-    this.save();
-    this.announce('auto');
-    return true;
+  // A rung is given up: how long before a menu may try it again
+  // (several given up in a row are one slow spell)
+  miss() {
+    if (this.now - this.missedAt > SPELL) this.misses = Math.min(REST_RETRY_MOST, this.misses + 1);
+    this.missedAt = this.now; this.trial = null;
+    this.retryAt = this.now + REST_RETRY * 2 ** Math.max(0, this.misses - 1);
+  }
+  // The drive has stopped at a menu, where a change of picture is not seen
+  // happening: one rung given up a while ago is tried again.
+  rest(timestamp) {
+    const up = this.headset || timestamp < this.retryAt ? null : this.beside(-1);
+    if (up === null || up < this.rated) return false;
+    this.target = 60; this.allow = LATE_SLOW; this.cascade = null; this.trimmed = undefined; this.trial = timestamp;
+    return this.move(up, 'rest');
   }
 }

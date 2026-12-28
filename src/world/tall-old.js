@@ -1055,7 +1055,7 @@ function plinth(k, s, w, d, colour) {
 }
 
 function* fourSpires(k) {
-  const { rect, ring, near, wall, block, sides, cap, taper } = k, S = '#cbb78f', X = '#e9dfc6', half = [-1, 1], w = 12, d = 9.6, body = (r = 0) => rect(w + r * 2, d + r * 2);
+  const { rect, ring, near, wall, sides, cap, taper } = k, S = '#cbb78f', X = '#e9dfc6', half = [-1, 1], w = 12, d = 9.6, body = (r = 0) => rect(w + r * 2, d + r * 2);
   // The tower on its two legs, pierced by the arch
   const f = wall(body(), 0);
   k.pierced(f, -w / 2, w / 2, 0, 9, [ARCH], { deep: d, colour: S, reveal: '#b7a27a' });
@@ -1239,7 +1239,7 @@ const gate = {
     return [{ u: 0, v: (back - fore) / 2, w: 11, d: back + fore }, { u: (right - left) / 2, v: 0, w: Math.min(100, right + left), d: 9 }, { u: -(court / 2 + 3.2), v: front - Math.max(.6, setback * .4), w: 3.2, d: .8 }];
   },
   *build(kit) {
-    const k = drawing(kit), { c, near, P } = k, lot = kit.place.polygon.map(p => ({ x: p.x - c.east, y: p.y - c.start })), ring = outline(kit), back = reach(ring, 0, 0, 0, 1) + 2, fore = reach(ring, 0, 0, 0, -1) + 2;
+    const k = drawing(kit), { c, P } = k, lot = kit.place.polygon.map(p => ({ x: p.x - c.east, y: p.y - c.start })), ring = outline(kit), back = reach(ring, 0, 0, 0, 1) + 2, fore = reach(ring, 0, 0, 0, -1) + 2;
     const lay = (w, from, to, y, colour) => { for (const piece of intersection(solids([[P(-w / 2, from), P(w / 2, from), P(w / 2, to), P(-w / 2, to)]]), solids([lot]))) c.polygon(piece.outer.map(p => [p.x, p.y]), y, .05, colour); };
     // The road through, cobbled, from street to street, on paving as wide as the gate's forecourt
     for (const piece of intersection(solids([[P(-5.5, 0), P(5.5, 0), P(5.5, back), P(-5.5, back)]]), solids([lot]))) c.polygon(piece.outer.map(p => [p.x, p.y]), G + .07, .06, PAVING);
@@ -1247,7 +1247,7 @@ const gate = {
     yield;
     // (an avenue up to it from the street behind)
     const deep = back - 2;
-    for (let v = 13; v < deep - 4; v += 8.5) for (const s of [-1, 1]) if (near && k.onLot(s * 8.4, v) && k.onLot(s * 11, v)) { const p = k.at(s * 8.4, v); c.tree(p.x, p.s, 7.2); }
+    for (let v = 13; v < deep - 4; v += 8.5) for (const s of [-1, 1]) if (k.onLot(s * 8.4, v) && k.onLot(s * 11, v)) { const p = k.at(s * 8.4, v); c.tree(p.x, p.s, 7.2); }
     const height = yield* GATES[kit.variant](k);
     for (const s of [-1, 1]) cannon(k, s * 10.2, -5.2);
     kit.plinthSign(-(kit.court / 2 + 3.2), kit.front - Math.max(.6, kit.setback * .4), 4.2);

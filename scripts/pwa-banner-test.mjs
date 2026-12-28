@@ -1,14 +1,12 @@
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
-import { chromium } from '@playwright/test';
+import { launch, openPage } from './browser.mjs';
 
 const script = await readFile(new URL('../public/pwa-install.js', import.meta.url), 'utf8');
 const css = await readFile(new URL('../public/pwa-install.css', import.meta.url), 'utf8');
-const browser = await chromium.launch(process.env.CHROME_PATH
-  ? { executablePath: process.env.CHROME_PATH }
-  : process.platform === 'win32' ? { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' } : {});
+const browser = await launch();
 try {
-  const page = await browser.newPage({ viewport: { width: 393, height: 851 } });
+  const page = await openPage(browser, { width: 393, height: 851 });
   await page.route('https://citydriver.test/', route => route.fulfill({ contentType: 'text/html', body:
     '<section id="welcome"><button id="start">Let’s drive</button></section><div id="pause-overlay" hidden><div class="pause-footer"></div></div>' }));
   async function setup() {

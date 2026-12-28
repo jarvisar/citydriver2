@@ -1,3 +1,4 @@
+// Each car's turning radius at full lock, by speed: npm run stats:handling
 import { mkdir, writeFile } from 'node:fs/promises';
 import { CAR_IDS, carEntry, carStats } from '../src/cars.js';
 import { turningRadius } from '../src/handling.js';
@@ -13,4 +14,4 @@ const rows = CAR_IDS.map(id => {
 await mkdir('.artifacts/handling', { recursive: true });
 await writeFile('.artifacts/handling/radii.json', JSON.stringify({ units: 'speed m/s, radius m', rows }, null, 2));
 console.table(rows.map(row => ({ car: row.name, grip: row.grip,
-  ...Object.fromEntries(speeds.map(speed => [`${speed} m/s`, row.radii[speed] ?? '—'])) })));
+  ...Object.fromEntries(speeds.map(speed => [`${speed} m/s`, row.radii[speed] ?? '-'])) })));

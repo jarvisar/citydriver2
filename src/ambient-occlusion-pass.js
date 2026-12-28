@@ -3,6 +3,7 @@ import { N8AOPass } from 'n8ao';
 import n8aoPackage from 'n8ao/package.json' with { type: 'json' };
 import { createN8AOIntegration } from './rendering-compat.js';
 import { FullScreenQuad } from 'three/addons/postprocessing/Pass.js';
+import { passMesh, passVertex } from './effects/pass.js';
 
 // N8AO shades at exactly half the size of the depth it is given, the one ratio
 // its depth-aware upsampling is built for. That depth follows the drawing
@@ -19,10 +20,11 @@ export const AO_QUALITY = {
 };
 
 export class AmbientOcclusion {
-  constructor(renderer, scene, camera) {
+  // `frame`: the copy of the finished picture, for its depth (see createFrameCopy)
+  constructor(renderer, scene, camera, frame = null) {
     this.renderer = renderer;
     this.scene = scene;
-    this.enabled = true;
+    this.enabled = true; this.frame = frame;
     this.size = new THREE.Vector2();
     this.hidden = [];
     // N8AO's noise is fixed to the screen, so while the world scrolls beneath it
@@ -38,9 +40,18 @@ export class AmbientOcclusion {
       transparencyAware: false, accumulate: false, depthAwareUpsampling: true,
     });
     this.setQuality('high');
-    // Draw geometry once more for depth alone. N8AO derives its normals from
-    // depth, so nothing reads this pass's color and no fragment is shaded.
+    // Where the scene's own depth can't be had, geometry is drawn once more
+    // for depth alone. N8AO derives its normals from depth, so nothing reads
+    // this pass's color and no fragment is shaded.
     this.depthMaterial = new THREE.MeshBasicMaterial({ colorWrite: false, fog: false });
+    // The picture's depth made smaller, for a screen denser than `maxPixelRatio`
+    this.shrink = passMesh();
+    this.shrink.material = new THREE.ShaderMaterial({ name: 'SmallerDepth', uniforms: { depth: { value: null } }, vertexShader: passVertex, fragmentShader: /* glsl */`
+        uniform highp sampler2D depth;
+        varying vec2 vUv;
+        void main() { gl_FragColor = vec4(0.0); gl_FragDepth = texture2D(depth, vUv).r; }
+      `, depthFunc: THREE.AlwaysDepth, colorWrite: false, toneMapped: false, fog: false });
+    this.lens = new THREE.Camera(); this.compiled = false;
     this.aoTarget = new THREE.WebGLRenderTarget(2, 2, { depthBuffer: false });
     this.material = new THREE.ShaderMaterial({
       name: 'Soft ambient occlusion',
@@ -114,19 +125,28 @@ export class AmbientOcclusion {
       // Even dimensions keep half-resolution depth and AO texels aligned.
       const width = Math.max(2, Math.floor(this.size.x * scale / 2) * 2);
       const height = Math.max(2, Math.floor(this.size.y * scale / 2) * 2);
-      pass.update(camera, width, height);
+      const depth = this.frame?.depth() ? this.frame.target.depthTexture : null;
+      pass.update(camera, width, height, scale === 1 ? depth : null);
       if (this.aoTarget.width !== width || this.aoTarget.height !== height) this.aoTarget.setSize(width, height);
-      // Foam, mist, flakes and other overlays must not become opaque AO casters.
-      scene.traverseVisible(this.hideOverlay);
       renderer.shadowMap.autoUpdate = false;
-      // The color pass already updated every transform. AO uses the same pose.
-      scene.matrixWorldAutoUpdate = false;
-      scene.overrideMaterial = this.depthMaterial;
-      scene.background = null;
-      renderer.setRenderTarget(pass.depthTarget);
-      renderer.render(scene, camera);
-      scene.overrideMaterial = overrideMaterial;
-      scene.background = background;
+      // (its program made with the rest, whatever the screen: the resolution can change as the game runs)
+      if (depth && !this.compiled) { this.compiled = true; renderer.setRenderTarget(this.aoTarget); renderer.compile(this.shrink, this.lens); }
+      if (depth && scale < 1) {
+        this.shrink.material.uniforms.depth.value = depth;
+        renderer.setRenderTarget(pass.depthTarget);
+        renderer.render(this.shrink, this.lens);
+      } else if (!depth) {
+        // Foam, mist, flakes and other overlays must not become opaque AO casters.
+        scene.traverseVisible(this.hideOverlay);
+        // The color pass already updated every transform. AO uses the same pose.
+        scene.matrixWorldAutoUpdate = false;
+        scene.overrideMaterial = this.depthMaterial;
+        scene.background = null;
+        renderer.setRenderTarget(pass.depthTarget);
+        renderer.render(scene, camera);
+        scene.overrideMaterial = overrideMaterial;
+        scene.background = background;
+      }
       pass.render(renderer, this.aoTarget);
       renderer.setRenderTarget(target);
       renderer.autoClear = false;
@@ -150,7 +170,7 @@ export class AmbientOcclusion {
     this.disposed = true;
     this.pass.dispose();
     this.aoTarget.dispose();
-    this.depthMaterial.dispose();
+    this.depthMaterial.dispose(); this.shrink.material.dispose(); this.shrink.geometry.dispose();
     this.material.dispose();
     this.quad.dispose();
   }

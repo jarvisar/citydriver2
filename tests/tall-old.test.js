@@ -7,7 +7,7 @@ import { TALL_OLD } from '../src/world/tall-old.js';
 import { Surface } from '../src/world/surface.js';
 import { PAVEMENT_LEVEL as G } from '../src/world/city-route.js';
 import { VENUE_SIZE } from '../src/world/landmark-site.js';
-import { placeStreetFurniture } from '../src/world/city-streets.js';
+import { placeStreetFurniture } from '../src/world/street-furniture.js';
 import { navGraph } from '../src/world/nav-graph.js';
 import { CITY } from '../src/world/city.js';
 import { insidePolygon } from '../src/mapgen/polygon-util.js';

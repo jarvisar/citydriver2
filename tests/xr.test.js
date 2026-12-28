@@ -5,6 +5,10 @@ import { XRInput } from '../src/xr-input.js';
 import { XRCameraRig, ComfortVignette } from '../src/xr-camera.js';
 import { BrowserVR } from '../src/vr.js';
 import { VRStatus } from '../src/vr-status.js';
+import { menuControls, menuModel } from '../src/menu-model.js';
+import { garageModel } from '../src/chooser-model.js';
+import { TaxiFleet } from '../src/taxi-fleet.js';
+import { TaxiCareer } from '../src/taxi-career.js';
 
 // The headset's panels draw on canvases. Node has none, so a stand-in
 // measures every character 14 px wide and draws nothing (its gradients too).
@@ -48,6 +52,28 @@ test('headset menus open on their main action and the stick walks rows and colum
   status.update({ id: 'map', title: 'City map', items: [item('Back', { footer: true })] });
   status.update(pauseModel()); assert.equal(label(), 'City map');
   status.update(null); status.update(pauseModel()); assert.equal(label(), 'Resume', 'a fresh pause starts on Resume');
+});
+
+test('every headset menu fits its canvas, with its header actions clear of the title', () => {
+  const nothing = new Proxy({}, { get: () => () => {} });
+  const build = (extra, data) => {
+    const state = { started: true, paused: true, loading: false, chooser: null, mode: 'free', over: false, running: false, location: { place: 'Warehouse district' }, career: 'City Legend · $1,234,567 · Progress not saved',
+      carName: 'Formula Taxi · next shift', weather: 'storm', units: 'imperial', hour: '12:36 PM', view: 'Third-person view', graphics: 'Balanced', sound: true, mix: 'night', comfort: true, rates: [72, 80, 90, 120], rateChoice: null, frameRate: 90, standby: null, ...extra };
+    return menuModel(state, menuControls(state, nothing), data);
+  };
+  const fleet = new TaxiFleet(), career = new TaxiCareer(); fleet.enterKonami();
+  const garage = (shift, offer = null) => garageModel({ carId: 'coast', paint: null, ownPaint: () => '#123456', fleet, career, shift, offer }, nothing);
+  const result = { heading: 'Time up', cash: '$12,345', name: 'Class A license', best: 'Best $16,000 · Legend', next: 'New high score!', paid: '+$1,268 to the balance', found: '12 new places · +$900', promotion: 'Promoted · Regular · Signal Red livery' };
+  for (const [name, model] of Object.entries({
+    title: build({ started: false, paused: false }), free: build({}), 'taxi standby': build({ standby: 'taxi' }), 'demolition standby': build({ standby: 'demolition' }), shift: build({ mode: 'taxi' }), demolition: build({ mode: 'demolition' }),
+    'shift over': build({ mode: 'taxi', over: true }, { result }), 'run over': build({ mode: 'demolition', over: true }, { result }), garage: build({ chooser: 'garage' }, { garage: garage(false) }), 'shift garage': build({ chooser: 'garage', mode: 'taxi' }, { garage: garage(true) }),
+    offer: build({ chooser: 'garage' }, { garage: garage(false, 'plane') }), map: build({ chooser: 'map' }, { mapImage: { width: 940, height: 900 }, mapKey: 1 }) })) {
+    const { status } = panelFixture(model);
+    assert.ok(status.menu.height <= status.menu.canvas.height, `${name}: ${status.menu.height} of ${status.menu.canvas.height} px`);
+    const header = status.regions.filter(region => status.entries[region.index].header).sort((a, b) => a.x - b.x);
+    for (let i = 1; i < header.length; i++) assert.ok(header[i].x >= header[i - 1].x + header[i - 1].width + 10, name);
+    if (header.length) assert.ok(header[0].x > 40 + model.title.length * 14, `${name}: clear of the title`);
+  }
 });
 
 test('long headset lists page under group headings, and left or right at an edge turns the page', () => {
@@ -126,14 +152,30 @@ test('headset driving hints keep every control, including pause, inside the dash
     'B: pause',
   ];
   for (const hint of hints) {
-    const { status } = panelFixture(pauseModel()), text = [];
+    const { status } = panelFixture(pauseModel()), text = [], pills = [];
     Object.defineProperty(status.hudPanel.ctx, 'fillText', { value: (value, x, y) => text.push({ value, x, y }) });
+    Object.defineProperty(status.hudPanel.ctx, 'roundRect', { value: (x, y, width, height) => pills.push({ y, height }) });
     status.hud({ heading: 'N', place: 'Old town', weather: 'Day', hint });
     const lines = text.filter(row => row.y > 150);
     assert.equal(lines.map(row => row.value).join(' · '), hint, 'no control is shortened or omitted');
-    assert.ok(lines.length <= 2 && lines.every(row => row.y <= 208), 'both hint lines fit the existing hint strip');
-    assert.equal(status.hudPanel.height, 212, 'the dashboard keeps its footprint');
+    const pill = pills.find(box => box.y > 150);
+    assert.ok(lines.length <= 2 && lines.every(row => row.y - 20 >= pill.y && row.y + 6 <= pill.y + pill.height), 'the lines are inside their strip');
+    assert.ok(status.hudPanel.height >= pill.y + pill.height && status.hudPanel.height <= status.hudPanel.canvas.height, 'and the strip inside the panel');
   }
+});
+
+test('a headset message too long for its line is folded onto two, and stays up as long as the page shows it', () => {
+  const drawn = [], ctx = new VRStatus(new THREE.PerspectiveCamera(), new THREE.Group()); ctx.build();
+  Object.defineProperty(ctx.hudPanel.ctx, 'fillText', { value: text => drawn.push(text), configurable: true });
+  const model = { free: true, heading: 'N', stage: 'Taxi shift', title: 'Find a passenger', detail: 'Stop in a ring to start', distance: '', cash: '$0', place: 'Downtown' };
+  for (const text of ['Hold the left grip to fly the jetpack · Tap it high up for the parachute', 'Drift for longer: orange, then pink sparks, bigger turbos']) {
+    for (const taxi of [model, { heading: 'N', place: 'Downtown', cash: '$0' }]) {
+      drawn.length = 0; ctx.toast(text, '', 5000); ctx.hudSignature = ''; ctx.hud(taxi);
+      const lines = drawn.filter(line => text.includes(line) && line.length > 3); assert.equal(lines.length, 2, drawn.join(' | '));
+      assert.equal(lines.join(' ').replace(/·/g, '').replace(/ +/g, ' '), text.replace(/·/g, '').replace(/ +/g, ' '), 'nothing is cut off'); assert.ok(!drawn.includes('Find a passenger'));
+    }
+  }
+  ctx.toast('Back on the road'); ctx.hudSignature = ''; drawn.length = 0; ctx.hud(model); assert.ok(drawn.includes('Find a passenger') && drawn.includes('Back on the road'), 'a short one takes only the last line');
 });
 
 test('pointer input must release after a frame-free visibility interruption', () => {

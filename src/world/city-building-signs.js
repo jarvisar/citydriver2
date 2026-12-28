@@ -8,14 +8,18 @@ import { SIGNS_BY_USE, dealSign, mix, signCore } from './city-signs.js';
 //     standing empty, a letting board and a poster in the window
 //   an upstairs business over a shop, on a sign standing out from the wall
 //     beside the first-floor windows, over the upstairs door
-//   an office: its name standing on the lobby canopy, and on a tower on a
-//     frame on the roof, over the main front
+//   an office: its name standing on the lobby canopy
+//   an office or a deco block of five floors or more, one in three: a board on
+//     a frame on the roof, over the main front, its own name or an advert
 //   a warehouse: its trade on the wall over the loading door
 //   a tall block of flats, now and then: its name on the roof
 // Which, and whether, comes from a hash of the building (never the city's
 // random stream), so a building keeps its signs whatever is built around it.
 const VACANT = .06, UPSTAIRS = { Downtown: .16, Midtown: .16, 'Market district': .16, 'Old town': .12 }, OTHERWISE = .05;
-const CROWN = .6, WORKS = .75, HOME = .12;
+const CROWN = .35, WORKS = .75, HOME = .12;
+// (a roof's boards: the firms' and every broad shop sign. From the firms' 18
+// alone, dealt block by block, three in four had their twin within 200 m)
+export const CROWN_SIGNS = [...new Set([...SIGNS_BY_USE.firm, ...SIGNS_BY_USE.shop.filter(sign => sign.aspect >= 2.4)])];
 export const COMMERCIAL = new Set(['office', 'atrium', 'deco']);
 // (an empty shop's broad letting board for the fascia, and its window poster)
 const BOARD = SIGNS_BY_USE.vacant.find(sign => sign.aspect > 2), POSTER = SIGNS_BY_USE.vacant.find(sign => sign.aspect <= 2);
@@ -40,9 +44,9 @@ export function buildingSignage(b) {
     }
   }
   if (COMMERCIAL.has(b.type)) {
-    const firm = dealSign(b, 'firm');
-    if (b.type !== 'deco') signs.lobby = firm;
-    if (b.floors >= 5 && flat && roll(b, 6) < CROWN) signs.crown = firm;
+    if (b.floors >= 5 && flat && roll(b, 6) < CROWN) signs.crown = CROWN_SIGNS[Math.floor(roll(b, 9) * CROWN_SIGNS.length)];
+    // (a firm with its name on the roof has it over its door as well)
+    if (b.type !== 'deco') signs.lobby = signs.crown?.uses.includes('firm') ? signs.crown : dealSign(b, 'firm');
   }
   if (b.type === 'warehouse' && roll(b, 7) < WORKS) signs.works = dealSign(b, 'works');
   if (b.type === 'apartment' && b.floors >= 5 && flat && roll(b, 8) < HOME) signs.crown = dealSign(b, 'home');
@@ -205,7 +209,7 @@ export function crownSign(c, f, sign, roof, parapet) {
     const p = f.position(along, 0, out);
     return { x: p[0], y: -p[2] };
   });
-  if (c.distant) return strip;
+  if (c.distant) { if (!sign.letters) farBoard(c, f, parapet + .25, w, h, sign.mean); return strip; }
   const bottom = parapet + .25, face = sign.letters ? -.6 : -.45, iron = '#3d4246';
   const p = f.position(0, bottom + h / 2, face);
   c.signFace('shop-signs', sign, p[0], p[1], -p[2], f.yaw, w, h, sign.letters ? null : .05, .06);
@@ -216,6 +220,16 @@ export function crownSign(c, f, sign, roof, parapet) {
   // (from behind a board is a hoarding's back, not a black slab)
   if (!sign.letters) { const core = signCore(sign, w, h); f.add(0, bottom + h / 2 + core.y, -.57, core.width, core.height, .06, '#828a88'); }
   return strip;
+}
+
+// The board far off, front and back: from the air a block's boards came up out of nothing as it was furnished
+function farBoard(c, f, bottom, w, h, colour) {
+  const quad = (from, to, out, colour) => {
+    const [x0, , z0] = f.position(from, 0, out), [x1, , z1] = f.position(to, 0, out);
+    c.bodies.face(x0, bottom, z0, x1, bottom, z1, x1, bottom + h, z1, colour); c.bodies.face(x0, bottom, z0, x1, bottom + h, z1, x0, bottom + h, z0, colour);
+  };
+  quad(-w / 2, w / 2, -.45, colour); quad(w / 2, -w / 2, -.55, '#828a88');
+  c.farSign(f, f.position(0, bottom + h / 2, -.45), w, h, colour);
 }
 
 // An office's name standing on its lobby canopy (the canopy's top at `top`,

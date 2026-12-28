@@ -8,7 +8,7 @@ Cabs can be test driven for two minutes in free drive, not during a shift. A tes
 
 ## Liveries
 
-The livery row sits under the Cabs heading in the garage. Liveries are unlocked by driver rank, not bought: Classic Yellow to start, then Checker Cream, Signal Red, Sea Glass, Forest Green, Midnight Blue, and Graphite at City Legend. Locked liveries show which rank unlocks them. A livery applies to every taxi, changes the cab straight away (even mid-run) and is saved with the fleet. Free drive uses its own garage paint. See [progression](taxi-progression.md) for the ranks.
+The livery row sits under the Cabs heading in the garage. Liveries are unlocked by driver rank, not bought: Classic Yellow to start, then Checker Cream, Signal Red, Sea Glass, Forest Green, Midnight Blue, and Graphite at City Legend. Locked liveries show which rank unlocks them. A cab always wears the livery, wherever it is driven and however it was picked. A new one changes the cab straight away (even mid-run) and is saved with the fleet. The garage's paint is for every other car, except the demolition truck, which stays orange. A cab borrowed from the traffic keeps its own yellow. See [progression](taxi-progression.md) for the ranks.
 
 ## Stats
 
@@ -34,4 +34,4 @@ Straight-road measurements at 120 Hz without boost:
 
 ## Tests
 
-`npm test` checks handling and saved balances. With the dev server running, run `npm run test:fleet` and `npm run test:smoke`. Reports and desktop/touch screenshots go to `.artifacts/fleet/`.
+`npm test` checks handling and saved balances. `npm run test:fleet` buys, picks and test drives cars in the browser. Reports and desktop/touch screenshots go to `.artifacts/fleet/`.

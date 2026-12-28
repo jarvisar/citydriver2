@@ -250,7 +250,7 @@ export class LanePath {
   // The rest of the way from a point on the path, for a map: down the lanes as
   // far as they are built, then along the streets
   line(from = 0) {
-    const { points, plan: { nav, legs, end, stop } } = this, out = [];
+    const { points, plan: { legs, end, stop } } = this, out = [];
     for (let i = from; i < points.length; i += 3) out.push({ s: points[i].s, u: points[i].u });
     const last = points.at(-1);
     if (last && !this.done) for (let i = last.leg; i < legs.length; i++) {

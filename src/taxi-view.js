@@ -7,7 +7,7 @@ import { taxiResultModel } from './result-model.js';
 import { taxiHudModel } from './run-hud-model.js';
 import { renderRunHud } from './run-hud-dom.js';
 import { goalProgress } from './taxi-goals.js';
-import { DestinationArrow } from './destination-arrow.js';
+import { DestinationArrow, markerCone } from './destination-arrow.js';
 import { lookYaw, glance } from './world/pedestrian-reactions.js';
 import { FloatingLabels } from './floating-labels.js';
 import { RouteGuide } from './route-guide.js';
@@ -111,6 +111,10 @@ function stretchShape(stop) {
   };
   return { band: geometry(band), wall: geometry(wall) };
 }
+// A fare's badge shows through whatever stands before it, and shrinks away
+// over this much of the way to it (m): further off, a street's worth of them
+// was a row of colored specks across the housefronts. The street map has them all.
+const BADGE_RANGE = [105, 155];
 // A special rider's icon, about 32 px, centered on (x, y)
 function moodIcon(ctx, mood, x, y) {
   ctx.save(); ctx.translate(x, y); ctx.fillStyle = '#fff8e7'; ctx.beginPath();
@@ -128,10 +132,10 @@ export class TaxiView {
     this.storage = storage;
     this.navigation = new DestinationArrow(globalThis.document ? $('taxi-arrow') : null);
     scene.add(this.navigation.headset);
-    this.group = new THREE.Group(); this.group.name = 'taxi-markers'; scene.add(this.group);
+    this.scene = scene; this.group = new THREE.Group(); this.group.name = 'taxi-markers';
     this.ring = new THREE.RingGeometry(6 * markerScale, 6.5 * markerScale, 40); this.ring.rotateX(-Math.PI / 2);
     this.beam = new THREE.CylinderGeometry(6.3 * markerScale, 6.3 * markerScale, 5, 32, 1, true);
-    this.cone = new THREE.ConeGeometry(1, 2, 4); this.cone.rotateZ(Math.PI);
+    this.cone = markerCone(1, 2);
     this.people = createWalkerMaterial();
     this.partyBadges = new Map();
     this.revision = -1; this.markers = []; this.palette = new Map(); this.spares = new Map();
@@ -182,6 +186,7 @@ export class TaxiView {
     if (!this.palette.has(color)) this.palette.set(color, {
       solid: new THREE.MeshBasicMaterial({ color, side: THREE.DoubleSide }),
       glow: new THREE.MeshBasicMaterial({ color, transparent: true, opacity: .08, depthWrite: false, side: THREE.DoubleSide }),
+      point: new THREE.MeshBasicMaterial({ color, vertexColors: true, toneMapped: false }),
     });
     return this.palette.get(color);
   }
@@ -189,7 +194,7 @@ export class TaxiView {
   // fare, and every badge a fare can wear: drawn at a shift's start, they
   // held up its first frame.
   warmupObjects() {
-    const { solid, glow } = this.markerMaterials('#ffd240'), badges = [this.badge(1, '#ffd240')];
+    const { solid, glow, point } = this.markerMaterials('#ffd240'), badges = [this.badge(1, '#ffd240')];
     for (const { color } of FARE_BANDS) {
       this.markerMaterials(color);
       for (let count = 1; count <= 4; count++) badges.push(this.badge(count, color));
@@ -197,7 +202,7 @@ export class TaxiView {
     }
     // (a drop-off zone's own shape has no normals, so it is another program than the plain ring's)
     const zone = stretchShape({ s: 0, u: 0, heading: 0, stretch: [{ s: 0, u: 0 }, { s: 2, u: 0 }] });
-    return [new THREE.Mesh(this.ring, solid), new THREE.Mesh(this.beam, glow), new THREE.Mesh(zone.band, solid), new THREE.Mesh(zone.wall, glow), new THREE.Mesh(this.navigation.geometry, this.navigation.material), ...badges.filter(Boolean).map(badge => new THREE.Sprite(badge)), ...this.labels.warmupObjects(), ...this.guide.warmupObjects()];
+    return [new THREE.Mesh(this.ring, solid), new THREE.Mesh(this.beam, glow), new THREE.Mesh(this.cone, point), new THREE.Mesh(zone.band, solid), new THREE.Mesh(zone.wall, glow), new THREE.Mesh(this.navigation.geometry, this.navigation.material), ...badges.filter(Boolean).map(badge => new THREE.Sprite(badge)), ...this.labels.warmupObjects(), ...this.guide.warmupObjects()];
   }
   // A fare still waiting keeps its marker through a refresh. A marker depends
   // only on its stop, apart from its bob, which follows its place in the list.
@@ -226,7 +231,7 @@ export class TaxiView {
   }
   marker(stop, status) {
     const street = stop.profile ?? roadAt(stop.s, stop.u, 60)?.road.profile ?? profileOf('minor');
-    const group = new THREE.Group(), { solid, glow } = this.markerMaterials(stop.color);
+    const group = new THREE.Group(), { solid, glow, point } = this.markerMaterials(stop.color);
     // Local -z is the way the stop faces; riders wait on the curb to its right.
     group.rotation.y = -(stop.heading ?? 0);
     // A drop-off with a stretch gets its own ring shape
@@ -234,12 +239,9 @@ export class TaxiView {
     // Keep the full radius across the street and visible over the adjacent curb.
     const ring = new THREE.Mesh(shape?.band ?? this.ring, solid); ring.position.y = PAVEMENT_LEVEL + .07; group.add(ring);
     const beam = new THREE.Mesh(shape?.wall ?? this.beam, glow); beam.position.y = ROAD_LEVEL + 2.5; group.add(beam);
-    const arrow = new THREE.Mesh(this.cone, solid); arrow.position.y = ROAD_LEVEL + 7; group.add(arrow);
-    const badgeMaterial = status === 'pickup' && this.badge(stop.passengers, stop.color, stop.mood);
-    if (badgeMaterial) {
-      const badge = new THREE.Sprite(badgeMaterial); badge.position.y = ROAD_LEVEL + 9;
-      badge.scale.set(3.6, 1.8, 1); badge.renderOrder = 1; group.add(badge);
-    }
+    const arrow = new THREE.Mesh(this.cone, point); arrow.position.y = ROAD_LEVEL + 7; group.add(arrow);
+    const badgeMaterial = status === 'pickup' && this.badge(stop.passengers, stop.color, stop.mood), badge = badgeMaterial ? new THREE.Sprite(badgeMaterial) : null;
+    if (badge) { badge.position.y = ROAD_LEVEL + 9; badge.renderOrder = 1; group.add(badge); }
     let person = null;
     if (status === 'pickup') {
       person = this.spares.get(stop.passengers)?.pop() ?? new THREE.InstancedMesh(cityWalker, this.people, stop.passengers);
@@ -256,7 +258,7 @@ export class TaxiView {
     }
     group.traverse(object => { object.userData.ambientOcclusion = false; });
     // (where each rider stands: as the street says until the world is known, see fareSpots)
-    return { group, stop, status, arrow, ring, beam, person, float: { phase: 0, speed: .2 }, reactions: null, shape, street, spots: person ? fareSpots(stop, street, person.count) : null, placed: false };
+    return { group, stop, status, arrow, badge, ring, beam, person, float: { phase: 0, speed: .2 }, reactions: null, shape, street, spots: person ? fareSpots(stop, street, person.count) : null, placed: false };
   }
   // Kept for the next party of the same size. Each rider's look is set again
   // when it is taken, and their pose every frame.
@@ -274,7 +276,8 @@ export class TaxiView {
     this.guide.update(run, vehicle, origin, time, camera?.isOrthographicCamera);
     // (a cab on standby in free drive shows its fares too: see TaxiRun.standby)
     const shown = run.running || Boolean(run.waiting);
-    this.group.visible = shown;
+    // (hidden, its four hundred objects would still have their matrices worked out every frame. The markers are kept for the next fares.)
+    if (shown !== Boolean(this.group.parent)) { if (shown) this.scene.add(this.group); else this.group.removeFromParent(); }
     if (!shown) return;
     if (this.revision !== run.revision) this.rebuild(run);
     this.group.position.z = origin;
@@ -305,7 +308,11 @@ export class TaxiView {
         }
         person.instanceMatrix.needsUpdate = true; person.instanceColor.needsUpdate = true;
       }
-      marker.arrow.position.y = ROAD_LEVEL + 7 + Math.sin(time * 3) * .35;
+      if (marker.badge) {
+        const near = 1 - THREE.MathUtils.smoothstep(Math.hypot(marker.stop.s - vehicle.s, marker.stop.u - vehicle.u), ...BADGE_RANGE);
+        marker.badge.visible = near > .05; marker.badge.scale.set(3.6 * near, 1.8 * near, 1);
+      }
+      marker.arrow.position.y = ROAD_LEVEL + 7 + Math.sin(time * 3) * .35; marker.arrow.rotation.y = time * 1.2;
       marker.arrow.scale.setScalar(selected ? 1 : .65);
       marker.beam.visible = selected;
       // Only plain rings pulse
@@ -340,8 +347,8 @@ export class TaxiView {
     // The shift in six numbers. A tile turns gold where it beat a career record.
     const rated = RATINGS.reduce((sum, rating) => sum + (run.ratings?.[rating.id] ?? 0), 0);
     const tiles = [['fares', 'Fares', String(run.delivered), beaten('fares')], ['riders', 'Riders', String(run.deliveredPassengers), false],
-      ['speedy', 'Speedy', rated ? `${run.ratings.speedy}/${rated}` : '–', false],
-      ['combo', 'Combo', run.bestCombo > 1 ? `×${run.bestCombo}` : '–', beaten('combo')], ['streak', 'Streak', String(run.bestStreak), beaten('streak')],
+      ['speedy', 'Speedy', rated ? `${run.ratings.speedy}/${rated}` : '-', false],
+      ['combo', 'Combo', run.bestCombo > 1 ? `×${run.bestCombo}` : '-', beaten('combo')], ['streak', 'Streak', String(run.bestStreak), beaten('streak')],
       ['tips', 'Tips', money(run.tipsBanked), beaten('tips')]];
     $('taxi-result-stats').innerHTML = tiles.map(([id, label, value, record]) =>
       `<li data-stat="${id}" data-new="${record}"><strong>${value}</strong><span>${label}</span></li>`).join('');
@@ -359,12 +366,12 @@ export class TaxiView {
       bar.setAttribute('aria-label', `${rank.name} rank, ${money(career.earnings)} career earnings`);
       $('taxi-career-livery').textContent = summary?.liveries.length ? `Livery unlocked · ${summary.liveries.map(livery => livery.name).join(', ')}` : '';
     }
-    $('taxi-result-best').textContent = model.best;
+    $('taxi-result-best').textContent = [model.best, model.found].filter(Boolean).join(' · ');
     $('taxi-results').hidden = false;
   }
   dispose() {
     this.navigation.dispose();
-    for (const { solid, glow } of this.palette.values()) { solid.dispose(); glow.dispose(); }
+    for (const materials of this.palette.values()) for (const material of Object.values(materials)) material.dispose();
     for (const material of this.partyBadges.values()) { material.map.dispose(); material.dispose(); }
     for (const marker of this.markers) { marker.person?.dispose(); marker.shape?.band.dispose(); marker.shape?.wall.dispose(); }
     for (const spares of this.spares.values()) for (const person of spares) person.dispose();

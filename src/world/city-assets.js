@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
-import { vehicleGeometry, TRAFFIC_MODELS, WHEEL } from '../traffic-models.js';
+import { vehicleGeometry, TRAFFIC_MODELS } from '../traffic-models.js';
 import { specialGeometry, SPECIAL_SHAPES, PARKED_SPECIALS } from '../special-models.js';
 import { scaleOf } from '../vehicle-scale.js';
 import { compactGeometry } from './compact-geometry.js';
@@ -651,35 +651,16 @@ function tint(g, color) {
   for (let i = 0; i < colors.length; i += 3) { colors[i] = c.r; colors[i + 1] = c.g; colors[i + 2] = c.b; }
   g.setAttribute('color', new THREE.BufferAttribute(colors, 3)); return g;
 }
-// Ten-sided tires match moving traffic; flat hub faces read at curb distance
-// without adding cylinders or a new batch for hundreds of parked cars.
-function parkedCar(spec) {
-  const { paint, details, headlights, taillights, wheels } = vehicleGeometry(spec, { separateWheels: true }), k = scaleOf(spec);
-  const tyres = wheels.flatMap(({ x, y, z }) => {
-    const tyre = new THREE.CylinderGeometry(WHEEL.radius, WHEEL.radius, WHEEL.width, 10);
-    // Put a vertex at road level so a tire's flat does not leave a visible gap.
-    tyre.rotateY(Math.PI / 2); tyre.rotateZ(Math.PI / 2); tyre.translate(x, y, z); tyre.deleteAttribute('uv');
-    const hub = new THREE.CircleGeometry(WHEEL.hubRadius, 8);
-    hub.rotateY(Math.sign(x) * Math.PI / 2); hub.translate(x + Math.sign(x) * (WHEEL.width / 2 + .006), y, z); hub.deleteAttribute('uv');
-    return [tint(tyre, '#2b3434'), tint(hub, '#a6aea5')];
-  });
-  const trim = mergeGeometries([details, tint(headlights, '#d8d4c2'), tint(taillights, '#8a3a30'), ...tyres]);
-  for (const g of [details, headlights, taillights, ...tyres]) g.dispose();
+// (`parts` as the traffic has them, wheels and all: see markedBody. The doors' edges tint the paint)
+function parkedCar(spec, { paint: shell, shade, details, headlights, taillights, beaconA, beaconB, rims } = vehicleGeometry(spec)) {
+  rims.deleteAttribute('axle');
+  const join = list => { const joined = mergeGeometries(list), k = scaleOf(spec); list.forEach(g => g.dispose()); joined.scale(k, k, k); joined.computeBoundingSphere(); return joined; };
   // (at the size the shape is built: see vehicle-scale.js)
-  paint.scale(k, k, k); trim.scale(k, k, k);
-  paint.computeBoundingSphere(); trim.computeBoundingSphere();
-  return { paint, trim };
+  return {
+    paint: join([tint(shell, '#ffffff'), ...(shade ? [shade] : [])]),
+    trim: join([details, tint(headlights, '#d8d4c2'), tint(taillights, '#8a3a30'), rims, ...[beaconA, beaconB].filter(Boolean)]),
+  };
 }
-// A parked special (see PARKED_SPECIALS), from the same parts as its stand-in:
-// its beacons and lamps unlit, its tires fixed on
-function parkedSpecial(spec) {
-  const { paint, details, headlights, taillights, beaconA, beaconB } = specialGeometry(SPECIAL_SHAPES[spec.name]);
-  const lit = [tint(headlights, '#d8d4c2'), tint(taillights, '#8a3a30'), ...[beaconA, beaconB].filter(Boolean)];
-  const trim = mergeGeometries([details, ...lit]), k = scaleOf(spec);
-  for (const g of [details, ...lit]) g.dispose();
-  paint.scale(k, k, k); trim.scale(k, k, k);
-  paint.computeBoundingSphere(); trim.computeBoundingSphere();
-  return { paint, trim };
-}
-export const parkedCars = Object.fromEntries([...TRAFFIC_MODELS.map(spec => [spec.name, parkedCar(spec)]), ...PARKED_SPECIALS.map(spec => [spec.name, parkedSpecial(spec)])]);
+// (a parked special from the same parts as its stand-in, its beacons and lamps unlit: see PARKED_SPECIALS)
+export const parkedCars = Object.fromEntries([...TRAFFIC_MODELS.map(spec => [spec.name, parkedCar(spec)]), ...PARKED_SPECIALS.map(spec => [spec.name, parkedCar(spec, specialGeometry(SPECIAL_SHAPES[spec.name]))])]);
 export const PARKED_PAINTS = ['#c9bda3', '#dedbd1', '#4f7086', '#7a8b84', '#9c4a41', '#b8944a', '#4f585e', '#a9b4b9', '#6a6078', '#3b6f6d', '#2e3236'];

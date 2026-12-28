@@ -1,20 +1,14 @@
 import assert from 'node:assert/strict';
-import { chromium } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { launch, openGame, serve } from './browser.mjs';
 
 const directory = '.artifacts/camera-centering';
 await mkdir(directory, { recursive: true });
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true,
-  args: ['--enable-webgl', '--ignore-gpu-blocklist', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const server = await serve(), browser = await launch();
 const errors = [], results = [];
 try {
   for (const [width, height, touch] of [[1280, 800, false], [390, 844, true], [320, 568, true], [844, 390, true]]) {
-    const page = await browser.newPage({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
-    page.setDefaultTimeout(60000);
-    page.on('pageerror', error => errors.push(error.message));
-    await page.addInitScript(() => localStorage.setItem('citydriver.graphics', JSON.stringify({ mode: 'basic' })));
-    await page.goto(`${process.env.TEST_URL ?? 'http://127.0.0.1:5173'}/?seed=4817&ao=0`, { waitUntil: 'networkidle' });
-    await page.waitForFunction(() => window.__citydriver && document.querySelector('#loading.loaded'));
+    const page = await openGame(browser, server.url, { width, height, touch, errors, level: 'basic' });
     const measurements = await page.evaluate(() => {
       const a = window.__citydriver, r = a.rendering;
       a.beginFree(); a.action('pause'); r.renderer.setAnimationLoop(null);
@@ -49,4 +43,4 @@ try {
   assert.deepEqual(errors, []);
   await writeFile(`${directory}/report.json`, JSON.stringify({ passed: true, errors, results }, null, 2));
   console.log('Camera checks passed: all four isometric zooms stay centered on desktop, portrait and landscape during movement, elevation changes and origin shifts.');
-} finally { await browser.close(); }
+} finally { await browser.close(); await server.close(); }

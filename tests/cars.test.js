@@ -4,7 +4,10 @@ import * as THREE from 'three';
 import { CARS, CAR_IDS, GARAGE_IDS, GARAGE_PRICES, DEFAULT_CAR, ROUTE_PAINT, DRAG, carMeters, carStats, garageGroup } from '../src/cars.js';
 import { carArt } from '../src/car-art.js';
 import { createCar, DrivingController } from '../src/vehicle.js';
-import { TRAFFIC_MODELS } from '../src/traffic-models.js';
+import { TRAFFIC_MODELS, bodyProfile, createTrafficModels, vehicleGeometry } from '../src/traffic-models.js';
+import { cabGeometry } from '../src/car-models.js';
+import { RIM_MARK } from '../src/wheels.js';
+import { parkedCars } from '../src/world/city-assets.js';
 import { JOURNEYS } from '../src/journeys.js';
 import { PAINTS, DEFAULT_PAINT, isPaint, paintName } from '../src/car-paint.js';
 import { profileHeight } from '../src/car-profile.js';
@@ -41,7 +44,8 @@ test('every car builds a solid, steerable model', () => {
     const model = createCar(id);
     assert.equal(model.wheels.length, id === 'rig' ? 6 : 4, `${id} needs its full set of wheels`);
     assert.equal(model.wheels.filter(wheel => wheel.front).length, 2, `${id} needs two steered wheels`);
-    assert.equal(model.nightLights.length, id === 'formula' ? 1 : 2, `${id} needs its running lamps`);
+    // (and the bus is lit inside)
+    assert.equal(model.nightLights.length, id === 'formula' ? 1 : id === 'bus' ? 3 : 2, `${id} needs its running lamps`);
     let meshes = 0, triangles = 0;
     model.car.traverse(object => {
       if (!object.isMesh) return;
@@ -286,10 +290,13 @@ test('choosing a car keeps the drive going and swaps the model in the scene', ()
   const car = new DrivingController(straightRoute, { s: 400 }, 'auto');
   scene.add(car.car);
   for (let i = 0; i < 300; i++) car.update(1 / 60, { forward: true });
-  const { s, u, distance } = car, previous = car.car;
+  const { s, u, distance, heading } = car, previous = car.car, { length } = car.spec;
   car.setCar('sports');
   assert.equal(car.carId, 'sports');
-  assert.equal(car.s, s); assert.equal(car.u, u); assert.equal(car.distance, distance);
+  // (a longer car stands that much further back, its nose where the last one's was)
+  const back = Math.max(0, car.spec.length - length) / 2;
+  assert.ok(Math.abs(car.s - (s - Math.cos(heading) * back)) < 1e-9 && Math.abs(car.u - (u - Math.sin(heading) * back)) < 1e-9);
+  assert.equal(car.distance, distance);
   assert.equal(previous.parent, null); assert.equal(car.car.parent, scene);
   assert.equal(scene.children.filter(child => child.isGroup).length, 1);
   assert.equal(car.stats.topSpeed, carStats('sports').topSpeed);
@@ -319,7 +326,9 @@ test('a chosen car keeps its own paint and kit on every route', () => {
 test('the demolition truck is the Truck in orange, found in the traffic and never sold', () => {
   const truck = CARS.demolition;
   assert.equal(truck.name, 'Demolition truck'); assert.equal(truck.job, 'demolition');
-  assert.equal(truck.shape, CARS.rig.shape); assert.deepEqual(carStats('demolition'), carStats('rig')); assert.equal(truck.mass, CARS.rig.mass);
+  // (the Truck's shape but for its hazard stripes and beacons)
+  const { demolition, ...shape } = truck.shape;
+  assert.ok(demolition); assert.deepEqual(shape, CARS.rig.shape); assert.deepEqual(carStats('demolition'), carStats('rig')); assert.equal(truck.mass, CARS.rig.mass);
   assert.ok(!GARAGE_IDS.includes('demolition') && !CAR_IDS.includes('demolition'));
 });
 
@@ -340,11 +349,95 @@ test('the fire engine and the ambulance are sold as specials, heavy and slow, wi
   try {
     let meshes = 0;
     car.car.traverse(object => { if (object.isMesh) meshes++; });
-    assert.equal(meshes, 1 + car.wheels.length * 2, 'one draw for the body, beacons included');
+    assert.equal(meshes, 1 + car.wheels.length, 'one draw for the body, beacons included, and one a wheel');
     assert.deepEqual(car.actor.motion.beacons.toArray(), [0, 0]);
     car.flash(1, 2); assert.deepEqual(car.actor.motion.beacons.toArray(), [1, 2]);
     assert.ok(!truck.actor.motion.beacons); truck.flash(1, 2);
   } finally { car.disposeModel(); truck.disposeModel(); }
+});
+
+// The corners of a mesh's faces, three at a time, with their colors and marks
+function faces(geometry) {
+  const { position, color, part } = geometry.attributes, index = geometry.index?.array, count = index?.length ?? position.count, out = [];
+  for (let i = 0; i < count; i += 3) out.push([0, 1, 2].map(k => { const j = index ? index[i + k] : i + k; return { at: new THREE.Vector3().fromBufferAttribute(position, j), light: color.getX(j) + color.getY(j) + color.getZ(j), mark: part?.getY(j) ?? 0 }; }));
+  return out;
+}
+
+test('every wheel has five windows in a pale rim, to be seen turning, and the traffic\'s and parked cars\' match the driven', () => {
+  for (const id of [...CAR_IDS, 'demolition']) {
+    const model = createCar(id);
+    for (const { wheel } of model.wheels) {
+      const rim = faces(wheel.geometry).filter(face => face[0].mark === RIM_MARK), sides = [-1, 1].map(side => rim.filter(face => face[0].at.y * side > 0));
+      for (const side of sides) {
+        const pale = Math.max(...side.map(face => face[0].light)), dark = side.filter(face => face[0].light < pale * .6);
+        assert.equal(dark.length, 5, `${id}: five windows a side`);
+        // (a fifth of a turn apart, and inside a ring of the rim's own color)
+        const turns = dark.map(face => { const middle = face[0].at.clone().add(face[1].at).add(face[2].at); return Math.atan2(middle.x, middle.z); }).sort((a, b) => a - b);
+        for (let i = 1; i < 5; i++) assert.ok(Math.abs(turns[i] - turns[i - 1] - Math.PI * 2 / 5) < 1e-3, `${id}: evenly round`);
+        const out = list => Math.max(...list.flat().map(corner => Math.hypot(corner.at.x, corner.at.z)));
+        assert.ok(out(dark) < out(side) * .85, `${id}: a ring round them`);
+        // (a clear step lighter than the tire, or the spokes hang in the dark)
+        assert.ok(dark[0][0].light > faces(wheel.geometry).find(face => !face[0].mark)[0].light * 2, `${id}: windows lighter than the tire`);
+      }
+    }
+    model.disposeModel();
+  }
+  const models = createTrafficModels();
+  TRAFFIC_MODELS.forEach((spec, index) => {
+    const geometry = models.create(index, '#ffffff').car.children[0].geometry, { axle, part } = geometry.attributes, profile = bodyProfile(spec), axles = new Set();
+    for (let i = 0; i < part.count; i++) if (part.getY(i) === RIM_MARK) axles.add(axle.getY(i));
+    assert.ok(axles.size === 2 && [...axles].every(z => Math.abs(Math.abs(z) - profile.wheelZ) < 1e-5), `${spec.name}: each rim knows its axle`);
+    const count = g => (g.index?.count ?? g.attributes.position.count) / 3;
+    assert.equal(count(geometry), count(parkedCars[spec.name].paint) + count(parkedCars[spec.name].trim), `${spec.name}: parked as it is driven`);
+    // (thousands stand at the curbs)
+    assert.ok(count(geometry) <= 740, `${spec.name}: ${count(geometry)} triangles`);
+  });
+  models.dispose();
+});
+
+test('road cars have the edges of their doors down both sides, clear of the wheel arches', () => {
+  for (const spec of [...TRAFFIC_MODELS, CARS.sports.shape]) {
+    const { shade } = vehicleGeometry(spec), profile = bodyProfile(spec), across = new Set(), width = (spec.modeled ?? spec).width;
+    shade.computeBoundingBox();
+    for (const [a] of faces(shade)) across.add(Math.sign(a.at.x));
+    assert.equal(across.size, 2, `${spec.name}: both sides`);
+    assert.ok(profile.body.doors.length >= 2 && shade.boundingBox.max.x < width / 2 + .02, `${spec.name}: within a hair of its flank`);
+    for (const z of profile.body.doors) assert.ok(Math.abs(z) < profile.wheelZ, `${spec.name}: between its axles`);
+  }
+});
+
+test('the brake lamps light on the brake and at a standstill, by day too, and never for backing up', () => {
+  for (const id of ['coast', 'taxi', 'rig', 'formula']) {
+    const car = new DrivingController(straightRoute, {}, id), run = (seconds, input) => { for (let i = 0; i < seconds * 60; i++) car.update(1 / 60, input); return car.brakeLamp.value; };
+    try {
+      assert.ok(run(.5, {}) > .95, `${id}: standing`);
+      assert.ok(run(2, { forward: 1 }) < .01, `${id}: driving`);
+      assert.ok(run(.4, {}) < .01, `${id}: coasting`);
+      assert.ok(car.speed > 8 && run(.25, { brake: 1 }) > .9, `${id}: braking`);
+      run(6, { brake: 1 });
+      assert.ok(car.speed < -1 && car.brakeLamp.value < .01, `${id}: backing up`);
+      assert.ok(run(.15, { forward: 1 }) > .5 || car.speed > -.4, `${id}: stopping from that`);
+      run(2, { forward: 1 }); assert.ok(run(.2, { stop: 1 }) > .9, `${id}: on the handbrake`);
+      // (and out, with nobody in it)
+      const left = car.stepOut(); assert.equal(left.motion.brakeLamp.value, 0);
+    } finally { car.disposeModel(); }
+  }
+});
+
+test('a cab\'s sign is one of its lamps, the player\'s as the street cabs\', and a bus is lit inside', () => {
+  const lamps = (geometry, mark) => { const { position, part } = geometry.attributes; let high = 0, count = 0; for (let i = 0; i < part.count; i++) if (part.getY(i) === mark) { count++; high = Math.max(high, position.getY(i)); } return { high, count }; };
+  for (const id of ['taxi', 'taxiGT']) {
+    const model = createCar(id), body = model.body.children.find(mesh => mesh.geometry?.attributes.part);
+    body.geometry.computeBoundingBox();
+    assert.ok(lamps(body.geometry, 1).high > body.geometry.boundingBox.max.y - .01, `${id}'s sign, the highest thing on it, is lit`);
+    model.disposeModel();
+  }
+  const cab = cabGeometry(CARS.taxi.shape); cab.headlights.computeBoundingBox(); cab.paint.computeBoundingBox();
+  assert.ok(cab.headlights.boundingBox.max.y > cab.paint.boundingBox.max.y);
+  const bus = createCar('bus'), models = createTrafficModels(), street = models.create('bus', '#ffffff').car.children[0];
+  for (const geometry of [bus.body.children[0].geometry, street.geometry]) assert.ok(lamps(geometry, 5).count > 100, 'its windows and doors');
+  models.setLights(0); assert.equal(models.glow.cabin.value.r, 0); models.setLights(1); assert.ok(models.glow.cabin.value.r > .2 && models.glow.cabin.value.r < 1);
+  bus.disposeModel(); models.dispose();
 });
 
 test('the racers and specials stay in the chooser, and traffic keeps its own five shapes', () => {

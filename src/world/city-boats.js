@@ -66,7 +66,7 @@ export class HarbourBoats {
       const salt = r * 31 + k, model = MODELS[Math.floor(randomAt(salt, 7431, CITY.seed) * MODELS.length)];
       const paints = PAINTS[model];
       return { route, model, speed: SPEED[model], start: route.length * (k / 2 + randomAt(salt, 7432, CITY.seed) * .3), bob: randomAt(salt, 7433, CITY.seed) * 6.3,
-        paint: new THREE.Color(paints[Math.floor(randomAt(salt, 7434, CITY.seed) * paints.length)]) };
+        paint: new THREE.Color(paints[Math.floor(randomAt(salt, 7434, CITY.seed) * paints.length)]), x: route.points[0].x, z: -route.points[0].y };
     }));
     this.group = new THREE.Group(); this.group.name = 'citydriver-harbour-boats';
     this.meshes = {};
@@ -82,6 +82,7 @@ export class HarbourBoats {
       // every switch, and the props' material is the blocks' as well)
       detail.setColorAt(0, WHITE);
       for (const mesh of [paint, detail]) stableShadowDepth(mesh);
+      detail.renderOrder = 1; // (the wake lies on the water, which draws at .75)
       this.meshes[model] = { paint, detail };
     }
     scene.add(this.group);
@@ -95,7 +96,8 @@ export class HarbourBoats {
     if (camera) camera.getWorldPosition(this.eye);
     for (const boat of this.boats) {
       const meshes = this.meshes[boat.model], d = boat.start + time * boat.speed;
-      const here = along(boat.route, d), away = camera ? Math.hypot(here.x - this.eye.x, -here.y - this.eye.z) : 0;
+      const here = along(boat.route, d); boat.x = here.x; boat.z = -here.y;
+      const away = camera ? Math.hypot(here.x - this.eye.x, -here.y - this.eye.z) : 0;
       if (away > range) continue;
       near ||= away < NEAR;
       // (heading along the loop a little either side, so it turns smoothly at the ends)

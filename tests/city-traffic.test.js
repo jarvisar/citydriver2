@@ -41,6 +41,60 @@ test('traffic spawns on the streets around the car, drives on and stays on the r
   } finally { traffic.dispose(); player.disposeModel(); }
 });
 
+test('traffic shows its brake lamps as it slows and stands, without blinking them, and turns its wheels as it rolls', () => {
+  const player = new DrivingController(citydriverRoute, journeyStart(), 'taxi'), traffic = new CityTraffic(new THREE.Scene(), player.route, player.s, 'city', player.u);
+  try {
+    const seen = new Map();
+    let standing = 0, braking = 0, cruising = 0, changes = 0, blinks = 0, rolled = 0;
+    for (let i = 0; i < 40 * 60; i++) {
+      const before = new Map(traffic.vehicles.map(car => [car, { speed: car.speed, along: car.along, edge: car.edge, rolled: car.rolling.value.x }]));
+      traffic.update(1 / 60, player);
+      for (const car of traffic.vehicles) {
+        const was = before.get(car), last = seen.get(car) ?? { steady: 0, slowing: 0, still: 0, lit: null, at: -99 };
+        if (!car.edge || car.edge !== was.edge || car.loose || car.recover || !(car.along >= was.along)) { seen.delete(car); continue; }
+        const slowed = (was.speed - car.speed) * 60, lit = car.brakeLamp.value;
+        last.slowing = slowed > 3 ? last.slowing + 1 : 0; last.steady = slowed <= .3 && car.speed > 2 ? last.steady + 1 : 0; last.still = car.speed < .2 ? last.still + 1 : 0;
+        if (last.slowing > 12) { braking++; assert.ok(lit > .85, `${lit} braking`); }
+        if (last.still > 12) { standing++; assert.ok(lit > .85, `${lit} standing`); }
+        if (last.steady > 60) { cruising++; assert.ok(lit < .05, `${lit} cruising`); }
+        if (last.lit !== null && lit > .5 !== last.lit) { changes++; if (i - last.at < 9) blinks++; last.at = i; }
+        last.lit = lit > .5;
+        // (as far as it has gone, in its model's own meters)
+        const turned = car.rolling.value.x - was.rolled;
+        if (turned >= 0 && car.speed > 1) { rolled++; assert.ok(Math.abs(turned * (car.spec.scale ?? 1) - car.speed / 60) < 1e-6, 'its wheels turn with the road'); }
+        seen.set(car, last);
+      }
+    }
+    assert.ok(braking > 100 && standing > 100 && cruising > 1000 && rolled > 1000, `${braking} braking, ${standing} standing, ${cruising} cruising`);
+    assert.ok(changes > 10 && blinks <= changes * .1, `${blinks} blinks in ${changes} changes`);
+  } finally { traffic.dispose(); player.disposeModel(); }
+});
+
+test('traffic turns up out of the player\'s sight, or failing that as far off as it can, growing to its size', () => {
+  const player = new DrivingController(citydriverRoute, journeyStart(), 'taxi');
+  const traffic = new CityTraffic(new THREE.Scene(), player.route, player.s, 'city', player.u), cars = traffic.vehicles.filter(car => !car.service && !car.duty);
+  const off = car => Math.hypot(car.s - player.s, car.u - player.u);
+  try {
+    traffic.update(1 / 60, player);
+    traffic.sees = s => s > player.s;
+    for (const car of cars) {
+      assert.ok(traffic.spawn(car, player.s, player.u));
+      assert.ok(car.s < player.s + 3 && off(car) >= 150 && car.since === undefined, `${(car.s - player.s).toFixed(0)} m on, in sight`);
+    }
+    // (everywhere in sight)
+    traffic.sees = () => true;
+    let sum = 0;
+    for (const car of cars) { assert.ok(traffic.spawn(car, player.s, player.u)); sum += off(car); }
+    assert.ok(sum / cars.length > 290, `${(sum / cars.length).toFixed(0)} m off`);
+    traffic.render(1, 0); assert.ok(cars.every(car => car.car.scale.x < .2));
+    for (let i = 0; i < 40; i++) traffic.update(1 / 60, player);
+    traffic.render(1, 0); assert.ok(cars.every(car => car.car.scale.x === 1 || car.since !== undefined) && cars.filter(car => car.car.scale.x === 1).length > cars.length * .8);
+    // (borrowed as it turns up, a car is its own size)
+    traffic.spawn(cars[0], player.s, player.u); traffic.render(1, 0); traffic.take(cars[0]);
+    assert.equal(cars[0].car.scale.x, 1); traffic.giveBack(cars[0]);
+  } finally { traffic.dispose(); player.disposeModel(); }
+});
+
 test('every junction is controlled and the signal cycle alternates', () => {
   const nav = navGraph(), controls = junctionControls(nav);
   assert.ok(controls.size > 30);
@@ -496,6 +550,15 @@ test('traffic brakes for furniture lying in its lane and waits for anyone knocke
     assert.ok(fastest < 2.5, `at a walk (${fastest.toFixed(1)} m/s)`);
     assert.ok(past, 'and drove on past it');
     props.remove(bench);
+    // A bus shelter, too heavy to shove at once: it goes round it, or after
+    // a while pushes it on (it waited behind one, or a fallen tree, for ever)
+    car.along = 20; car.speed = car.cruiseSpeed; car.waited = 0; traffic.pose(car);
+    const shelter = lying('shelter', cityAssets.shelter, 55);
+    let by = null;
+    run(40, shelter, i => { if (by === null && (car.edge !== edge || car.along > 64)) by = i / 120; });
+    assert.ok(by !== null && by > 4, `past the shelter after ${by?.toFixed(0)} s`);
+    props.remove(shelter);
+    Object.assign(car, { edge, direction: 1, next: null, turn: null, after: null }); traffic.settle(car, edge.profile.lane); traffic.choose(car);
     // Someone knocked down in the lane: it stops and waits, however long
     car.along = 30; car.speed = car.cruiseSpeed; car.waited = 0; traffic.pose(car);
     const person = lying('person', cityWalker, 55, true), lies = person.p.clone();
@@ -598,6 +661,51 @@ test('traffic held up by the player stopped in the lane sounds the horn, then dr
     assert.ok(honked && honkedFirst, 'the horn first');
     assert.ok(passed && !car.around && car.lane === car.edge.profile.lane, 'then round them and back in lane');
   } finally { traffic.dispose(); player.disposeModel(); }
+});
+
+test('a car stopped close to the junction is driven round too, after a longer wait', () => {
+  const player = new DrivingController(citydriverRoute, journeyStart(), 'taxi');
+  player.toggleFreeDriving();
+  const { traffic, edge, pinned: [car] } = pinnedStreet(player, [[20, 8]], e => !e.profile.divider);
+  try {
+    // (12 m short of the stop line, where the pass ends nearer it than usual)
+    const rail = traffic.nav.pose(edge, traffic.lineAt(car) - 12, 1, edge.profile.lane);
+    player.s = rail.s; player.u = rail.u; player.heading = player.slideHeading = rail.heading; player.speed = 0; player.update(0, {});
+    traffic.lastS = player.s; traffic.lastU = player.u;
+    const impacts = player.audioTelemetry.impactSerial;
+    let passed = null;
+    for (let i = 0; i < 60 * 60 && passed === null; i++) { player.update(1 / 60, {}); traffic.update(1 / 60, player); if (aheadOf(player, car) > 8 || car.edge !== edge) passed = i / 60; }
+    assert.ok(passed !== null && passed > 12, `${passed?.toFixed(0)} s`);
+    assert.equal(player.audioTelemetry.impactSerial, impacts, 'never touched them');
+  } finally { traffic.dispose(); player.disposeModel(); }
+});
+
+test('the player standing in a junction, in a car or on foot, holds up only the drivers they are in the way of', () => {
+  const start = journeyStart(), nav = navGraph(), controls = junctionControls(nav);
+  // (the crossroads nearest the start, all its streets long enough to queue in)
+  const node = [...controls.keys()].filter(node => node.edges.length === 4 && node.edges.every(e => e.kind !== 'path' && e.length > 60))
+    .sort((a, b) => Math.hypot(a.y - start.s, a.x - start.u) - Math.hypot(b.y - start.s, b.x - start.u))[0];
+  let honked = false;
+  for (const walking of [false, true]) {
+    const player = new DrivingController(citydriverRoute, { s: node.y, u: node.x, heading: .8 }, 'taxi');
+    player.toggleFreeDriving(); player.s = node.y; player.u = node.x; player.update(0, {});
+    if (walking) player.stepOut();
+    const traffic = new CityTraffic(new THREE.Scene(), player.route, player.s, 'city', player.u), still = new Map();
+    let longest = 0;
+    try {
+      for (let i = 0; i < 60 * 150; i++) {
+        player.update(1 / 60, {}); traffic.update(1 / 60, player);
+        for (const car of traffic.vehicles) {
+          const near = car.edge && Math.hypot(car.s - node.y, car.u - node.x) < 60;
+          still.set(car, near && car.speed < .1 ? (still.get(car) ?? 0) + 1 / 60 : 0); longest = Math.max(longest, still.get(car));
+          honked ||= car.held > 3;
+        }
+      }
+      assert.ok(longest < 75, `a car stood ${longest.toFixed(0)} s${walking ? ' for someone on foot' : ''}`);
+      assert.ok(honked || longest < 10, 'who sound the horn');
+      assert.ok(!player.walker?.down && Math.hypot(player.s - node.y, player.u - node.x) < .5, 'and none touched them');
+    } finally { traffic.dispose(); player.disposeModel(); }
+  }
 });
 
 test('on a boulevard a car catching a slower one pulls out by the median, passes it and, keeping right, moves back over', () => {
@@ -792,4 +900,7 @@ test('a lane says nothing of a junction claimed ahead, from a street its driver 
   assert.equal(acrossLanes({ edge: street, lane: 6.4 }, left, { edge: street, lane: 2.1 }, straight), true, 'a left turn from the curb lane beside a car going on');
   assert.equal(acrossLanes({ edge: before, lane: 8.7 }, left, { edge: street, lane: 2.6 }, straight), false);
   assert.equal(acrossLanes({ edge: street, lane: 2.6 }, straight, { edge: before, lane: 8.7 }, left), false);
+  // (one just leaving the curb lane for the other is in its way already, however near the two still are)
+  assert.equal(acrossLanes({ edge: street, lane: 7 }, left, { edge: street, lane: 6.1, laneTo: 3.6, laneOn: street }, straight), true);
+  assert.equal(acrossLanes({ edge: street, lane: 7 }, left, { edge: street, lane: 6.1, laneTo: 3.6, laneOn: before }, straight), false);
 });

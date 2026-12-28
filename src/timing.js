@@ -125,11 +125,13 @@ export class FramePacer {
 // rest of its work leaves (`other`, ms), and never less than the same share
 // of its time, so a 240 Hz display builds as much a second as a 60 Hz one
 // instead of spending most of every frame's 4 ms on it.
-export const STREAM_BUDGET = 3;
+// Behind the title and the menus nobody is steering, so the rest of the city
+// may have more of the frame (`most`), if the frame has it to give.
+export const STREAM_BUDGET = 3, MENU_BUDGET = 9;
 const STREAM_SHARE = .18, STREAM_MARGIN = 1;
-export function streamBudget(period, other = 0) {
+export function streamBudget(period, other = 0, most = STREAM_BUDGET) {
   if (!(period > 0)) return STREAM_BUDGET;
-  return Math.min(STREAM_BUDGET, Math.max(STREAM_SHARE * period, period - other - STREAM_MARGIN));
+  return Math.min(most, Math.max(Math.min(STREAM_BUDGET, STREAM_SHARE * period), period - other - STREAM_MARGIN));
 }
 
 export class FrameClock {

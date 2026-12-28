@@ -3,6 +3,7 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { stableShadowDepth } from './world/shadow-depth.js';
 import { CAR_SCALE, modeled, scaleOf, sized } from './vehicle-scale.js';
 import { PAINT_SURFACE } from './surface/shading.js';
+import { fixedWheel, RIM_BLUR, RIM_MARK } from './wheels.js';
 
 // The shapes as modeled, each built at CAR_SCALE of that (see vehicle-scale.js):
 // a width, length and cabin here are the model's, and a shape's own `width`
@@ -22,7 +23,7 @@ export const SPORTS_MODEL = sized({ name: 'sports', width: 1.94, length: 4.2, ca
 export const TRAFFIC_COLORS = ['#d8c7a0', '#e9e5d9', '#577f96', '#829789', '#b34e43', '#d2a345', '#58636a', '#b7c4c9', '#796c8c', '#397e7b'];
 
 // Wheels sit in their arches, the tire's face just proud of the body side.
-export const WHEEL = { radius: .43, width: .25, hubRadius: .21, hubWidth: .26, y: .43, inset: .11 };
+export const WHEEL = { radius: .43, width: .25, hubRadius: .235, y: .43, inset: .11 };
 
 // Each shape's side profile in meters, before a lowered shape's `drop`: the
 // nose and tail faces as [bottom, top], the bonnet's front edge, the scuttle
@@ -33,18 +34,24 @@ export const WHEEL = { radius: .43, width: .25, hubRadius: .21, hubWidth: .26, y
 // side glass, and `pillar` is the rear pillar's width. A pickup's cab drops to
 // its `bed`, walled up to `rail`; a van's glass ends `cab` meters back, where
 // its load box takes over. `bumper` is a color (none for null) and `lamps`
-// resizes the lamps [width, height].
+// resizes the lamps [width, height]. `doors` is where the doors' edges are
+// along the side, front to back.
 const BODIES = {
-  hatchback: { nose: [.42, 1.1], bonnet: 1.17, scuttle: 1.3, deck: 1.28, tail: [.44, 1.25], sill: .34, arch: .93, shoulder: [.1, .12], corner: [.14, .12], rake: [.44, .46], posts: [.58], pillar: .2 },
-  sedan: { nose: [.42, 1.12], bonnet: 1.18, scuttle: 1.3, deck: 1.28, tail: [.44, 1.22], sill: .34, arch: .93, shoulder: [.1, .12], corner: [.13, .12], rake: [.46, .46], posts: [.5], pillar: .2 },
-  wagon: { nose: [.42, 1.12], bonnet: 1.18, scuttle: 1.3, deck: 1.29, tail: [.44, 1.25], sill: .34, arch: .93, shoulder: [.1, .12], corner: [.13, .1], rake: [.44, .1], posts: [.37, .7], pillar: .14 },
-  pickup: { nose: [.5, 1.24], bonnet: 1.32, scuttle: 1.44, deck: 1.08, tail: [.52, 1.08], sill: .46, arch: .98, shoulder: [.1, .1], corner: [.12, 0], rake: [.34, .06], posts: [.5], pillar: .14, bed: 1.08, rail: 1.5 },
-  van: { nose: [.44, 1.08], bonnet: 1.16, scuttle: 1.3, deck: 1.3, tail: [.46, 1.28], sill: .38, arch: .95, shoulder: [.06, .1], corner: [.15, .07], rake: [.5, 0], posts: [], cab: 1.25, bumper: '#4a5553', lamps: { tail: [.2, .36] } },
-  sports: { nose: [.44, 1.12], bonnet: 1.2, scuttle: 1.32, deck: 1.33, tail: [.46, 1.3], sill: .44, arch: 1.1, shoulder: [.12, .09], corner: [.16, .14], rake: [.52, .84], posts: [], pillar: .24, bumper: null, lamps: { head: [.42, .11], tail: [.46, .12], panel: true, plate: .7 } },
+  hatchback: { nose: [.42, 1.1], bonnet: 1.17, scuttle: 1.3, deck: 1.28, tail: [.44, 1.25], sill: .34, arch: .93, shoulder: [.1, .12], corner: [.14, .12], rake: [.44, .46], posts: [.58], pillar: .2, doors: [-.4, .6] },
+  sedan: { nose: [.42, 1.12], bonnet: 1.18, scuttle: 1.3, deck: 1.28, tail: [.44, 1.22], sill: .34, arch: .93, shoulder: [.1, .12], corner: [.13, .12], rake: [.46, .46], posts: [.5], pillar: .2, doors: [-.65, .05, .86] },
+  wagon: { nose: [.42, 1.12], bonnet: 1.18, scuttle: 1.3, deck: 1.29, tail: [.44, 1.25], sill: .34, arch: .93, shoulder: [.1, .12], corner: [.13, .1], rake: [.44, .1], posts: [.37, .7], pillar: .14, doors: [-.74, .2, .95] },
+  pickup: { nose: [.5, 1.24], bonnet: 1.32, scuttle: 1.44, deck: 1.08, tail: [.52, 1.08], sill: .46, arch: .98, shoulder: [.1, .1], corner: [.12, 0], rake: [.34, .06], posts: [.5], pillar: .14, bed: 1.08, rail: 1.5, doors: [-.93, .12] },
+  van: { nose: [.44, 1.08], bonnet: 1.16, scuttle: 1.3, deck: 1.3, tail: [.46, 1.28], sill: .38, arch: .95, shoulder: [.06, .1], corner: [.15, .07], rake: [.5, 0], posts: [], cab: 1.25, bumper: '#4a5553', lamps: { tail: [.2, .36] }, doors: [-.92, -.38, .86] },
+  sports: { nose: [.44, 1.12], bonnet: 1.2, scuttle: 1.32, deck: 1.33, tail: [.46, 1.3], sill: .44, arch: 1.1, shoulder: [.12, .09], corner: [.16, .14], rake: [.52, .84], posts: [], pillar: .24, bumper: null, lamps: { head: [.42, .11], tail: [.46, .12], panel: true, plate: .7 }, doors: [-.62, .6] },
 };
+// The coupe's exhausts either side of its middle, and the intake ahead of its back wheels as [z, y]
+const COUPE_PIPES = [-.34, .34];
+export const COUPE_INTAKE = [[.645, .58], [.645, .92], [.85, .92], [.73, .58]];
 // An arch's half-width at the sill and at its crown.
 const ARCH = [.58, .32];
 const GLASS = '#344e55', UNDERSIDE = '#171d1d', TRIM = '#2b3434';
+// The paint's own color, darkened, for the doors' edges and handles
+const SEAM = '#9b9b9b', HANDLE = '#c4c4c4';
 
 // Keep a polyline's points only while z increases.
 const increasing = points => points.filter(([z], i) => points.slice(0, i).every(([other]) => other < z));
@@ -159,10 +166,29 @@ function slab(points, bottom, height) {
   return geometry;
 }
 
-// Build one body shape as four merged geometries. Traffic bakes its wheels into
-// the details mesh; a driven car asks for them separately so they can turn.
+// The doors' edges and handles on one side of a body, a hair proud of its
+// flank and of the chamfer over it: [edges, handles], flat lists of triangles.
+// A handle is a low ridge on the chamfer, over a cab's checkers.
+export function doorLines(profile, w, side) {
+  const { body, top, bottom } = profile, [inset, fall] = body.shoulder, edges = [], handles = [], out = new THREE.Vector3(side, .6, 0);
+  body.doors.forEach((z, i) => {
+    const y = heightAt(top, z), x = w / 2 + .006, foot = Math.max(heightAt(bottom, z), body.sill) + .03;
+    const at = (x, y, dz) => [side * x, y, z + dz];
+    face(edges, [at(x, foot, -.02), at(x, y - fall, -.02), at(x, y - fall, .02), at(x, foot, .02)], out);
+    face(edges, [at(x, y - fall, -.02), at(x - inset, y + .006, -.02), at(x - inset, y + .006, .02), at(x, y - fall, .02)], out);
+    if (!i) return;
+    const low = y - fall + .012, slope = (dy, proud) => w / 2 - inset * dy / fall + proud, ridge = slope(.045, .035);
+    const [a, b, c, d] = [[.012, -.27], [.078, -.27], [.078, -.07], [.012, -.07]].map(([dy, dz]) => at(slope(dy, 0), low + dy - .012, dz)), e = at(ridge, low + .033, -.24), f = at(ridge, low + .033, -.1);
+    for (const quad of [[a, d, f, e], [b, c, f, e], [a, b, e], [d, c, f]]) face(handles, quad, out);
+  });
+  return [edges, handles];
+}
+
+// Build one body shape as merged geometries, one for each kind of part (see
+// markedBody). Traffic bakes its wheels in; a driven car asks for them
+// separately so they can turn.
 export function vehicleGeometry(shape, { separateWheels = false } = {}) {
-  const spec = modeled(shape), parts = { paint: [], details: [], headlights: [], taillights: [] };
+  const spec = modeled(shape), parts = { paint: [], shade: [], details: [], headlights: [], taillights: [], rims: [] };
   const wheels = [];
   function add(geometry, location, category, color) {
     geometry.deleteAttribute('uv');
@@ -213,14 +239,11 @@ export function vehicleGeometry(shape, { separateWheels = false } = {}) {
     for (const z of [-wheelZ, wheelZ]) {
       const x = side * (w / 2 - WHEEL.inset);
       if (separateWheels) { wheels.push({ x, y: WHEEL.y, z, front: z < 0 }); continue; }
-      const tire = new THREE.CylinderGeometry(WHEEL.radius, WHEEL.radius, WHEEL.width, 10);
-      // A vertex at the bottom keeps the faceted, unanimated tire on the road.
-      tire.rotateY(Math.PI / 2); tire.rotateZ(Math.PI / 2);
-      add(tire, [x, WHEEL.y, z], 'details', TRIM);
-      // Only the hub's face shows past the tire.
-      const hub = new THREE.CircleGeometry(WHEEL.hubRadius, 8); hub.rotateY(side * Math.PI / 2);
-      add(hub, [x + side * (WHEEL.width / 2 + .006), WHEEL.y, z], 'details', '#bfc4b9');
+      const { tire, rim } = fixedWheel(WHEEL, x, z);
+      parts.details.push(tire); parts.rims.push(rim);
     }
+    const [edges, handles] = doorLines(profile, w, side);
+    add(triangles(edges), [0, 0, 0], 'shade', SEAM); add(triangles(handles), [0, 0, 0], 'shade', HANDLE);
   }
   // Lamps sit just into the nose and tail faces.
   const lamps = body.lamps ?? {}, [hw, hh, headX, headY] = profile.lamps.head, [tw, th, tailX, tailY] = profile.lamps.tail;
@@ -273,8 +296,23 @@ export function vehicleGeometry(shape, { separateWheels = false } = {}) {
     const deck = heightAt(top, l / 2 - .3);
     for (const x of [-.52, .52]) box([.07, .17, .1], [x, deck + .08, l / 2 - .3]);
     box([w * .82, .05, .34], [0, deck + .18, l / 2 - .28]);
+    // Under the plate a ledge for a bumper, over a dark valance with a pipe
+    // either side, where the flames come from (see tailPipes)
+    box([1.64, .07, .07], [0, .845, l / 2 + .01]);
+    box([1.6, .2, .06], [0, .53, l / 2 + .005], 'details', '#2f3a3c');
+    for (const x of COUPE_PIPES) {
+      add(new THREE.CylinderGeometry(.075, .075, .16, 8, 1, true).rotateX(Math.PI / 2), [x, .54, l / 2 + .05], 'details', '#bfc4b9');
+      add(new THREE.CircleGeometry(.075, 8), [x, .54, l / 2 + .1], 'details', UNDERSIDE);
+    }
+    // Three slots either side of the bonnet, and an intake behind each door
+    const slots = [], up = new THREE.Vector3(0, 1, 0);
+    for (const side of [-1, 1]) {
+      for (const z of [-1.4, -1.25, -1.1]) face(slots, [[side * .2, z + .03], [side * .52, z], [side * .52, z + .07], [side * .2, z + .1]].map(([x, z]) => [x, heightAt(top, z) + .008, z]), up);
+      face(slots, COUPE_INTAKE.map(([z, y]) => [side * (w / 2 + .008), y, z]), new THREE.Vector3(side, 0, 0));
+    }
+    add(triangles(slots), [0, 0, 0], 'details', '#2f3a3c');
   }
-  const merged = Object.fromEntries(Object.entries(parts).map(([key, geometries]) => {
+  const merged = Object.fromEntries(Object.entries(parts).filter(([, geometries]) => geometries.length).map(([key, geometries]) => {
     const geometry = mergeGeometries(geometries);
     // A lowered body sits closer to unchanged wheels, so drop only the shell.
     if (drop) geometry.translate(0, -drop, 0);
@@ -299,10 +337,10 @@ export const BUS_AXLES = [-3.05, 2.6], BUS_WHEEL = { radius: .5, width: .3, hubR
 const BUS_ARCH = [.74, .42];
 const BUS_CREAM = '#e6dfcb', DOOR_GLASS = '#263a40';
 
-// The bus as the four parts vehicleGeometry makes (every part of one kind
+// The bus as the parts vehicleGeometry makes (every part of one kind
 // tinted, or none, so they merge). The garage's turns its own wheels.
 export function busGeometry(spec = BUS_MODEL, { wheels = true } = {}) {
-  const parts = { paint: [], details: [], headlights: [], taillights: [] };
+  const parts = { paint: [], details: [], headlights: [], taillights: [], cabin: [], rims: [] };
   const add = (geometry, [x, y, z], category, color) => {
     geometry.deleteAttribute('uv');
     geometry.translate(x, y, z);
@@ -330,12 +368,12 @@ export function busGeometry(spec = BUS_MODEL, { wheels = true } = {}) {
   // under them. The curb side has a door at the front and one in the middle.
   const panes = (x, from, to, count) => {
     const step = (to - from) / count;
-    for (let i = 0; i < count; i++) box([.02, 1.34, step - .12], [x, 1.95, from + step * (i + .5)], 'details', GLASS);
+    for (let i = 0; i < count; i++) box([.02, 1.34, step - .12], [x, 1.95, from + step * (i + .5)], 'cabin', GLASS);
     box([.02, .1, to - from + .1], [x, 1.16, (from + to) / 2], 'details', BUS_CREAM);
   };
   panes(-side, front + .4, back - .35, 8);
   const door = z => {
-    for (const leaf of [-1, 1]) box([.02, 2.18, .53], [side, 1.53, z + leaf * .28], 'details', DOOR_GLASS);
+    for (const leaf of [-1, 1]) box([.02, 2.18, .53], [side, 1.53, z + leaf * .28], 'cabin', DOOR_GLASS);
   };
   door(-BUS_DOORS.on); door(-BUS_DOORS.off);
   panes(side, -BUS_DOORS.on + .68, -BUS_DOORS.off - .72, 3);
@@ -349,7 +387,7 @@ export function busGeometry(spec = BUS_MODEL, { wheels = true } = {}) {
   for (const x of [-.72, .72]) box([.34, .16, .04], [x, .72, front - .012], 'headlights', TRAFFIC_LAMPS.head);
   box([1.9, .26, .07], [0, .44, front - .015], 'details', TRIM);
   box([.44, .12, .02], [0, .8, front - .012], 'details', '#e9e2cb');
-  box([1.7, .55, .04], [0, 2.3, back + .012], 'details', GLASS);
+  box([1.7, .55, .04], [0, 2.3, back + .012], 'cabin', GLASS);
   box([1.3, .5, .03], [0, .95, back + .01], 'details', '#3a4444');
   for (const x of [-.85, .85]) box([.2, .55, .04], [x, 1.05, back + .012], 'taillights');
   box([.46, .14, .02], [0, 1.38, back + .012], 'details', '#e9e2cb');
@@ -364,13 +402,10 @@ export function busGeometry(spec = BUS_MODEL, { wheels = true } = {}) {
   box([w - .44, .03, l - .8], [0, 3.075, .1], 'details', BUS_CREAM);
   box([1.5, .22, 2.4], [0, 3.2, 2.6], 'details', '#c4c9c2');
   if (wheels) for (const x of [-1, 1]) for (const z of BUS_AXLES) {
-    const tire = new THREE.CylinderGeometry(BUS_WHEEL.radius, BUS_WHEEL.radius, BUS_WHEEL.width, 10);
-    tire.rotateY(Math.PI / 2); tire.rotateZ(Math.PI / 2);
-    add(tire, [x * (w / 2 - BUS_WHEEL.inset), BUS_WHEEL.y, z], 'details', TRIM);
-    const hub = new THREE.CircleGeometry(BUS_WHEEL.hubRadius, 8); hub.rotateY(x * Math.PI / 2);
-    add(hub, [x * (w / 2 - BUS_WHEEL.inset + BUS_WHEEL.width / 2 + .006), BUS_WHEEL.y, z], 'details', '#bfc4b9');
+    const { tire, rim } = fixedWheel(BUS_WHEEL, x * (w / 2 - BUS_WHEEL.inset), z);
+    parts.details.push(tire); parts.rims.push(rim);
   }
-  return Object.fromEntries(Object.entries(parts).map(([key, geometries]) => {
+  return Object.fromEntries(Object.entries(parts).filter(([, geometries]) => geometries.length).map(([key, geometries]) => {
     const geometry = mergeGeometries(geometries);
     for (const part of geometries) part.dispose();
     return [key, geometry];
@@ -380,11 +415,12 @@ export function busGeometry(spec = BUS_MODEL, { wheels = true } = {}) {
 // A car's body in one draw. Four draws a car were about a fifth of a headset's
 // frame, and the four materials only differed in color and glow. Each vertex is
 // marked [paint, lamp] for bodyMaterial (lamp 1 is a headlight, 2 a taillight,
-// 3 and 4 an emergency vehicle's two sets of beacons, which flash in turn).
-// Trim and beacons keep their vertex colors and each lamp gets its own color.
-export function markedBody({ paint, details, headlights, taillights, beaconA, beaconB }, { head, tail }) {
+// 3 and 4 two sets of beacons, which flash in turn, 5 a bus's lit windows and
+// 6 a wheel's rim, which turns). Trim and beacons keep their vertex colors,
+// `shade` tints the paint, and each lamp gets its own color.
+export function markedBody({ paint, shade, details, headlights, taillights, beaconA, beaconB, cabin, rims }, { head, tail }) {
   // (a part may be missing, as on a wagon's roof load)
-  const marked = [[paint, 1, 0], [details, 0, 0], [headlights, 0, 1, head], [taillights, 0, 2, tail], [beaconA, 0, 3], [beaconB, 0, 4]].filter(([geometry]) => geometry).map(([geometry, painted, lamp, color]) => {
+  const marked = [[paint, 1, 0], [shade, 1, 0], [details, 0, 0], [headlights, 0, 1, head], [taillights, 0, 2, tail], [beaconA, 0, 3], [beaconB, 0, 4], [cabin, 0, 5], [rims, 0, RIM_MARK]].filter(([geometry]) => geometry).map(([geometry, painted, lamp, color]) => {
     const count = geometry.attributes.position.count;
     if (!geometry.attributes.color) {
       const tint = new THREE.Color(color ?? '#ffffff'), colors = new Float32Array(count * 3);
@@ -394,6 +430,8 @@ export function markedBody({ paint, details, headlights, taillights, beaconA, be
     const marks = new Float32Array(count * 2);
     for (let i = 0; i < count; i++) { marks[i * 2] = painted; marks[i * 2 + 1] = lamp; }
     geometry.setAttribute('part', new THREE.BufferAttribute(marks, 2));
+    // (only a rim's corners know their axle: see fixedWheel)
+    if (rims && geometry !== rims) geometry.setAttribute('axle', new THREE.BufferAttribute(new Float32Array(count * 3), 3));
     return geometry;
   });
   const body = mergeGeometries(marked);
@@ -402,8 +440,17 @@ export function markedBody({ paint, details, headlights, taillights, beaconA, be
 }
 // Paints only the parts marked as paint, and lights the lamps from glow
 // ({ head, tail } uniforms, shared across the traffic fleet). Beacons glow in
-// their own color by `glow.beacons` ([first set, second set]), dark without it.
-const DARK_BEACONS = { value: new THREE.Vector2() };
+// their own color by `glow.beacons` ([first set, second set]), dark without
+// it. `glow.brake` (0 to 1) brightens the tail lamps, `glow.cabin` lights the
+// bus's windows, and `glow.rolling` turns the rims of a car whose wheels are
+// part of its body: how far it has rolled, and how fast (m, as modeled).
+// Spun quicker than SPIN (radians a second), the spokes run together into one
+// tone: five of them at 60 frames a second seem to stand still or turn
+// backward from about 13 m/s.
+const SPIN = [9, 20];
+const DARK = { value: new THREE.Color(0) }, DARK_BEACONS = { value: new THREE.Vector2() }, UNLIT = { value: 0 }, STILL = { value: new THREE.Vector2() };
+const vector = (...values) => `vec3( ${values.map(value => value.toFixed(4)).join(', ')} )`;
+const BRAKE_GLOW = new THREE.Color('#ff2c14').multiplyScalar(1.15);
 // (snow lies on the traffic's roofs and bonnets)
 const TRAFFIC_SURFACE = { ...PAINT_SURFACE, snow: [.25, .8, .55] };
 // Paint with nothing else to it, as the Formula and the aircraft have
@@ -413,11 +460,23 @@ export function bodyMaterial(color, glow, roughness = .74, surface = PAINT_SURFA
   material.userData.surface = surface;
   material.customProgramCacheKey = () => 'citydriver-car-body';
   material.onBeforeCompile = shader => {
-    shader.uniforms.headGlow = glow.head; shader.uniforms.tailGlow = glow.tail; shader.uniforms.beacons = glow.beacons ?? DARK_BEACONS;
-    shader.vertexShader = `attribute vec2 part;\nvarying vec2 vPart;\n${shader.vertexShader}`.replace('#include <color_vertex>', '#include <color_vertex>\n\tvPart = part;');
-    shader.fragmentShader = `uniform vec3 headGlow;\nuniform vec3 tailGlow;\nuniform vec2 beacons;\nvarying vec2 vPart;\n${shader.fragmentShader}`
-      .replace('#include <color_fragment>', 'diffuseColor.rgb = mix( vec3( 1.0 ), diffuseColor.rgb, vPart.x ) * vColor.rgb;')
-      .replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n\ttotalEmissiveRadiance += vPart.y > 2.5 ? vColor.rgb * ( vPart.y > 3.5 ? beacons.y : beacons.x ) : vPart.y > 1.5 ? tailGlow : vPart.y > .5 ? headGlow : vec3( 0.0 );');
+    shader.uniforms.headGlow = glow.head ?? DARK; shader.uniforms.tailGlow = glow.tail ?? DARK; shader.uniforms.beacons = glow.beacons ?? DARK_BEACONS;
+    shader.uniforms.brakeGlow = glow.brake ?? UNLIT; shader.uniforms.cabinGlow = glow.cabin ?? DARK; shader.uniforms.rolling = glow.rolling ?? STILL;
+    shader.vertexShader = `attribute vec2 part;\nattribute vec3 axle;\nuniform vec2 rolling;\nvarying vec2 vPart;\nvarying vec2 vRim;\n${shader.vertexShader}`
+      .replace('#include <color_vertex>', '#include <color_vertex>\n\tvPart = part; vRim = vec2( 0.0 );')
+      .replace('#include <begin_vertex>', `#include <begin_vertex>
+	if ( part.y > 5.5 ) {
+		float turned = rolling.x / axle.x, c = cos( turned ), s = sin( turned );
+		vec2 arm = transformed.yz - axle.xy;
+		if ( rolling.x > 0.0 ) transformed.yz = axle.xy + vec2( c * arm.x + s * arm.y, c * arm.y - s * arm.x );
+		vRim = vec2( axle.z, smoothstep( ${SPIN.map(v => v.toFixed(1)).join(', ')}, rolling.y / axle.x ) );
+	}`);
+    shader.fragmentShader = `uniform vec3 headGlow;\nuniform vec3 tailGlow;\nuniform vec2 beacons;\nuniform float brakeGlow;\nuniform vec3 cabinGlow;\nvarying vec2 vPart;\nvarying vec2 vRim;\n${shader.fragmentShader}`
+      .replace('#include <color_fragment>', `diffuseColor.rgb = mix( vec3( 1.0 ), diffuseColor.rgb, vPart.x ) * vColor.rgb;
+	if ( vPart.y > 5.5 && vRim.x < 0.8 ) diffuseColor.rgb = mix( diffuseColor.rgb, ${vector(...RIM_BLUR.toArray())}, vRim.y );`)
+      .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
+	totalEmissiveRadiance += vPart.y > 5.5 ? vec3( 0.0 ) : vPart.y > 4.5 ? cabinGlow : vPart.y > 2.5 ? vColor.rgb * ( vPart.y > 3.5 ? beacons.y : beacons.x )
+		: vPart.y > 1.5 ? tailGlow + brakeGlow * ${vector(...BRAKE_GLOW.toArray())} : vPart.y > .5 ? headGlow : vec3( 0.0 );`);
   };
   return material;
 }
@@ -429,36 +488,30 @@ export function lampGlow(color, intensity) {
   lamp.material.emissiveIntensity = intensity;
   return lamp;
 }
-// A wheel in one draw. Tire and hub only differed in color, so they become
-// vertex colors.
-export function wheelGeometry(tire, hub, tireColor, hubColor) {
-  const parts = [[tire, tireColor], [hub, hubColor]].map(([geometry, color]) => {
-    const part = geometry.clone(), tint = new THREE.Color(color), count = part.attributes.position.count;
-    const colors = new Float32Array(count * 3);
-    for (let i = 0; i < count; i++) tint.toArray(colors, i * 3);
-    part.setAttribute('color', new THREE.BufferAttribute(colors, 3));
-    part.deleteAttribute('uv');
-    return part;
-  });
-  const wheel = mergeGeometries(parts);
-  for (const part of parts) part.dispose();
-  return wheel;
-}
+// A driven car's wheels (see drivenWheel) by the body's own shader, for the
+// spokes' blur. (`wet`, so that plainly drawn it is the body's program too:
+// see surfaceKey)
+export const wheelMaterial = rolling => bodyMaterial('#ffffff', { rolling }, .8, { wet: .35, lamps: .62, still: false });
+// Brake lamps coming on at once and going out over a moment: `lamp` a bodyMaterial's brake uniform
+export function easeBrake(lamp, on, dt) { lamp.value += ((on ? 1 : 0) - lamp.value) * Math.min(1, dt * (on ? 16 : 8)); }
 
 // One mesh a car (see markedBody), with each model's geometry shared across the fleet
 const TRAFFIC_LAMPS = { head: '#fff0c3', tail: '#a5382e' }, HEAD_GLOW = new THREE.Color('#ffe3a3'), TAIL_GLOW = new THREE.Color('#e12e18');
+// (a bus lit inside, dimmer than a shop)
+export const CABIN_GLOW = new THREE.Color('#ffd9a0').multiplyScalar(.36);
 export function createTrafficModels() {
-  const glow = { head: { value: new THREE.Color() }, tail: { value: new THREE.Color() } };
+  const glow = { head: { value: new THREE.Color() }, tail: { value: new THREE.Color() }, cabin: { value: new THREE.Color() } };
   const templates = TRAFFIC_MODELS.map(spec => markedBody(vehicleGeometry(spec), TRAFFIC_LAMPS));
   // Shapes kept out of TRAFFIC_MODELS, by name, each made the first time one
   // is: the bus, and any added (see CityTraffic's cabs and truck)
   const named = { bus: { spec: BUS_MODEL, parts: () => busGeometry(BUS_MODEL), template: null } };
   const paints = [];
   const models = {
-    add(spec, parts) { named[spec.name] = { spec, parts, template: null }; },
+    add(spec, parts, more = {}) { named[spec.name] = { spec, parts, more, template: null }; },
     // (`index` a name for one of the named shapes)
     create(index, color) {
-      const shape = named[index], spec = shape ? shape.spec : TRAFFIC_MODELS[index], car = new THREE.Group(), paint = bodyMaterial(color, glow, .76, TRAFFIC_SURFACE);
+      const shape = named[index], spec = shape ? shape.spec : TRAFFIC_MODELS[index], car = new THREE.Group(), brakeLamp = { value: 0, slowing: 0 }, rolling = { value: new THREE.Vector2() };
+      const paint = bodyMaterial(color, { ...glow, ...shape?.more, brake: brakeLamp, rolling }, .76, TRAFFIC_SURFACE);
       paints.push(paint); car.name = `traffic-${spec.name}`;
       const mesh = new THREE.Mesh(shape ? shape.template ??= markedBody(shape.parts(), TRAFFIC_LAMPS) : templates[index], paint);
       mesh.receiveShadow = mesh.castShadow = true; stableShadowDepth(mesh);
@@ -466,10 +519,10 @@ export function createTrafficModels() {
       mesh.scale.setScalar(scaleOf(spec)); mesh.updateMatrix();
       mesh.matrixAutoUpdate = false;
       car.add(mesh);
-      return { car, paint, spec };
+      return { car, paint, spec, brakeLamp, rolling };
     },
     // Lamps from daytime (0) to night (1); a storm runs them part way up.
-    setLights(level) { glow.head.value.copy(HEAD_GLOW).multiplyScalar(.3 + 2 * level); glow.tail.value.copy(TAIL_GLOW).multiplyScalar(.25 + 1.55 * level); },
+    setLights(level) { glow.head.value.copy(HEAD_GLOW).multiplyScalar(.3 + 2 * level); glow.tail.value.copy(TAIL_GLOW).multiplyScalar(.25 + 1.55 * level); glow.cabin.value.copy(CABIN_GLOW).multiplyScalar(level); },
     glow,
     dispose() {
       for (const geometry of templates) geometry.dispose();

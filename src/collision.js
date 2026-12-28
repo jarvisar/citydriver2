@@ -544,9 +544,10 @@ export function shapeSlope(shape, p, out = { x: 0, z: 0 }) {
 // What a car's wheels stand on: for each of `points` ({ x, z }, as the
 // colliders lie), the highest roof, ramp or mound top under it no higher than
 // its `limits`, written into `heights` (-Infinity where there is none) with the
-// solid in `solids`, and with `cars` a curb-parked car's roof too (see
-// parkedRoof). One pass over the colliders for all of them.
-export function surfacesUnder(chunks, points, limits, heights, solids, cars = false) {
+// solid in `solids`. A curb-parked car's roof counts too (see parkedRoof),
+// but not for a car `put` down somewhere, which stands on a ramp or a mound
+// there however high. One pass over the colliders for all of them.
+export function surfacesUnder(chunks, points, limits, heights, solids, put = false) {
   let minX = Infinity, maxX = -Infinity, minZ = Infinity, maxZ = -Infinity;
   for (let i = 0; i < points.length; i++) {
     const p = points[i];
@@ -557,13 +558,13 @@ export function surfacesUnder(chunks, points, limits, heights, solids, cars = fa
     const bounds = chunk?.collisionBounds;
     if (!bounds || maxX < bounds.minX || minX > bounds.maxX || maxZ < bounds.minZ || minZ > bounds.maxZ) continue;
     for (const solid of chunk.features.colliders) {
-      const car = cars && solid.parked?.profile && !solid.woken;
+      const car = !put && solid.parked?.profile && !solid.woken;
       if ((solid.top === undefined && !car) || solid.x - solid.reach > maxX || solid.x + solid.reach < minX || solid.z - solid.reach > maxZ || solid.z + solid.reach < minZ) continue;
       for (let i = 0; i < points.length; i++) {
         const p = points[i];
         if (!insideConvex(p, solid.corners)) continue;
         const top = car ? parkedRoof(solid, p) : roofSurface(solid, p);
-        if (top <= limits[i] && top > heights[i]) { heights[i] = top; solids[i] = solid; }
+        if (top > heights[i] && (top <= limits[i] || (put && solid.shape))) { heights[i] = top; solids[i] = solid; }
       }
     }
   }
@@ -595,13 +596,22 @@ export function roofAt(chunks, p, below) {
 // Whatever the player's machine clears (`passes`: a flying machine over it,
 // a car up on a ramp or in the air over it, someone on foot on a roof) is
 // left alone. Someone on foot is round (`spec.radius`, see Walker).
+// Put out of one wall into another that faces it, a car is wedged (see
+// ActorMotion.wedge) once it is more than WEDGED m into either.
+const WEDGED = .1, PUSHES = new Float64Array(16);
 export function collideScenery(player, chunks, dt, wake = null) {
   const halfWidth = player.spec.width / 2, halfLength = player.spec.length / 2, radius = player.spec.radius, center = Math.floor(player.s / CHUNK_LENGTH);
-  const nearby = player.route.grid ? chunks.values() : [chunks.get(center - 1), chunks.get(center), chunks.get(center + 1)];
+  const nearby = () => player.route.grid ? chunks.values() : [chunks.get(center - 1), chunks.get(center), chunks.get(center + 1)];
   const box = () => ({ x: player.groundedPosition.x, z: player.groundedPosition.z, heading: player.heading, halfWidth, halfLength, radius });
-  sceneryContacts(box, nearby, (contact, solid) => {
+  let pushes = 0, facing = false;
+  sceneryContacts(box, nearby(), (contact, solid) => {
     if (player.passes?.(solid, contact)) return;
     if ((solid.parked || solid.prop) && wake?.(solid, contact)) return;
+    for (let i = 0; i < pushes; i += 2) facing ||= PUSHES[i] * contact.x + PUSHES[i + 1] * contact.z < -.7;
+    if (pushes < PUSHES.length) { PUSHES[pushes++] = contact.x; PUSHES[pushes++] = contact.z; }
     player.resolveSceneryCollision(contact.x, contact.z, contact.depth, dt, contact.point);
   });
+  if (!facing || !player.wedge) return;
+  const deep = () => { let most = 0; sceneryContacts(box, nearby(), (contact, solid) => { if (contact.depth > most && !player.passes?.(solid, contact)) most = contact.depth; }); return most; };
+  if (deep() > WEDGED) player.wedge(deep, WEDGED);
 }

@@ -1,5 +1,5 @@
 const LABELS = { master: 'Master volume', engine: 'Engine', road: 'Tires & wind', ambience: 'Environment', traffic: 'Traffic', cues: 'Game cues' };
-const PRESETS = { balanced: 'Balanced', scenic: 'Scenic', night: 'Night drive' };
+export const PRESETS = { balanced: 'Balanced', scenic: 'Scenic', night: 'Night drive' };
 
 export function setupAudioMixer(audio) {
   const toggle = document.querySelector('#audio-mixer-toggle');
@@ -7,7 +7,7 @@ export function setupAudioMixer(audio) {
   panel.innerHTML = `<div class="audio-presets" role="group" aria-label="Sound presets">${Object.entries(PRESETS).map(([id, label]) => `<button type="button" data-audio-preset="${id}" aria-pressed="false">${label}</button>`).join('')}</div>
     <div class="audio-channels">${Object.entries(LABELS).map(([id, label]) => `<div class="audio-channel"><label for="audio-${id}">${label}</label><output for="audio-${id}" id="audio-${id}-value"></output><input id="audio-${id}" data-audio-channel="${id}" type="range" min="0" max="100" step="1" aria-describedby="audio-mix-help"></div>`).join('')}</div>
     <button type="button" id="audio-night" class="panel-toggle" aria-pressed="false"><span>Soften loud sounds</span><span class="panel-switch" aria-hidden="true"></span></button>
-    <p class="audio-description" id="audio-mix-help">Settings saved. Resume to listen.</p>`;
+    <p class="audio-description" id="audio-mix-help">Saved automatically. Sound plays while driving.</p>`;
   const inputs = [...panel.querySelectorAll('[data-audio-channel]')];
   const presets = [...panel.querySelectorAll('[data-audio-preset]')];
   function refresh() {

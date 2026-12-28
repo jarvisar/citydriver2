@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CASTER_TOP, SHADOW_FADE, fitSunShadow, fitSunShadowAround } from '../src/shadows.js';
+import { CASTER_TOP, SHADOW_FADE, fitSunShadow, fitSunShadowAround, shadowLift } from '../src/shadows.js';
 
 test('sun shadow texels stay anchored to world surfaces through camera motion and rebasing', () => {
   for (const offset of [[-145, 230, 95], [-170, 150, 120], [-170, 190, -80], [-55, 245, 40]]) {
@@ -213,4 +213,17 @@ test('four blended taps weigh the texels exactly as the nine-tap tent did', () =
     const four = (3 - 2 * f) / 4 * blend(cell - 1 + (2 - f) / (3 - 2 * f)) + (1 + 2 * f) / 4 * blend(cell + 1 + f / (1 + 2 * f));
     assert.ok(Math.abs(nine - four) < 1e-12, `at ${t}: ${nine} vs ${four}`);
   }
+});
+
+test('shadows reach further for a lens up in the air, in steps that a climb or a hover does not keep changing', () => {
+  assert.equal(shadowLift(8), 0, 'a chase camera on the street');
+  assert.equal(shadowLift(24), 0);
+  let lift = 0, changes = 0;
+  for (let height = 0; height <= 120; height += .5) { const next = shadowLift(height, lift); if (next !== lift) changes++; lift = next; assert.ok(height < 25 || (lift >= height && lift < height + 25)); }
+  assert.equal(changes, 5, 'to 120 m');
+  // Bobbing about a step
+  for (const height of [99, 101, 99.5, 100.5, 98]) lift = shadowLift(height, lift);
+  assert.equal(lift, 125);
+  assert.equal(shadowLift(100.5, 100), 125); assert.equal(shadowLift(99, 125), 125);
+  assert.equal(shadowLift(3, 50), 0, 'down again');
 });

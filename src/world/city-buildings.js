@@ -7,7 +7,7 @@ import { SIGNS_BY_USE } from './city-signs.js';
 import { grassArea } from './city-grass.js';
 import { placeForLot, placeForBlock } from '../city-exploration.js';
 import { buildLandmarkSteps } from './city-landmarks.js';
-import { pick, integer, edgeLength, cornerAngle, insidePoint, creamTrim, ccw, edgeFacade, bayLayout, windowBays, shownBays, edgeWindows, shopAwning, exitDistance } from './city-building-parts.js';
+import { pick, integer, edgeLength, cornerAngle, insidePoint, creamTrim, ccw, edgeFacade, bayLayout, windowBays, shownBays, edgeWindows, shopAwning, exitDistance, wallTop } from './city-building-parts.js';
 import { lotFloors, lotRelief, settle } from './city-relief.js';
 import { drawTop, planTop, oddOutline, buildTopSteps } from './city-rooftops.js';
 import { inCentre, centrePlan } from './city-towers.js';
@@ -18,7 +18,7 @@ import { simplify } from '../mapgen/simplify.js';
 import { itemFrame } from './city-layout-render.js';
 import { lotWithoutDrive } from './city-yards.js';
 import { buildHedge } from './city-detail-assets.js';
-import { nightLit } from './city-glass.js';
+import { EMPTY, HALL_COOL, HALL_DARK, SHUT, nightLit } from './city-glass.js';
 
 // Buildings follow their lots. A lot is one plot of a block's frontage strip
 // (see mapgen/lots.js) and knows which of its edges face the street, which
@@ -432,6 +432,17 @@ function entrance(b, span, primary, run = null) {
   return span > 9 ? { offset: span * .3 * (b.variation % 2 ? 1 : -1), width: 1.6 } : null;
 }
 
+// Where a deco block's piers and a pavilion's fins stand on a wall that is
+// not a shop's: on the pavement, or one over the door on the door's hood
+// (`hood`: its top, and how far it stands out and reaches either side)
+const PIERED = { deco: .5, pavilion: .95 }, hoodTop = base => base > 4 ? 4.21 : 2.51;
+const overDoor = (pier, door) => door && Math.abs(pier - door.offset) < .9;
+const pierFoot = (b, base, door) => PIERED[b.type] && !door?.shop ? pier => G + (overDoor(pier, door) ? hoodTop(base) : 0) : null;
+function doorHood(b, f, base, door) {
+  const pier = f.foot ? windowBays(b, f).piers.find(offset => overDoor(offset, door)) : undefined;
+  return { top: hoodTop(base), out: pier === undefined ? .4 : PIERED[b.type], half: pier === undefined ? .85 : Math.max(.85, Math.abs(pier - door.offset) + .3) };
+}
+
 // Thin fabric, falling away from the fascia to a short valance. Both sides
 // are faces in the building's existing mesh, a third of the triangles of a
 // pair of boxes per stripe.
@@ -443,7 +454,7 @@ const shopLight = b => b.signs?.vacant || (b.seed >>> 3) % 8 === 0 ? -1 : [0, 0,
 // One business per frontage, with display bays and a single shop door. A
 // broad mixed-use front also has a separate way up to the flats or offices.
 export function shopFront(c, b, facade, base, primary) {
-  const side = b.variation % 2 ? -1 : 1, light = shopLight(b), glazed = light < 0 ? colour => colour : colour => nightLit(colour, light);
+  const side = b.variation % 2 ? -1 : 1, light = shopLight(b), inside = light >= 0 ? light : b.signs?.vacant ? EMPTY : SHUT, glazed = colour => nightLit(colour, inside);
   const lobby = primary && facade.span >= 12 && !['shop', 'warehouse', 'pavilion'].includes(b.type) ? 2.8 : 0;
   if (lobby) {
     const at = side * (facade.span / 2 - lobby / 2);
@@ -564,8 +575,10 @@ export function groundFloor(c, b, f, base, primary, random) {
     const bays = Math.max(1, Math.floor((span - 1.2) / 3.2)), spacing = (span - 1.2) / bays;
     const lobby = primary ? { ...f, clear: [...f.clear, { from: -1.34, to: 1.34, bottom: G - 1, top: G + 2.75 }] } : f;
     // (three lobbies in five are lit after dark)
-    const glazed = (b.seed >>> 5) % 5 < 3 ? colour => nightLit(colour, 1) : colour => colour;
+    const hall = (b.seed >>> 5) % 5 < 3 ? HALL_COOL : HALL_DARK, glazed = colour => nightLit(colour, hall);
     lobby.add(0, G + base / 2 + .1, .1, span - .3, base - .6, .12, glazed('#5e8a9a'), 'glass');
+    // (a transom level with the canopy over the door)
+    lobby.add(0, G + 3.05, .2, span - .3, .14, .12, '#b6c9c8');
     for (let i = 0; i <= bays; i++) lobby.add(-(span - 1.2) / 2 + i * spacing, G + base / 2 + .1, .2, .14, base - .6, .12, '#b6c9c8');
     if (primary) {
       for (const side of [-1, 1]) {
@@ -620,7 +633,8 @@ export function groundFloor(c, b, f, base, primary, random) {
         f.add(doorOffset, G + 3.3, .075, 1.45, 1.35, .11, frame);
         f.add(doorOffset, G + 3.3, .17, 1.15, 1.1, .08, '#435b65', 'glass');
       }
-      f.add(doorOffset, G + (tall ? 4.1 : 2.4), .2, 1.7, .22, .4, creamTrim, 'solid', true);
+      const hood = doorHood(b, f, base, door);
+      f.add(doorOffset, G + hood.top - .11, hood.out / 2, hood.half * 2, .22, hood.out, creamTrim, 'solid', true);
       // (a step up from the garden path, whose top is at G + .09)
       f.add(doorOffset, G + .06, .5, 1.9, .12, 1.1, '#c7bba3', 'solid', true);
     }
@@ -629,7 +643,9 @@ export function groundFloor(c, b, f, base, primary, random) {
     const target = tall && loft ? 6.5 : b.variation === 1 ? 5.6 : 4.8, { spacing } = bayLayout(f, target);
     const width = tall ? Math.min(loft ? Math.min(3.7, spacing - 1) : b.variation === 2 ? 2.25 : 1.65, spacing - .5) : 1.4;
     let offsets = bayLayout(f, target, (tall ? width : 1.4) + .25).windows.map(w => w.offset).filter(offset => !door || Math.abs(offset - doorOffset) >= width / 2 + 1.3);
-    if (!offsets.length && !f.run) offsets = [-span * .3, span * .3].filter(offset => !door || Math.abs(offset - doorOffset) > 1.9);
+    // (and there between the door and the piers, where those stand on the ground)
+    const beside = f.foot && door ? span / 2 - 2.05 : Infinity;
+    if (!offsets.length && !f.run) offsets = beside < Infinity ? (beside > 1.75 ? [-1, 1].map(side => side * (.95 + beside / 2)) : []) : [-span * .3, span * .3].filter(offset => !door || Math.abs(offset - doorOffset) > 1.9);
     // (as on the floors above: a short wall and each wall of a curved front
     // too, where the ground floor used to stand blank under windowed floors)
     if (span >= 3.2 || f.run) for (const offset of offsets) {
@@ -639,7 +655,7 @@ export function groundFloor(c, b, f, base, primary, random) {
         f.add(offset, G + 2, .17, 1.4, 1.8, .08, '#435b65', 'glass');
         continue;
       }
-      const w = Math.min(width, f.run ? span - .35 : span * .3), y = G + 2.5, h = 3.2;
+      const w = Math.min(width, f.run ? span - .35 : span * .3, beside - .5), y = G + 2.5, h = 3.2;
       if (w < .6) continue;
       f.add(offset, y, .075, w + .25, h + .25, .11, frame);
       f.add(offset, y, .17, w, h, .08, '#435b65', 'glass');
@@ -774,7 +790,7 @@ const topOf = b => b.kind === 'landmark' ? VENUE_WALLS[b.place.type] ?? Infinity
 // a panel of flat paint, or a mural of low-poly triangles in one palette's
 // shades. Which walls, and what, by a hash of the building, never a stream.
 // Only on the band of wall between the top of the neighbor's roof and the
-// cornice, and only close to: the signs are not drawn far off either.
+// cornice. Far off it is one panel in its mean color.
 const MURALS = [['#f3c47a', '#e0735b', '#6d4d86'], ['#a6dcd6', '#5fa0bf', '#355d8c'], ['#c3d98a', '#6fa25c', '#33614c'], ['#f6cbd8', '#c98ec7', '#6f69ad'], ['#f1e2a6', '#e39c4b', '#a8483f']];
 const AD_PAINT = ['#e9e0c9', '#d8e0dc', '#e8d3c2', '#2f3f4a'];
 const AD_SIGNS = [...new Set([...SIGNS_BY_USE.shop, ...SIGNS_BY_USE.works])].filter(sign => sign.aspect > 1.3 && sign.aspect < 6 && !sign.letters);
@@ -804,7 +820,8 @@ function lotLineWindows(c, b, ring, i, top) {
   const f = edgeFacade(c, ring[i], ring[(i + 1) % ring.length]), count = Math.max(1, Math.round(f.span / 6.5));
   for (let k = 0; k < count; k++) for (let y = baseHeight(b) + 2.35; y + .8 < band.ceiling + .5; y += 3.6) if (y - .85 > band.bottom) {
     const offset = ((k + .5) / count - .5) * f.span;
-    f.add(offset, G + y, .05, 1.4, 1.7, 0, '#d9ccb0', 'inlay'); f.add(offset, G + y, .08, 1.14, 1.44, 0, '#33474f', 'inlay');
+    const kind = c.distant ? 'trim' : 'inlay';
+    f.add(offset, G + y, .05, 1.4, 1.7, 0, '#d9ccb0', kind); f.add(offset, G + y, .08, 1.14, 1.44, 0, '#33474f', kind);
   }
 }
 function paintWall(c, b, ring, i, top) {
@@ -816,6 +833,7 @@ function paintWall(c, b, ring, i, top) {
     const sign = AD_SIGNS[Math.floor(randomAt(b.seed >>> 4, 7461 + i, CITY.seed) * AD_SIGNS.length)];
     const h = Math.min(room - 1, 5.5, (wide - .9) / sign.aspect), w = h * sign.aspect;
     if (h < 1.5 || w < 4) return;
+    if (c.distant) { f.add(0, G + mid, .06, w + .9, h + .9, 0, sign.mean, 'inlay'); c.farSign(f, f.position(0, G + mid, .075), w, h, sign.mean); return; }
     f.add(0, G + mid, .03, w + .9, h + .9, .06, AD_PAINT[Math.floor(pick * 40) % AD_PAINT.length]);
     const p = f.position(0, G + mid, .075);
     c.signFace('shop-signs', sign, p[0], p[1], -p[2], f.yaw, w, h, null);
@@ -825,6 +843,7 @@ function paintWall(c, b, ring, i, top) {
   // colored along a slant from one end of the palette to the other, in a frame
   const w = Math.min(wide, room * 2.4), h = Math.min(room - .4, w * .9), columns = Math.max(3, Math.round(w / 1.6)), rows = Math.max(2, Math.round(h / 1.6));
   const palette = MURALS[Math.floor(randomAt(b.seed >>> 4, 7462 + i, CITY.seed) * MURALS.length)].map(colour => new THREE.Color(colour));
+  if (c.distant) { f.add(0, G + mid, .06, w, h, 0, palette[0].lerp(palette[2], .5).lerp(palette[1], .5), 'inlay'); return; }
   const slant = randomAt(b.seed >>> 4, 7463 + i, CITY.seed) * Math.PI, sx = Math.cos(slant), sy = Math.sin(slant), jitter = (k, salt) => randomAt(b.seed >>> 4, 7470 + k * 7 + salt + i * 1013, CITY.seed) - .5;
   const corner = (col, row) => {
     const inner = col > 0 && col < columns && row > 0 && row < rows, k = col * (rows + 1) + row;
@@ -970,7 +989,7 @@ function* buildBuildingSteps(c, b) {
     const lot = b.lotLocal.map(p => [p.x, p.y]);
     grassArea(c, lot, LAWN, G + .05);
     // A tree or two in the garden, each no bigger than its room from the house.
-    // The skyline plants none but makes the same draws, so the windows match.
+    // (at every distance: a garden's trees came up all at once as its block was furnished)
     const walls = [...ring, ring[0]], edge = [...b.lotLocal, b.lotLocal[0]], trees = [];
     const wanted = Math.min(2, 1 + Math.floor((calcPolygonArea(b.lotLocal) - b.area) / 320));
     for (let i = 0; i < 24 && trees.length < wanted; i++) {
@@ -980,7 +999,7 @@ function* buildBuildingSteps(c, b) {
       const room = Math.min(distanceToPolyline(p, walls), distanceToPolyline(p, edge) + .2);
       if (room < 2.2) continue;
       const size = Math.min(5 + random() * 3, treeRoom(room));
-      if (!c.distant) c.tree(p.x, p.y, size);
+      c.tree(p.x, p.y, size);
       trees.push(p);
     }
   }
@@ -988,7 +1007,7 @@ function* buildBuildingSteps(c, b) {
   // (stone under shops, and under flats a darker course of the building's own walls)
   const baseColour = b.type === 'office' ? '#839b9e' : b.type === 'warehouse' ? '#8e8a7d' : b.shopfront || COMMERCIAL.has(b.type) ? '#a4a69b' : `#${new THREE.Color(b.wall).lerp(BASE_STONE, .45).getHexString()}`;
   const court = b.court, courts = court.length ? [court] : [];
-  bodies.prism(ring, G, lowerTop, b.wall);
+  bodies.prism(ring, G, wallTop(c, lowerTop), b.wall);
   // (a house stands on a low stone plinth, a string course over its ground floor.
   // Far off their tops are left out: all but a hand's breadth is inside the walls)
   const plinth = offsetPolygon(ring, .08), courtPlinth = court.length ? offsetPolygon(court, -.08) : [], plinthTop = b.domestic ? .7 : base;
@@ -999,15 +1018,15 @@ function* buildBuildingSteps(c, b) {
     if (courtPlinth.length >= 3) bodies.wall(ccw(courtPlinth), G + base, G, baseColour, true);
     const floor = court.map(p => [p.x, p.y]);
     c.polygon(floor, G + .05, .06, LAWN); grassArea(c, floor, LAWN, G + .08);
-    // (the same draws in the skyline, as for the garden's trees)
     const garden = offsetPolygon(court, -3);
-    for (let i = 0, placed = 0; i < 12 && placed < 2; i++) { const p = insidePoint(garden, random); if (p) { const size = 5 + random() * 3; if (!c.distant) c.tree(p.x, p.y, size); placed++; } }
+    for (let i = 0, placed = 0; i < 12 && placed < 2; i++) { const p = insidePoint(garden, random); if (p) { c.tree(p.x, p.y, 5 + random() * 3); placed++; } }
     let longest = 0;
     for (let i = 1; i < court.length; i++) if (edgeLength(court, i) > edgeLength(court, longest)) longest = i;
     for (let i = 0; i < court.length; i++) {
       const f = edgeFacade(c, court[(i + 1) % court.length], court[i]);
       f.street = true;
       if (f.span < 2.5) continue;
+      f.foot = pierFoot(b, base, entrance({ ...b, shopfront: false }, f.span, i === longest));
       groundFloor(c, { ...b, shopfront: false }, f, base, i === longest, random);
       edgeWindows(c, b, f, G + base, lower, random);
       yield;
@@ -1045,6 +1064,7 @@ function* buildBuildingSteps(c, b) {
     f.joins = joins[i];
     f.shopSign = i === secondary;
     if (f.span < 2.5 && !run) continue;
+    f.foot = pierFoot(b, base, f.street ? entrance(b, f.span, i === primary, run) : null);
     if (f.street) groundFloor(c, b, f, base, i === primary, random);
     else if (b.windows[i] && (b.type === 'office' || b.type === 'atrium')) groundFloor(c, { ...b, shopfront: false }, f, base, false, random);
     if (i === primary && b.signs?.upstairs && b.windows[i]) upstairsSign(c, f, b.signs.upstairs, windowBays(b, f), b.variation % 2 ? -1 : 1, G + base, lowerTop);
@@ -1063,7 +1083,7 @@ function* buildBuildingSteps(c, b) {
   }
   if (b.lawn && !c.distant) frontGarden(c, b, ring, primary, random, runs);
   // (a party wall standing clear of the house next door: see paintWall)
-  if (!c.distant && b.lot?.index !== undefined) for (let i = 0; i < n; i++) if (!b.street[i] && !b.windows[i] && !b.gaps[i]) paintWall(c, b, ring, i, lowerTop - G);
+  if (b.lot?.index !== undefined) for (let i = 0; i < n; i++) if (!b.street[i] && !b.windows[i] && !b.gaps[i]) paintWall(c, b, ring, i, lowerTop - G);
   yield;
   yield* buildTopSteps(c, b, { ring, lowerTop, height, primary, solids, courts, random, runs });
 }
@@ -1082,7 +1102,6 @@ export function buildGarden(c, lot) {
   const turf = (lawn ?? polygon).map(p => [p.x, p.y]);
   c.polygon(turf, G + .05, .06, LAWN);
   grassArea(c, turf, LAWN, G + .08);
-  if (c.distant) return;
   const bed = lawn ?? polygon, edge = [...bed, bed[0]], count = Math.max(1, Math.min(5, Math.floor(calcPolygonArea(bed) / 150))), trees = [];
   for (let i = 0; i < 30 && trees.length < count; i++) {
     const p = insidePoint(bed, random);

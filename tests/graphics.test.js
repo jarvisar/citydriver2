@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { DEDICATED_HIGH_SHADOWS, Graphics, lateLimit, HEADSET_LADDERS, HEADSET_RATE, HEADSET_SHADOWS, HEADSET_VIEW, MOBILE_CHUNKS, MOBILE_VIEW, QUALITY_LEVELS, VIEW_DISTANCES, dedicatedGpu, detectLevel, gpuName, headsetBrowser, levelIndex, renderScale } from '../src/graphics.js';
+import { DEDICATED_HIGH_SHADOWS, DEDICATED_PIXELS, Graphics, LADDERS, PIXEL_BUDGETS, drawingPixelRatio, strongGpu, lateLimit, HEADSET_LADDERS, HEADSET_RATE, HEADSET_SHADOWS, HEADSET_VIEW, MOBILE_CHUNKS, MOBILE_VIEW, QUALITY_LEVELS, VIEW_DISTANCES, dedicatedGpu, detectLevel, gpuName, headsetBrowser, levelIndex, renderScale } from '../src/graphics.js';
 
 function memoryStorage(initial = {}) {
   const map = new Map(Object.entries(initial));
@@ -45,16 +45,16 @@ test('quality levels get cheaper in every dimension, from high down to basic', (
     assert.ok(level.shadowMap <= previous.shadowMap, `${level.id} shadow map`);
     assert.ok(level.shadowDistance < previous.shadowDistance, `${level.id} shadow reach`);
     assert.ok(Number(level.shadowDetail) <= Number(previous.shadowDetail), `${level.id} shadow casters`);
-    assert.ok(level.chunks.behind <= previous.chunks.behind, `${level.id} chunks behind`);
-    assert.ok(level.chunks.ahead <= previous.chunks.ahead, `${level.id} chunks ahead`);
+    assert.ok(level.chunks <= previous.chunks, `${level.id} chunks`);
     assert.ok(level.skyline <= previous.skyline && level.skyline >= 1, `${level.id} skyline ring`);
     assert.ok(level.view < previous.view, `${level.id} view distance`);
     assert.ok(Number(level.antialias) <= Number(previous.antialias), `${level.id} antialiasing`);
     assert.ok(AO_COST[level.aoQuality] <= AO_COST[previous.aoQuality], `${level.id} AO budget`);
+    assert.ok(level.effects <= previous.effects, `${level.id} effects`);
   }
   // The top level must draw everything, at the density the display asks for.
-  assert.deepEqual({ ...QUALITY_LEVELS[0], id: undefined, label: undefined, summary: undefined },
-    { id: undefined, label: undefined, summary: undefined, density: 1, shadowMap: 2048, shadowDistance: 100, shadowDetail: true, chunks: { behind: 2, ahead: 4 }, skyline: 2, view: 6000, antialias: true, aoQuality: 'high' });
+  assert.deepEqual({ ...QUALITY_LEVELS[0], id: undefined, label: undefined },
+    { id: undefined, label: undefined, density: 1, shadowMap: 2048, shadowDistance: 100, shadowDetail: true, chunks: 2, skyline: 2, view: 6000, antialias: true, aoQuality: 'high', effects: 1 });
   // (the whole city: the island is 3.6 km from corner to corner)
   assert.ok(QUALITY_LEVELS[0].view === VIEW_DISTANCES.at(-1) && QUALITY_LEVELS[0].view > 3600);
 });
@@ -62,9 +62,10 @@ test('quality levels get cheaper in every dimension, from high down to basic', (
 test('a phone furnishes one cell of blocks below High, and a computer what its level says', () => {
   for (const level of QUALITY_LEVELS) {
     const desktop = graphicsAt(levelIndex(level.id), { mobile: false }), phone = graphicsAt(levelIndex(level.id), { mobile: true });
+    phone.setMode(level.id);
     assert.deepEqual(desktop.settings.chunks, level.chunks);
     assert.deepEqual(phone.settings.chunks, level.id === 'high' ? level.chunks : MOBILE_CHUNKS);
-    assert.ok(phone.settings.chunks.ahead <= desktop.settings.chunks.ahead);
+    assert.ok(phone.settings.chunks <= desktop.settings.chunks);
     assert.equal(phone.settings.skyline, level.skyline);
   }
   // (a standalone headset's ladder stops at Balanced: one cell of furnished blocks for both eyes)
@@ -154,7 +155,11 @@ test('detection tiers pointer devices on what they are, and touch devices cautio
   assert.equal(detectLevel({ mobile: false, gpu: 'AMD Radeon RX 7800 XT', cores: 12, memory: 8, pixels: 2e6 }), 0);
   // A laptop's integrated chip does not, and neither does a thin machine.
   assert.equal(detectLevel({ mobile: false, gpu: 'Intel(R) UHD Graphics 620', cores: 8, memory: 8, pixels: 2e6 }), levelIndex('balanced'));
-  assert.equal(detectLevel({ mobile: false, gpu: 'NVIDIA GeForce RTX 4070', cores: 16, memory: 8, pixels: 8.3e6 }), levelIndex('balanced'), 'a 4K panel is four 1080p frames');
+  // A 4K panel is four 1080p frames: nothing to a strong card, and a step down for the rest.
+  assert.equal(detectLevel({ mobile: false, gpu: 'NVIDIA GeForce RTX 4080 SUPER', cores: 16, memory: 8, pixels: 8.3e6 }), 0);
+  assert.equal(detectLevel({ mobile: false, gpu: 'NVIDIA GeForce GTX 1060 6GB', cores: 16, memory: 8, pixels: 8.3e6 }), levelIndex('balanced'));
+  for (const name of ['NVIDIA GeForce RTX 3060', 'AMD Radeon RX 7800 XT', 'AMD Radeon RX 9070', 'Apple M4 Max']) assert.equal(strongGpu(name), true, name);
+  for (const name of ['NVIDIA GeForce GTX 1660 SUPER', 'AMD Radeon RX 580', 'AMD Radeon RX 6400', 'Apple M4 Pro', 'Apple GPU', '']) assert.equal(strongGpu(name), false, name);
   assert.equal(detectLevel({ mobile: false, gpu: 'Intel(R) HD Graphics 4000', cores: 2, memory: 4, pixels: 1e6 }), levelIndex('basic'));
   // Drawing on the processor needs the cheapest picture there is.
   assert.equal(detectLevel({ mobile: false, gpu: 'ANGLE (Google, SwiftShader Device)', cores: 16, memory: 8, pixels: 1e6 }), levelIndex('basic'));
@@ -201,42 +206,82 @@ test('a slow device steps down one level at a time and never climbs back', () =>
   assert.equal(graphics.levelId, 'basic');
 });
 
-test('a cautious start climbs while the device keeps up, one level at a time', () => {
-  const graphics = graphicsAt(levelIndex('basic'));
-  const display = new Device(graphics, 60).run(60);
-  assert.deepEqual(display.levels, ['smooth', 'balanced', 'high']);
-  assert.equal(graphics.levelId, 'high');
-  assert.equal(display.changes, 3, 'it stops at the top');
+test('Auto starts at what the machine is rated for and never climbs while driving', () => {
+  // Frames held at the display's rate say nothing about room to spare
+  for (const mobile of [false, true]) for (const id of ['balanced', 'smooth', 'basic']) {
+    const graphics = graphicsAt(levelIndex(id), { mobile });
+    assert.equal(new Device(graphics, 60).run(300).changes, 0);
+    assert.equal(graphics.levelId, id);
+    assert.equal(graphics.rest(1e9), false, 'nor behind a menu, above what it is rated for');
+  }
+  // A phone is never given High. It can be chosen.
+  const phone = graphicsAt(levelIndex('high'), { mobile: true });
+  assert.equal(phone.levelId, 'balanced');
+  phone.setMode('high');
+  assert.equal(phone.levelId, 'high');
 });
 
-test('a climb that turns out to be too much settles one level below it, for good', () => {
-  const graphics = graphicsAt(levelIndex('smooth'));
-  // This device runs the cheaper levels comfortably but cannot hold the two
-  // heaviest ones, so the upward probe has to be given back.
-  const device = new Device(graphics, [25, 41, 61, 61]).run(200);
-  assert.equal(graphics.levelId, 'smooth');
-  assert.deepEqual(device.steps, ['balanced-ao', 'smooth-ao'], 'one probe up, then the level back');
-  device.run(400);
-  assert.equal(graphics.levelId, 'smooth', 'no flicker between two levels');
-  assert.equal(device.changes, 2);
+test('a phone gives up resolution first, then the level', () => {
+  const graphics = graphicsAt(levelIndex('balanced'), { mobile: true }), seen = [];
+  graphics.onChange((settings, reason) => seen.push(`${settings.id} ${settings.scale} ${reason}`));
+  // Too many pixels: four fifths of them on each side is enough
+  const time = () => graphics.settings.scale < 1 ? 60 : 48;
+  const phone = new Device(graphics); Object.defineProperty(phone, 'hz', { get: time });
+  phone.run(600);
+  assert.deepEqual(seen, ['balanced 0.8 resolution']);
+  // One short of draw calls instead goes on to the level
+  const slow = graphicsAt(levelIndex('balanced'), { mobile: true });
+  assert.deepEqual(new Device(slow, [30, 40, 60, 60]).run(120).levels, ['balanced', 'smooth']);
 });
 
-test('a new route may reclaim one level, but not the whole ladder at once', () => {
-  const graphics = graphicsAt(levelIndex('high'));
-  const heavy = new Device(graphics, [22, 31, 43, 61]).run(60);
-  assert.equal(graphics.levelId, 'basic');
-  // A lighter route runs everything comfortably, but only one level comes back
-  // per route change, so hopping between routes cannot flap the whole ladder.
-  const light = new Device(graphics, 61);
-  light.time = heavy.time;
-  graphics.relax();
-  light.run(200);
-  assert.equal(graphics.levelId, 'smooth');
-  graphics.relax();
-  light.run(200);
+test('resolution given up for a fast display is not tried again at every pause', () => {
+  const graphics = graphicsAt(levelIndex('balanced'), { mobile: true });
+  let time = 0, late = 0;
+  const drive = () => { let slow = 0; for (const end = time + 25000; time < end;) {
+    graphics.pace(90);
+    const fps = Math.min(90 / graphics.every, graphics.settings.scale < 1 ? 89 : 52);
+    late = (late + 1) % 5; time += 1000 / fps; graphics.sample(time, true, fps < 60 && late < 2, 4);
+    if (graphics.settings.scale === 1) slow++;
+  } graphics.sample(time, false); return slow; };
+  assert.ok(drive() > 100); assert.equal(graphics.settings.scale, .8); assert.equal(graphics.misses, 1);
+  for (let i = 0; i < 3; i++) { assert.equal(graphics.rest(time), false); time += 3000; assert.equal(drive(), 0); }
+  assert.equal(graphics.rest(time + 121e3), true, 'but it is in time');
+});
+
+test('a rung given up is tried again behind a menu, less often each time it fails', () => {
+  const storage = memoryStorage(), graphics = graphicsAt(levelIndex('high'), { storage, mobile: false });
+  const device = new Device(graphics, [40, 61, 61, 61]).run(30);
   assert.equal(graphics.levelId, 'balanced');
-  light.run(400);
-  assert.equal(graphics.levelId, 'balanced', 'no further climb without another route change');
+  assert.equal(graphics.rest(device.time), false, 'not straight away');
+  device.run(300);
+  assert.equal(graphics.levelId, 'balanced', 'nor while driving, however long');
+  assert.equal(graphics.rest(device.time), true);
+  assert.equal(graphics.levelId, 'high');
+  // Still too much: back down, and the next try is twice as far off
+  device.run(20);
+  assert.equal(graphics.levelId, 'balanced');
+  const failed = device.time;
+  assert.equal(graphics.rest(failed + 200e3), false);
+  assert.equal(graphics.rest(failed + 245e3), true);
+  // This time what slowed it has gone. It holds, and is forgiven.
+  device.time = failed + 245e3; device.rates = 61; device.run(400);
+  assert.equal(graphics.levelId, 'high');
+  assert.ok(graphics.misses < 2 && stored(storage).misses === graphics.misses);
+});
+
+test('one slow spell does not hold a machine down on the next visit, and a rung that keeps failing does', () => {
+  const storage = memoryStorage(), visit = () => graphicsAt(levelIndex('high'), { storage, mobile: false });
+  new Device(visit(), [40, 61, 61, 61]).run(60);
+  assert.equal(stored(storage).misses, 1);
+  const second = visit();
+  assert.equal(second.levelId, 'high', 'another program was busy, perhaps');
+  new Device(second, [40, 61, 61, 61]).run(60);
+  const third = visit();
+  assert.equal(third.levelId, 'balanced', 'twice running: start where it ended');
+  assert.equal(new Device(third, [40, 61, 61, 61]).run(120).changes, 0, 'with no slow start to sit through');
+  // and Auto chosen again starts afresh
+  third.setMode('auto');
+  assert.equal(third.levelId, 'high'); assert.equal(stored(storage).misses, 0);
 });
 
 test('a capped display gets its quality back instead of being stripped for nothing', () => {
@@ -278,26 +323,14 @@ test('a chosen level is pinned, adapts to nothing, and is remembered', () => {
   assert.equal(graphics.levelId, 'high');
   new Device(graphics, 8).run(120);
   assert.equal(graphics.levelId, 'high', 'a pinned level stays pinned');
-  assert.deepEqual(stored(storage), { mode: 'high', level: 'high', density: null, ambientOcclusion: null, aoDropped: false, frameCap: null, headsetRate: null, viewDistance: null });
+  assert.deepEqual(stored(storage), { mode: 'high', rung: 0, misses: 0, density: null, ambientOcclusion: null, effects: null, frameCap: null, headsetRate: null, viewDistance: null });
 
   const next = new Graphics({ storage, detect: () => levelIndex('basic') });
   assert.equal(next.mode, 'high');
   assert.equal(next.levelId, 'high');
   next.setMode('auto');
   assert.equal(next.auto, true);
-  assert.equal(next.levelId, 'high', 'returning to auto continues from where it is');
-});
-
-test('auto remembers the level it settled on so the next visit starts there', () => {
-  const storage = memoryStorage();
-  const graphics = new Graphics({ storage, detect: () => levelIndex('high') });
-  new Device(graphics, [22, 31, 43, 61]).run(60);
-  assert.equal(graphics.levelId, 'basic');
-  assert.deepEqual(stored(storage), { mode: 'auto', level: 'basic', density: null, ambientOcclusion: null, aoDropped: false, frameCap: null, headsetRate: null, viewDistance: null }, 'no AO choice is saved as none');
-  const next = new Graphics({ storage, detect: () => levelIndex('high') });
-  assert.equal(next.auto, true);
-  assert.equal(next.levelId, 'basic');
-  assert.equal(next.settings.ambientOcclusion, false, 'and it is still off on the next visit');
+  assert.equal(next.levelId, 'basic', 'and Auto is what the machine is rated for');
 });
 
 test('the card is named the way each browser allows', () => {
@@ -332,11 +365,11 @@ test('only a graphics card of its own counts as dedicated', () => {
   }
 });
 
-test('AO is on by default only on a dedicated card in a machine that starts at Balanced or better', () => {
+test('AO is on by default only on a dedicated card in a machine that starts at High', () => {
   assert.equal(graphicsAt(0).ambientOcclusion, false, 'off until the card drawing the game is known');
   assert.equal(capableAt(0).ambientOcclusion, true);
-  assert.equal(capableAt(levelIndex('balanced')).settings.ambientOcclusion, true, 'a 4K panel on a discrete card');
-  assert.equal(capableAt(levelIndex('smooth')).ambientOcclusion, false, 'a discrete card in a thin machine');
+  assert.equal(capableAt(levelIndex('balanced')).settings.ambientOcclusion, false, 'a card in a machine with little else');
+  assert.equal(capableAt(levelIndex('smooth')).ambientOcclusion, false);
   assert.equal(capableAt(levelIndex('basic')).ambientOcclusion, false);
   for (const name of ['Apple GPU', 'Adreno (TM) 740', 'ANGLE (Intel, Intel(R) Iris(R) Xe Graphics (0x00009A49) Direct3D11 vs_5_0 ps_5_0, D3D11)', 'WebKit WebGL', '']) {
     const graphics = graphicsAt(0);
@@ -393,7 +426,7 @@ test('custom density is remembered, survives Auto adjustments, and resets with p
   }
   next.setDensity(1);
   next.setMode('auto');
-  assert.equal(next.settings.density, .5, 'Auto restores the current level default');
+  assert.equal(next.settings.density, 1, 'Auto starts afresh');
 });
 
 test('density validates saved values and clamps user choices to the slider limits', () => {
@@ -426,7 +459,6 @@ test('?ao=0 starts every level without soft shading, and can still be switched b
   new Device(capable, 30).run(60);
   assert.equal(capable.ambientOcclusion, false);
   assert.equal(stored(fresh).ambientOcclusion, null);
-  assert.equal(stored(fresh).aoDropped, false, 'off by the URL, so never dropped');
   assert.equal(capableAt(0, { storage: fresh }).ambientOcclusion, true);
 });
 
@@ -444,9 +476,8 @@ test('soft shading that fails to load is off for the visit, and the choice is ke
   // On by default, a failure is not the default proving too slow
   const fresh = memoryStorage(), capable = capableAt(0, { storage: fresh });
   assert.equal(capable.failAmbientOcclusion(), true);
-  assert.equal(capable.ambientOcclusion, false); assert.equal(capable.aoByDefault, false);
+  assert.equal(capable.ambientOcclusion, false);
   new Device(capable, 30).run(60);
-  assert.equal(stored(fresh).aoDropped, false);
   assert.equal(capableAt(0, { storage: fresh }).ambientOcclusion, true);
 });
 
@@ -472,14 +503,13 @@ test('a stored level that no longer exists falls back to detection', () => {
   assert.equal(graphics.levelId, 'smooth');
 });
 
-test('Auto adjustments and route changes never change the AO choice', () => {
+test('Auto adjustments never change the AO choice', () => {
   for (const enabled of [false, true]) {
     const graphics = graphicsAt(0, { ambientOcclusion: enabled });
     const device = new Device(graphics, [22, 31, 43, 61]).run(60);
     assert.equal(graphics.levelId, 'basic');
     assert.equal(graphics.ambientOcclusion, enabled);
-    graphics.relax();
-    device.rates = 61; device.run(90);
+    device.rates = 61; device.run(300); graphics.rest(device.time);
     assert.equal(graphics.levelId, 'smooth');
     assert.equal(graphics.ambientOcclusion, enabled);
     graphics.setMode('high'); graphics.setMode('auto');
@@ -505,53 +535,57 @@ test('legacy preset and adaptive AO defaults are no choice, and an opt-in era fa
   assert.equal(graphicsAt(0, { storage }).ambientOcclusion, true, 'explicit opt-in is preserved');
 });
 
-test('AO on by default is the first thing given up for frame rate, and stays given up', () => {
-  const storage = memoryStorage();
-  const graphics = capableAt(0, { storage });
-  // AO is what this device cannot afford: without it, High holds the display's rate.
-  const device = new Device(graphics, 61, 40).run(120);
-  assert.deepEqual(device.steps, ['high-ao'], 'the level is kept');
-  assert.equal(graphics.settings.ambientOcclusion, false);
-  assert.deepEqual(stored(storage), { mode: 'auto', level: 'high', density: null, ambientOcclusion: null, aoDropped: true, frameCap: null, headsetRate: null, viewDistance: null },
-    'remembered as the default giving way, not as a choice');
-  const next = capableAt(0, { storage });
-  assert.equal(next.ambientOcclusion, false, 'the next visit starts without it');
-  new Device(next, 61, 40).run(120);
-  assert.equal(next.levelId, 'high');
-  // The player can still have it, and then keeps it however slow it is.
-  assert.equal(next.toggleAmbientOcclusion(), true);
-  const chosen = new Device(next, 61, 40).run(120);
-  assert.equal(next.ambientOcclusion, true);
-  assert.equal(chosen.steps[0], 'balanced+ao', 'levels give way instead');
-  assert.equal(capableAt(0, { storage }).ambientOcclusion, true);
+test('a graphics card starts with the best picture there is, and gives up resolution, then AO, then the level', () => {
+  const best = capableAt(0, { mobile: false }).settings;
+  assert.deepEqual([best.id, best.scale, best.ambientOcclusion, best.shadowMap, best.viewDistance], ['high', 1, true, 4096, 6000]);
+  // Every pixel of a 4K display at 150%, where other machines keep to High's budget
+  assert.equal(drawingPixelRatio(best, 1.5, 2560, 1440), 1.5);
+  assert.equal(DEDICATED_PIXELS, 3840 * 2160);
+  const plain = drawingPixelRatio(graphicsAt(0, { mobile: false }).settings, 1.5, 2560, 1440);
+  assert.ok(Math.abs(plain * plain * 2560 * 1440 - PIXEL_BUDGETS.high.pixels) < 1);
+  const steps = [], graphics = capableAt(0, { mobile: false });
+  graphics.onChange((settings, reason) => steps.push(`${settings.id} ${settings.scale}${settings.ambientOcclusion ? ' ao' : ''} ${reason}`));
+  // Each step buys something, and none enough
+  const device = new Device(graphics); Object.defineProperty(device, 'hz', { get: () => 20 + graphics.rung * 6 });
+  device.run(120);
+  assert.deepEqual(steps, ['high 0.75 ao resolution', 'high 0.75 auto', 'balanced 1 auto', 'smooth 1 auto', 'basic 1 auto']);
+  // AO the player chose is kept however slow it is, and the effects go in its place
+  const chosen = capableAt(0, { mobile: false }); chosen.toggleAmbientOcclusion(); chosen.toggleAmbientOcclusion();
+  const kept = new Device(chosen, [30, 45, 61, 61]).run(120);
+  assert.deepEqual(kept.steps, ['high+ao', 'high+ao', 'balanced+ao', 'smooth+ao'], 'resolution, effects, then levels');
+  // and a density they chose is theirs too: resolution is not taken from it
+  const dense = capableAt(0, { mobile: false }); dense.setDensity(1);
+  assert.equal(new Device(dense, [40, 61, 61, 61], [30, 61, 61, 61]).run(60).steps[0], 'high-ao');
 });
 
-test('a single hitch does not cost AO, and levels go only once it has gone', () => {
+test('a card that misses its refreshes gives up resolution before half its frames', () => {
+  const run = (late, seconds = 60) => { const graphics = capableAt(0, { mobile: false }); const screen = new Screen(graphics, 240, every => late(every, graphics), () => 1.5).run(seconds); return { graphics, screen }; };
+  // Short of pixels: at three quarters of the resolution it makes 240
+  const pixels = run((every, graphics) => every === 1 && graphics.settings.scale === 1 ? 1 : 0);
+  assert.deepEqual(pixels.screen.rates, [240]);
+  assert.equal(pixels.graphics.settings.scale, .75);
+  // Short of processor: resolution buys nothing and comes back, and the rate is halved as before
+  const busy = run(every => every === 1 ? 1 : 0, 14);
+  assert.deepEqual(busy.screen.rates, [240, 120]);
+  assert.equal(busy.graphics.settings.scale, 1);
+});
+
+test('a single hitch costs nothing', () => {
   const graphics = capableAt(0);
   const display = new Device(graphics, 60).run(40).run(.3, { hz: 12 }).run(40);
   assert.equal(display.changes, 0);
   assert.equal(graphics.settings.ambientOcclusion, true);
-  // Dropping AO helps, but not enough: then the levels step down as before.
-  const phone = new Device(capableAt(0), [30, 61, 61, 61], [20, 45, 61, 61]).run(120);
-  assert.deepEqual(phone.steps, ['high-ao', 'balanced-ao']);
 });
 
-test('AO dropped on a capped display comes back with the level, once dropping bought nothing', () => {
+test('a card on a capped display gets everything back once its rungs bought nothing', () => {
   const graphics = capableAt(0);
   const display = new Device(graphics, 30).run(90);
-  assert.deepEqual(display.steps, ['high-ao', 'balanced-ao', 'high+ao']);
+  assert.deepEqual(display.steps, ['high+ao', 'high-ao', 'balanced-ao', 'high+ao']);
+  assert.equal(graphics.settings.scale, 1);
   assert.ok(graphics.target <= 31 && graphics.target >= 29, `target follows the display: ${graphics.target}`);
+  assert.equal(graphics.misses, 0, 'and none of it counts against the machine');
   display.run(300);
-  assert.equal(display.changes, 3, 'and it stops probing once it knows the rate');
-  assert.equal(graphics.aoDropped, false);
-});
-
-test('AO never comes back by climbing', () => {
-  // A cautious start at Balanced: AO goes, then the level climbs without it.
-  const graphics = capableAt(levelIndex('balanced'));
-  const device = new Device(graphics, 61, 40).run(200);
-  assert.deepEqual(device.steps, ['balanced-ao', 'high-ao']);
-  assert.equal(graphics.ambientOcclusion, false);
+  assert.equal(display.changes, 4, 'and it stops probing once it knows the rate');
 });
 
 test('a pinned level keeps its level, but AO on by default still gives way', () => {
@@ -572,7 +606,7 @@ test('a pinned level keeps its level, but AO on by default still gives way', () 
   assert.equal(capped.levelId, 'balanced');
   // A pinned level with AO chosen, or not on at all, is not even measured.
   for (const pinned of [graphicsAt(0), capableAt(0, { ambientOcclusion: true })]) {
-    pinned.setMode('high');
+    pinned.setMode('high'); pinned.chooseEffects(1);
     new Device(pinned, 8).run(120);
     assert.equal(pinned.fps, undefined);
   }
@@ -851,4 +885,45 @@ test('in a headset a pinned level keeps its level and adapts only its scale, and
   const card = capableAt(levelIndex('high'));
   card.setHeadset(true, { frameRate: 90 });
   assert.deepEqual([card.levelId, card.xrScale], HEADSET_LADDERS.dedicated[0]);
+});
+
+test('effects follow the machine until the player chooses, and a headset has none', () => {
+  const card = capableAt(0, { mobile: false });
+  assert.equal(card.settings.effects, 2);
+  card.setMode('basic'); assert.equal(card.settings.effects, 0, 'the lowest preset has none on any machine'); card.setMode('auto');
+  const asked = graphicsAt(1, { mobile: true }); assert.equal(asked.surfaceDetail, false);
+  asked.chooseEffects(1); assert.equal(asked.surfaceDetail, true, 'reflections asked for need the shader that has them');
+  assert.equal(graphicsAt(0, { mobile: false }).settings.effects, 1);
+  for (const [level, mobile] of [[1, false], [3, false], [1, true]]) assert.equal(graphicsAt(level, { mobile }).settings.effects, 0);
+  // They are given up with soft shading, before the level
+  const device = new Device(card, [40, 61, 61, 61], [30, 61, 61, 61]).run(60);
+  assert.deepEqual([device.steps.at(-1), card.settings.effects], ['balanced-ao', 1]);
+  // A choice stands on every level and is saved
+  const storage = memoryStorage(), phone = graphicsAt(1, { storage, mobile: true });
+  assert.equal(phone.chooseEffects(2), true);
+  for (const mode of ['high', 'basic', 'auto']) { phone.setMode(mode); assert.equal(phone.settings.effects, 2); }
+  assert.equal(graphicsAt(1, { storage, mobile: true }).settings.effectsChoice, 2);
+  phone.setHeadset(true, { frameRate: 72 }); assert.equal(phone.settings.effects, 0); phone.setHeadset(false);
+  for (const bad of [3, -1, 'Full', undefined]) assert.equal(phone.chooseEffects(bad), false);
+  phone.chooseEffects(null); assert.equal(phone.settings.effects, 0);
+});
+
+test('an iPhone or an iPad starts at Balanced, whatever it says of its processor', () => {
+  for (const userAgent of ['Mozilla/5.0 (iPhone; CPU iPhone OS 18_5 like Mac OS X) AppleWebKit/605.1.15 Version/18.5 Mobile/15E148 Safari/604.1', 'Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) AppleWebKit/605.1.15 Version/18.5 Safari/605.1.15'])
+    assert.equal(detectLevel({ navigator: { userAgent }, coarsePointer: true, cores: 2, memory: 0 }), levelIndex('balanced'));
+});
+
+test('a machine a few frames short of 60 is slow too, unless nothing helps', () => {
+  // 57 frames a second on a 60 Hz display: three late in every second
+  const run = helps => {
+    const graphics = graphicsAt(levelIndex('balanced'), { mobile: true });
+    const screen = new Screen(graphics, 60, () => helps && graphics.settings.scale < 1 ? 0 : .07).run(200);
+    return { graphics, screen };
+  };
+  assert.equal(run(true).graphics.settings.scale, .8);
+  const stuck = run(false), before = stuck.graphics.rung;
+  assert.equal(before, 0, 'the picture comes back');
+  let changes = 0; stuck.graphics.onChange(() => changes++);
+  stuck.screen.run(300);
+  assert.equal(changes, 0, 'and it is left alone from then on');
 });

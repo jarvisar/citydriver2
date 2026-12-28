@@ -72,6 +72,16 @@ export function fitSunShadow(camera, sun, heightOrigin = 0, worldOrigin = 0, dis
 }
 
 // What fitSunShadow covers: a box in the light's frame, into `out`
+// How much further the shadows reach for a lens `lift` m over the street: the
+// ground is that much further from it, and the city lost its shadows as a
+// machine climbed. In steps, and only when the last (`was`) no longer fits, so
+// a climb doesn't fit the shadow map again every frame.
+const LIFT = 25;
+export function shadowLift(lift, was = 0) {
+  if (lift <= was && lift > was - LIFT * 1.5) return was;
+  return lift < LIFT ? 0 : Math.ceil(lift / LIFT) * LIFT;
+}
+
 export function shadowBounds(camera, sun, heightOrigin = 0, distance = 100, out = new THREE.Box3()) {
   camera.updateMatrixWorld();
   const toLight = lightFrame(sun);

@@ -214,9 +214,12 @@ export class Walker {
   // Stop where they stand
   stop() { this.vx = this.vz = 0; if (this.grounded) this.vy = 0; }
   // Standing where the controller is, at rest (stepping out of a car, a
-  // reset): at `y`, or on the highest ground or roof there
+  // reset): at `y`, or on the highest ground or roof there. (Knocked down,
+  // they are back on their feet: left lying, a reset put them back with their body.)
   takeOver(y = NaN) {
     const v = this.vehicle;
+    if (this.down) v.props?.release(this.down.body);
+    this.down = this.rise = null;
     this.stop(); this.vy = 0; this.grounded = true; this.y = Number.isFinite(y) ? y : this.floorAt(v.s, v.u, Infinity);
     this.jumped = this.flipped = false; this.asked = this.flipAt = -Infinity; this.footing = this.time;
     for (const s of [this.squash, this.drop, this.nod]) s.x = s.v = 0;

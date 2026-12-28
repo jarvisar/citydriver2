@@ -1,16 +1,16 @@
 import { CITY } from './city.js';
 import { medianAt, MEDIAN_KERB } from './city-medians.js';
 import { insideIndexed } from '../mapgen/polygon-util.js';
+import { ROAD_LEVEL, PAVEMENT_LEVEL, WATER_LEVEL } from './levels.js';
 export { cityCell, cityDistrict, citySoundscape } from './city.js';
+export { ROAD_LEVEL, PAVEMENT_LEVEL, WATER_LEVEL };
 
 // The route the car drives: a flat plane with s pointing north and u east,
 // answered from the generated city. The surfaces
 // are the ones the city draws: inside a curb (a block's pavement, a park, a
 // quay) is pavement, the water is water, and everything else inside the city
 // is roadway, junction corners included.
-export const ROAD_LEVEL = 24;
-export const PAVEMENT_LEVEL = 24.12;
-export const WATER_LEVEL = 17.8;
+
 // A bridge's deck: its underside, and the water under it, for something
 // flying low enough to pass under (see `under` below)
 export const DECK_UNDERSIDE = ROAD_LEVEL - 1.4;

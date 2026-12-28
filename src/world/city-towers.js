@@ -2,7 +2,7 @@ import * as THREE from 'three';
 import { CITY, cityStyleDistrict } from './city.js';
 import { PAVEMENT_LEVEL as G } from './city-route.js';
 import { randomAt, seededRandom } from './route.js';
-import { integer, edgeLength, edgeFacade, edgeWindows, cornice } from './city-building-parts.js';
+import { integer, edgeLength, edgeFacade, edgeWindows, cornice, wallTop } from './city-building-parts.js';
 import { crownSign } from './city-building-signs.js';
 import { footprintSolids } from './colliders.js';
 import { bar, circle, gabled, hipped, loft, rectangle, spire, turned } from './city-shapes.js';
@@ -48,7 +48,7 @@ export function* upperFloorsSteps(c, b, { ring, lowerTop, height, trim, solids, 
   const inset = Math.min(4, b.breadth * .15), upper = offsetPolygon(ring, -inset);
   if (upper.length < 3 || calcPolygonArea(upper) <= 50) return null;
   const top = G + height, wall = b.type === 'office' ? '#7898a6' : b.wall;
-  c.bodies.prism(upper, lowerTop + .12, top, wall);
+  c.bodies.prism(upper, lowerTop + .12, wallTop(c, top), wall);
   for (let i = 0; i < upper.length; i++) {
     const f = edgeFacade(c, upper[i], upper[(i + 1) % upper.length]);
     f.street = true;
@@ -469,7 +469,7 @@ function rim(c, ring, top, { trim, wall, deck }) {
   }
   const high = top + .78;
   bodies.prism(band, top - .3, top + .12, trim); ledge(bodies, band, ring, top + .12, trim);
-  bodies.prism(ring, top + .12, high, wall); ledge(bodies, ring, inner, high, wall);
+  bodies.prism(ring, top, high, wall); ledge(bodies, ring, inner, high, wall);
   bodies.wall(inner, high, top + .18, wall, true); bodies.polygon(inner, top + .18, deck);
   return inner;
 }
@@ -540,7 +540,7 @@ function ribbons(c, f, bottom, floors, random) {
 }
 // A tier's walls, windowed all round
 function* tierWalls(c, b, ring, bottom, top, floors, skin, wall, random) {
-  c.bodies.prism(ring, bottom, top, wall);
+  c.bodies.prism(ring, bottom, wallTop(c, top), wall);
   const type = { stone: 'deco', fins: 'atrium', flats: 'brick' }[skin] ?? 'office';
   for (let i = 0; i < ring.length; i++) {
     const f = edgeFacade(c, ring[i], ring[(i + 1) % ring.length]);

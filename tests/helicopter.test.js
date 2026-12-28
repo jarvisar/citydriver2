@@ -28,6 +28,8 @@ const flat = {
 const helicopter = (state = {}) => { const heli = new DrivingController(flat, state, 'helicopter'); heli.freeDriving = true; return heli; };
 const fly = (heli, seconds, input = {}, fps = 120) => { for (let i = 0; i < Math.round(seconds * fps); i++) heli.update(1 / fps, input); };
 const height = heli => heli.groundedPosition.y - GROUND;
+// A garden hedge across the way, `tall` m high, its middle `z` south
+const hedge = (z, tall = 1.1) => ({ corners: [{ x: -8, z: z - .3 }, { x: 8, z: z - .3 }, { x: 8, z: z + .3 }, { x: -8, z: z + .3 }], x: 0, z, halfWidth: 8, halfLength: .3, heading: 0, reach: Math.hypot(8, .3), tall });
 // A chunk holding one building, 20 m square with its roof at `top`, its middle `z` along -z
 function block(top, z = -60, extra = {}) {
   const building = { corners: [{ x: -10, z: z - 10 }, { x: 10, z: z - 10 }, { x: 10, z: z + 10 }, { x: -10, z: z + 10 }], x: 0, z, reach: Math.hypot(10, 10), top, ...extra };
@@ -379,6 +381,28 @@ test('like the truck, it smashes through street trees, up in the crown too, and 
       heli.disposeModel();
     }
   } finally { props.dispose(); world.dispose(); }
+});
+
+test('over a hedge or a garden wall it flies as low as they stand, and let down on them it slides off to the ground', () => {
+  // (one across it, and two it cannot come down between)
+  for (const hedges of [[hedge(-.6)], [hedge(-1.8), hedge(1.4)]]) for (const id of ['helicopter', 'plane']) {
+    const heli = new DrivingController(flat, {}, id), chunks = new Map([[0, { collisionBounds: { minX: -8, maxX: 8, minZ: -10, maxZ: 10 }, features: { colliders: hedges } }]]);
+    heli.freeDriving = true; heli.s = heli.u = 0;
+    try {
+      heli.pilot.takeOver(0, 0, GROUND + 1.6); heli.pilot.landed = false;
+      heli.update(1 / 120, {}); const at = { s: heli.s, u: heli.u };
+      collideScenery(heli, chunks, 1 / 120);
+      assert.ok(heli.s === at.s && heli.u === at.u, `${id}: half a meter over a hedge, it clears it`);
+      let most = 0;
+      for (let i = 0; i < 120 * 8; i++) {
+        const s = heli.s, u = heli.u;
+        heli.update(1 / 120, id === 'plane' ? { land: true } : { descend: true }); collideScenery(heli, chunks, 1 / 120);
+        most = Math.max(most, Math.hypot(heli.s - s, heli.u - u) - heli.speed / 120);
+      }
+      assert.ok(most < .2, `${id}: ${most.toFixed(2)} m aside in a step`);
+      assert.ok(heli.pilot.landed && height(heli) < .05, `${id}: down beside ${hedges.length === 1 ? 'it' : 'them'}, ${height(heli).toFixed(2)} m up`);
+    } finally { heli.disposeModel(); }
+  }
 });
 
 test('let down on what cannot hold it, it rests there and slides off, and rising under an arch it stops below it', () => {

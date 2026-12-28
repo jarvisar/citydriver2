@@ -31,7 +31,6 @@ body[data-journey=city] .vignette { background: linear-gradient(180deg,transpare
   .chooser-card-copy { padding: 12px 10px; }
   .chooser-card-title { font-size: 12px; }
   .chooser-current { font-size: 6px; letter-spacing: 1.3px; }
-  .chooser-heading .eyebrow { font-size: 7px; }
   #toast { top: 128px; }
 }
 @media(max-height:560px) {

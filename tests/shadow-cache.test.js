@@ -229,7 +229,7 @@ test('the widest map keeps its texels, the margin made of more, and its color is
   const map = createShadowMap(renderer, 1230), depth = map.depthTexture;
   assert.deepEqual([map.width, map.height, map.texture.format, map.texture.type], [1230, 1230, THREE.RedFormat, THREE.UnsignedByteType]);
   assert.deepEqual([depth.isDepthTexture, depth.format, depth.type, depth.compareFunction, depth.minFilter, depth.magFilter, depth.image.width],
-    [true, THREE.DepthFormat, THREE.UnsignedIntType, THREE.LessEqualCompare, THREE.LinearFilter, THREE.LinearFilter, 1230]);
+    [true, THREE.DepthFormat, THREE.UnsignedShortType, THREE.LessEqualCompare, THREE.LinearFilter, THREE.LinearFilter, 1230]);
   map.dispose();
   assert.equal(createShadowMap(renderer, 1024, '999'), null, 'another three makes its own');
   assert.equal(createShadowMap({ shadowMap: { type: THREE.VSMShadowMap } }, 1024), null);

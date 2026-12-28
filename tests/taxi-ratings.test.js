@@ -75,7 +75,7 @@ test('a rider whose clock runs out jumps out, and ratings reset each shift', () 
 });
 
 test('licenses double from class to class and always name the next goal', () => {
-  assert.deepEqual(TAXI_LICENSES.map(l => l.badge), ['–', 'E', 'D', 'C', 'B', 'A', 'S', '★']);
+  assert.deepEqual(TAXI_LICENSES.map(l => l.badge), ['-', 'E', 'D', 'C', 'B', 'A', 'S', '★']);
   for (let i = 2; i < TAXI_LICENSES.length; i++) assert.equal(TAXI_LICENSES[i].min, TAXI_LICENSES[i - 1].min * 2);
   assert.equal(taxiLicense(0).id, 'none'); assert.equal(taxiLicense(249).id, 'none');
   assert.equal(taxiLicense(250).id, 'e'); assert.equal(taxiLicense(1999).id, 'c'); assert.equal(taxiLicense(2000).id, 'b');
@@ -117,7 +117,7 @@ test('Speedy arrivals in a row add time; a slower arrival or a lost rider ends t
   });
   assert.deepEqual(streaks, [0, 1, 2, 3, 4, 0, 0]);
   const streak = deliver(.9);
-  assert.equal(streak.streak, 1); assert.match(streak.text, /^Speedy! · Streak 2 · (Smooth ride \+\$\d+ · )?\+\$\d+ · \+\d+s$/);
+  assert.equal(streak.streak, 1); assert.match(streak.text, /^Speedy! · Streak 2 · ((Smooth ride|Double pay) \+\$\d+ · )?\+\$\d+ · \+\d+s$/);
   board(run, car, run.customers.find(c => c.id !== run.blockedPickup?.id));
   run.fareLeft = .01; run.update(.02, car); assert.equal(run.streak, 0, 'a rider who jumps out ends the streak');
 });
@@ -165,18 +165,21 @@ test('a lone rider may want something of the ride, and it changes the pay', () =
     assert.ok(share > .03 && share < .3, `${mood} riders: ${share.toFixed(2)} of singles`);
   }
   assert.ok((seen.get(null) ?? 0) > all.length / 2, 'most fares are plain');
-  const pay = (mood, act = () => {}) => {
+  const pay = (mood, act = () => {}, elapsed = .4) => {
     const run = new TaxiRun(), car = player(); run.start(car);
     const offer = { ...run.customers.find(c => c.passengers === 1 && c.id !== run.blockedPickup?.id), mood };
     run.customers = [offer]; run.blockedPickup = null;
     board(run, car, offer); run.drainEvents(); act(run, car);
-    run.legElapsed = run.currentStop.limit * .4;
+    run.legElapsed = run.currentStop.limit * elapsed;
     Object.assign(car, { s: run.target.s, u: run.target.u, speed: 0 }); run.update(STOP_SECONDS, car);
     const event = run.drainEvents().find(e => e.kind === 'paid');
     return { run, event, fare: offer.stops[0].fare };
   };
   const plain = pay(null), hurry = pay('hurry');
-  assert.ok(hurry.event.paid > plain.event.paid, 'arriving early pays double for a rider in a hurry');
+  // Speedy, a rider in a hurry pays the fare twice, and says so. Any slower, they pay what anyone would
+  assert.equal(hurry.event.rating, 'speedy'); assert.equal(hurry.event.paid, 2 * hurry.fare); assert.equal(hurry.event.brief, `Double pay +$${hurry.fare}`);
+  const late = mood => pay(mood, run => { run.legElapsed = run.currentStop.limit * .7; }, .7);
+  assert.equal(late('hurry').event.paid, late(null).event.paid);
   // A thrill seeker doubles stunt tips
   const thrill = pay('thrill', run => run.reward('Near miss', TIPS.nearMiss)), tipped = pay(null, run => run.reward('Near miss', TIPS.nearMiss));
   assert.equal(thrill.run.tipsBanked, 2 * tipped.run.tipsBanked);
@@ -205,6 +208,56 @@ test('only a crash ends the stunt combo, not a scrape or a sideswipe', () => {
   assert.equal(run.combo, 3); assert.ok(!run.drainEvents().some(e => e.kind === 'crash'));
   car.audioTelemetry = { impactSerial: 2, crashSerial: 1, impact: 9 }; run.update(.02, car);
   assert.equal(run.combo, 1); assert.ok(run.drainEvents().some(e => e.kind === 'crash'));
+});
+
+// A whole fare, the cab put in the ring and then at each stop
+function ride(run, car, customer) {
+  run.timeLeft = 90; board(run, car, customer);
+  while (run.status === 'driving') { Object.assign(car, { s: run.target.s, u: run.target.u, speed: 0 }); run.update(STOP_SECONDS, car); }
+}
+
+test('a corner comes back with another rider for another place, and nobody is taken back to the last two places', () => {
+  const run = new TaxiRun(), car = player(); run.start(car);
+  const corner = run.customers.find(c => c.passengers === 1 && c.id !== run.blockedPickup?.id), went = corner.stops.map(leg => leg.destination.id);
+  const others = new Map(run.customers.filter(c => c !== corner).map(c => [c.id, JSON.stringify(c.stops)]));
+  ride(run, car, corner);
+  assert.deepEqual(run.lately, went.slice(-2));
+  // Back at the corner, once its ring is due again
+  run.elapsed += 120; run.lastDropOff = null; Object.assign(car, player()); run.makeCustomers(car);
+  const next = run.customers.find(c => c.id === corner.id);
+  assert.ok(next, 'someone is waiting there'); assert.ok(!next.stops.some(leg => went.includes(leg.destination.id)), 'going somewhere else');
+  let kept = 0;
+  for (const c of run.customers) {
+    assert.ok(!c.stops.some(leg => run.lately.includes(leg.destination.id)), `${c.id} goes back to where the cab has just been`);
+    if (others.has(c.id) && others.get(c.id) === JSON.stringify(c.stops)) kept++;
+  }
+  assert.ok(kept > others.size * .75, `${kept} of ${others.size} riders not yet taken wait as they did`);
+  const again = run.customers; Object.assign(car, { s: car.s + 1500 }); run.makeCustomers(car); Object.assign(car, player()); run.makeCustomers(car);
+  assert.equal(JSON.stringify(run.customers), JSON.stringify(again), 'and still do after going away and coming back');
+});
+
+test('taking the nearest ring every time seldom brings the same trip round again', () => {
+  let repeats = 0, fares = 0, back = 0;
+  for (const [s, u] of [[25, 3], [600, 300], [-500, 200], [200, -600]]) {
+    const run = new TaxiRun(), car = { ...player(), s, u }, had = new Set(); run.start(car);
+    for (let i = 0; i < 12; i++) {
+      const near = c => Math.hypot(c.s - car.s, c.u - car.u), fare = run.customers.filter(c => c.id !== run.blockedPickup?.id).sort((a, b) => near(a) - near(b))[0];
+      const trip = `${fare.id} ${fare.destination.id}`, places = run.lately;
+      fares++; if (had.has(trip)) repeats++; had.add(trip);
+      if (fare.stops.some(leg => places.includes(leg.destination.id))) back++;
+      ride(run, car, fare); run.elapsed += fare.length / 15;
+    }
+  }
+  assert.equal(back, 0, 'never straight back to one of the last two places');
+  assert.ok(repeats <= fares * .1, `${repeats} of ${fares} trips had been taken before`);
+});
+
+test('a reset costs the clock that is running: the shift\'s, or on the last ride the riders\'', () => {
+  const run = new TaxiRun(), car = player(); run.start(car); run.timeLeft = 40;
+  assert.equal(run.penalize(5), 5); assert.equal(run.timeLeft, 35);
+  board(run, car, run.customers.find(c => c.id !== run.blockedPickup?.id)); run.timeLeft = .01; run.update(.02, car); assert.equal(run.overtime, true);
+  const left = run.fareLeft, elapsed = run.legElapsed;
+  assert.equal(run.penalize(5), 5); assert.equal(run.timeLeft, 0); assert.equal(run.fareLeft, left - 5); assert.equal(run.legElapsed, elapsed + 5);
 });
 
 test('fares waiting where the cab comes back are the same fares, each with legs of its own', () => {

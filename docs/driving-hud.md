@@ -19,7 +19,7 @@ It used to be one panel with everything on two lines, up for the whole run and f
 - Boost and Drift are round buttons on the arc the right thumb swings through, with Boost higher and further right. A thumb between them presses both and can slide from one to the other. Dragging off both turns the camera, and the button stays held.
 - Get out sits above Boost, clear of the two buttons that are held. On foot next to a car it turns into a wider, lit Get in button with the car's name. During a run the speed takes that spot.
 - In the helicopter and the plane, Climb takes the upper button and Descend the lower one.
-- The ring around Boost shows how much is left in a run. The ring around Drift takes the sparks' color and fills toward the next stage, then runs down with the boost. On a desktop both are bars inside the buttons.
+- The ring around Boost shows how much is left in a run. The ring around Drift takes the sparks' color and fills toward the next stage, then runs down with the turbo. On a desktop both are bars inside the buttons.
 - On phones the top right only has round view and pause buttons. Reset appears under them once the car has been still for 3 seconds, when it might be stuck, so it never moves the other two. It puts the car back on the road (in a run that costs 5 seconds). The camera buttons (zoom out, recenter, zoom in) only show on tablets.
 - Swap sides and Button size (Controls in the pause menu) mirror the touch layout and scale the buttons.
 - In free drive the district card (district and fleet balance, with the heading on larger screens) only shows for a few seconds when a drive starts, when you drive into another district and when the balance changes. The new name has to hold for a second and a half first, and a district shown in the last 30 seconds isn't shown again, because along the water the name flips between Harbor or Riverfront and the district behind it.
@@ -27,12 +27,14 @@ It used to be one panel with everything on two lines, up for the whole run and f
 - Free drive uses the same task card. A stunt chain shows from its second stunt, or from the first if it's one with a name, like a jump. Knocking over a single bin shows nothing but its pay.
 - The line under the note's title depends on the state: the riders, band and distance of a nearby fare (or a special rider's rule), the next stop of a group, the special rule during a fare, or a contract's progress. Hints and prompts take its place while they show. Keep hints under about 35 characters so they fit on a phone.
 - Toasts show under the strip, in place of a note that's only passing. With no card up they show in the same place. What a label over the car says isn't shown as a toast too, and neither is a new multiplier, which jumps in the strip instead.
-- Players choose a fare by stopping at any passenger ring. Driving up to a ring at under 15 m/s previews the fare in the task card. Any faster and the card would change with every ring on the street. Until the passenger has boarded, there is no route or arrow.
+- Players choose a fare by stopping at any passenger ring. Driving up to a ring at under about 34 mph (54 km/h) previews the fare in the task card. Any faster and the card would change with every ring on the street. Until the passenger has boarded, there is no route or arrow.
 - With passengers aboard, blue chevrons on the road show the way to the drop-off (`src/route-guide.js`). They lie flat, follow the lane round the corners, and end at the zone. Missing a turn plans a new route within about a second. The street map draws the same route. Route guide under Settings in the pause menu, or in the headset's pause menu, turns the chevrons off. The choice is saved.
 - The guide's route (`src/route-plan.js`) isn't always the shortest one that fares are priced by. It takes into account which way the cab faces, counts turns and U-turns as extra distance, stays off park walks and reaches a stop on a boulevard from the right side.
 - The timer pill shows the current rating and the seconds until it drops, for example `Speedy 12s`. It is separate from the shift clock, which reads LAST RIDE once time has run out with riders aboard.
 - The distance counts down to the near end of the drop-off zone and says Here anywhere inside it. The map shows the zone as a gold band along the street.
 - Brake and boarding prompts show on arrival, with a progress bar while stopping. Screen reader announcements are made when the state changes, not on every countdown tick.
+- Speeds and distances come from `src/units.js`, in feet, miles and mph or in meters, kilometers and km/h (Units under Settings in the pause menu, or in the headset's). Distances ahead go up in steps of 50 feet, or 10 when close, so the number isn't changing all the time. Everything in the game itself stays in meters.
+- Messages stay up for 2.2 to 5.5 seconds, depending on their length. Over the pause menu they show at the bottom.
 - Boarding doesn't show an extra "drive to drop-off" message.
 - With a mouse and keyboard, Boost shows a hold hint and Drift a hold-and-steer hint (tap-and-steer with Tap to drift on).
 
@@ -59,14 +61,12 @@ The compass is a single low-poly mesh with baked face colors and no textures or 
 
 ## Tests
 
-With the dev server running:
-
 ```sh
-node scripts/hud-test.mjs
+npm run test:hud
 ```
 
 The HUD test runs at 320×568, 390×844, 568×320, 667×375, 844×390, 768×1024 and 1440×960. It checks for overlap, screen bounds, touch target sizes, a clear steering side, each button size and swapped sides, the street map on and off, pickups and drop-offs, urgent deadlines, the note going once the car drives off, no navigation before boarding, empty boost, large earnings, safe areas, pause and free drive. Screenshots and reports go to `.artifacts/hud/`.
 
-`npm run test:touch-controls` and `npm run test:touch-camera` drive the game with real browser touches: the stick, changing thumbs, taps with a thumb still down, sliding between buttons, looking and pinching. They start their own server.
+`npm run test:touch-controls` and `npm run test:touch-camera` drive the game with real browser touches: the stick, changing thumbs, taps with a thumb still down, sliding between buttons, looking and pinching.
 
 These tests emulate touch in the browser, so the game still needs testing on real phones.

@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { FrameClock, FramePacer, PHYSICS_STEP, RefreshMeter, STREAM_BUDGET, frameRates, nominalRate, refreshesFor, streamBudget } from '../src/timing.js';
+import { FrameClock, FramePacer, MENU_BUDGET, PHYSICS_STEP, RefreshMeter, STREAM_BUDGET, frameRates, nominalRate, refreshesFor, streamBudget } from '../src/timing.js';
 import { DrivingController } from '../src/vehicle.js';
 
 const straightRoute = {
@@ -208,6 +208,10 @@ test('streaming gets what a frame has left, and as much a second on a fast displ
   assert.equal(streamBudget(null), STREAM_BUDGET, 'until the display is measured');
   for (const other of [0, 3, 9, 14, 30]) assert.equal(streamBudget(1000 / 60, other), STREAM_BUDGET, 'at 60 a second it is what it was');
   assert.equal(streamBudget(1000 / 30, 20), STREAM_BUDGET);
+  // Behind a menu the city gets what the frame can spare, and no less than it had
+  assert.equal(streamBudget(1000 / 60, 3, MENU_BUDGET), MENU_BUDGET);
+  assert.ok(Math.abs(streamBudget(1000 / 60, 10, MENU_BUDGET) - 5.67) < .01);
+  assert.equal(streamBudget(1000 / 60, 16, MENU_BUDGET), STREAM_BUDGET);
   // A 240 Hz frame that is mostly spent draws the same share of its time
   const tight = streamBudget(1000 / 240, 3);
   assert.ok(tight < 1 && tight >= .18 * 1000 / 240, `${tight} ms`);

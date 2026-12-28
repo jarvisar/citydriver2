@@ -6,22 +6,40 @@ The city is drawn in three tiers of 160 m blocks. Detailed blocks surround the c
 
 | Preset | Maximum pixel ratio | Maximum framebuffer pixels |
 | --- | ---: | ---: |
-| High | 2 | 3,840,000 |
+| High | 2 | 3,840,000 (8,294,400 with a dedicated graphics card) |
 | Balanced | 1.5 | 2,073,600 |
 | Smooth | 1.25 | 1,280,000 |
 | Basic | 1 | 640,000 |
 
-Setting the density slider manually overrides these limits and is saved locally. VR uses its own framebuffer.
+With a dedicated graphics card, High draws every pixel of a 4K display. Setting the density slider manually overrides these limits and is saved locally. VR uses its own framebuffer.
 
-Ambient occlusion (Soft shading) is on by default only on computers with a dedicated graphics card: NVIDIA RTX and GTX 960 or newer, AMD Radeon RX, Pro and VII, Intel Arc A and B, and Apple's Pro, Max and Ultra chips. The computer also has to start on High or Balanced. It stays off on phones, tablets, built-in graphics and anything the browser won't name. Turning it on or off in the Display settings is saved and always wins over the default. If the default slows the frame rate, the game turns it off and remembers that for the next visit. Add `?ao=0` to the URL to start without it.
+### Auto
 
-Soft shading loads behind the loading screen when it's on, and frees its GPU resources when turned off. The offline cache includes it.
+Auto picks a starting point for the device and gives some of it up only if frames come too slowly.
 
-Soft shading draws the scene's depth a second time. Only the detailed blocks are in that pass: its shading is 2.4 m wide, which shows in no pixel of a skyline block or a far tile.
+| Device | Starts with |
+| --- | --- |
+| Dedicated graphics card | High at full resolution, with soft shading and all effects |
+| Other computers | High, or Balanced and lower for built-in graphics, few cores, little memory, or a 4K display |
+| Phones and tablets | Balanced, or lower on small Android devices |
 
-Smooth and Basic turn off the background blur behind the driving HUD.
+Dedicated cards are NVIDIA RTX and GTX 960 or newer, AMD Radeon RX, Pro and VII, Intel Arc A and B, and Apple's Pro, Max and Ultra chips. A 4K display does not lower the start for RTX cards, Radeon RX 6600 and newer, and Apple's Max and Ultra chips. Safari on an iPhone or iPad does not say how fast the device is, so those start at Balanced.
 
-The ground's weather has a full and a plain version. The plain one leaves out puddles, patchy snow, cloud shadows, and reflections of buildings. Smooth, Basic, and headset browsers use it, and so do phones and tablets below High. It is chosen once as the page loads, because a different shader would have to be compiled again for every material.
+When frames are slow for about 3 seconds, Auto gives up one thing at a time and keeps it only if it helped:
+
+1. Resolution, to three quarters on each side (four fifths on a phone).
+2. Soft shading and part of the effects, where the device had them by default.
+3. The quality level, one step at a time.
+
+Auto never raises quality while driving. A display that shows 60 frames a second hides how much room is left, so a phone that climbed on that evidence stuttered and dropped back on every visit. Something given up is tried again when a menu opens, 2 minutes later at the earliest, and the wait doubles each time it fails. The next visit starts from the top again unless the same device has failed twice.
+
+A chosen preset does not change. Only soft shading and effects that were never chosen can still be given up.
+
+Soft shading is ambient occlusion. Turning it on or off in the Graphics settings is saved and always wins over the default. Add `?ao=0` to the URL to start without it. It loads behind the loading screen when it's on, and frees its GPU resources when turned off. The offline cache includes it.
+
+Soft shading reads the depth of the picture already drawn, copied out of the canvas. It used to draw the detailed blocks a second time for it, which took about 125 draw calls and 690,000 triangles downtown and about a fifth of the CPU time of drawing a frame. It still does so in a browser that refuses the copy.
+
+The ground's weather has a full and a plain version. The plain one leaves out puddles, patchy snow, cloud shadows, and reflections of buildings. It costs about a third less on a weak graphics chip. Dedicated graphics cards use the full version, and so does any device that starts on High. Headset browsers never do. It is chosen once as the page loads, because a different shader would have to be compiled again for every material.
 
 ## View Distance
 
@@ -35,6 +53,8 @@ The view distance is how far the city is drawn. The haze closes just before it, 
 | Balanced | 5x5 | 1 block | 4 km |
 | Smooth | 3x3 | 1 block | 2 km |
 | Basic | 3x3 | 1 block | 1 km |
+
+In the air the skyline ring is at least 2 blocks deep on every preset but Basic, because the change from skyline blocks to the far city fills much more of the view from up there. That is about 30 more draw calls on a phone, and none on the ground.
 
 Phones, tablets and standalone headsets have 3x3 detailed blocks below High. Without a choice, phones and tablets draw no further than 3 km and standalone headsets no further than 1.5 km.
 
@@ -59,44 +79,45 @@ The haze is thinner higher up, so towers stand out of it and the view from the a
 
 ### Tiers
 
-- A detailed block is 10 to 25 draw calls and 60,000 to 120,000 triangles: buildings with all their trim, street furniture, parked cars and residents.
-- A skyline block is about 5 draw calls and 12,000 triangles: walls, roofs, broad trim, windows and trees. A block with moored boats draws them in one more.
-- A far tile is one draw call for nine blocks: walls and roofs without thin trim, the ground and roads as one layer, trees as 8-triangle shapes, and the moored boats' hulls and decks. Its shader draws the windows as a filtered grid matched to each wall's real windows, so far buildings keep their look without window geometry and never shimmer. Roads and quay walls laid every couple of meters are joined into longer pieces wherever they run straight to within 15 cm. The whole island is 510,000 to 565,000 triangles in 48 to 64 tiles and about 20 MB. A tile is drawn from one side, so the backs of its buildings are never shaded, and only its blocks in view are drawn.
+- A detailed block is 15 to 26 draw calls and 80,000 to 125,000 triangles: buildings with all their trim, street furniture, parked cars and residents.
+- A skyline block is about 5 draw calls and 16,000 triangles: walls, roofs, broad trim, windows and trees. A block with moored boats draws them in one more.
+- A far tile is one draw call for nine blocks: walls and roofs without thin trim, the ground and roads as one layer, trees as 8-triangle shapes, and the moored boats' hulls and decks. Its shader draws the windows as a filtered grid matched to each wall's real windows, so far buildings keep their look without window geometry and never shimmer. Roads and quay walls laid every couple of meters are joined into longer pieces wherever they run straight to within 15 cm. The whole island is 580,000 to 655,000 triangles in 48 to 64 tiles, and 22 to 25 MB. A tile is drawn from one side, so the backs of its buildings are never shaded, and only its blocks in view are drawn.
 
-Far tiles are made from the skyline blocks, so they always match them. The loading screen builds only the skyline blocks near the car. The rest, and the far tiles made from them, build in the background within the frame budget, nearest first, in steps under 2 ms, and one tile a frame is shown. Until a tile is built, only its streets are drawn. The far city is complete 6 to 8 seconds after loading on a desktop, and 30 to 40 seconds after on a phone four times slower, where the nearest tiles show after about 10 seconds.
+Far tiles are made from the skyline blocks, so they always match them. The loading screen builds only the skyline blocks near the car. The rest, and the far tiles made from them, build in the background within the frame budget, nearest first, in steps under 2 ms, and one tile a frame is shown. Until a tile is built, only its streets are drawn. While driving this gets up to 3 ms of a frame. Behind the title and any menu it gets up to 9 ms, if the frame has it to spare, and it goes on while the game is paused: the rest of the city is there after about a second in a menu. Without one, the far city is complete 6 to 8 seconds after loading on a desktop, and 30 to 40 seconds after on a phone four times slower.
 
-Skyline blocks are kept only near their ring once the far city covers them. One the ring is coming to is built again within the frame budget. This frees about 40 to 75 MB of the 108 MB they used to hold.
+Skyline blocks are kept only near their ring once the far city covers them. One the ring is coming to is built again within the frame budget. This keeps 60 MB of their 119 MB on High and 28 MB on Basic.
 
 The fog used to hide everything past 205 m (310 m on High), so most detailed blocks were built and never seen. High had 7x7 of them. With the long view they would all draw, about twice the draw calls, so High has 5x5, which still shows street detail further than the fog did.
 
 ### Cost
 
-The blocks the fog used to hide are now drawn, so a frame has more draw calls and triangles than it did. These are the main pass's, the mean of seven street and air views on seed 4817 in clear weather, with soft shading off. The shadow pass is unchanged.
+The main pass of a frame, as the mean of seven street and air views on seed 4817 on a clear day, with no traffic:
 
-| Preset | View distance | Draw calls before | Now | Triangles before | Now |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| High | 6 km | 138 | 244 | 527,000 | 897,000 |
-| Balanced | 4 km | 103 | 208 | 405,000 | 827,000 |
-| Smooth | 2 km | 103 | 125 | 405,000 | 504,000 |
-| Basic | 1 km | 82 | 115 | 284,000 | 390,000 |
-| Balanced on a phone | 3 km | 83 | 110 | 356,000 | 442,000 |
-| High with soft shading | 6 km | 267 | 389 | 1,035,000 | 1,436,000 |
+| Preset | View distance | Draw calls | Triangles |
+| --- | ---: | ---: | ---: |
+| High | 6 km | 185 | 889,000 |
+| Balanced | 4 km | 161 | 810,000 |
+| Smooth | 2 km | 102 | 509,000 |
+| Basic | 1 km | 94 | 427,000 |
+| Balanced on a phone | 3 km | 81 | 354,000 |
+
+Soft shading adds 7 draw calls and no triangles. [Cached shadows](#cached-shadows) come on top.
 
 A shorter view distance leaves out far tiles and, at 500 m, part of the skyline ring:
 
 | Preset | 500 m | 1 km | 2 km | 4 km | Whole city |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| High | 178 | 226 | 236 | 241 | 241 |
-| Balanced | 180 | 191 | 201 | 206 | 206 |
-| Smooth, Basic | 110 | 114 | 124 | 129 | 129 |
+| High | 140 | 173 | 181 | 185 | 185 |
+| Balanced | 138 | 149 | 157 | 161 | 161 |
+| Smooth, Basic | 89 | 94 | 102 | 106 | 106 |
 
-On a desktop the frame rate is unchanged at 60 Hz and the main thread spends about 0.3 ms more a frame. With the CPU slowed four times, as a phone's, it is 0.3 to 0.5 ms more. None of this has been measured on a real phone or headset GPU. On a software renderer the same views take 1.5 times as long as before on Basic, most of it the skyline ring, and 1.9 times on Smooth, most of it the far city.
+No real phone or headset GPU has been measured.
 
 ### Depth
 
 Far off, the depth buffer can't separate surfaces a few centimeters apart, and the one drawn later wins. So layers draw in order: land, then roads and paths, then lot paving, and a building's trim and windows after its walls. A far tile draws its ground the same way, bottom to top.
 
-The cameras also keep their near plane at 0.5 m when nothing is close, which makes depth five times finer than the old 0.1 m. It drops to 0.1 m beside walls, under bridges and on foot in first person. A headset stays at 0.2 m or less.
+The cameras also keep their near plane at 0.5 m when nothing is close, which makes depth five times finer than the old 0.1 m. High up it goes out to 3 m, since layers seen from above are only their own thickness apart. It drops to 0.1 m beside walls, under bridges and on foot in first person. A headset stays at 0.2 m or less.
 
 ### Sky
 
@@ -119,7 +140,7 @@ The sun's shadow map covers less ground on the lower presets, so it stays sharp 
 | Smooth | 1024 | 60 m | No |
 | Basic | 512 | 45 m | No |
 
-Small objects are people, short street furniture like bins and signs, and the trim on buildings like window frames and sills. Buildings, trees, cars, street lamps and signal poles always cast shadows. Shadows fade out at the edge of the covered area.
+Small objects are people, short street furniture like bins and signs, and the trim on buildings like window frames and sills. Buildings, trees, cars, street lamps and signal poles always cast shadows. Shadows fade out at the edge of the covered area. In the air they reach further by the camera's height, in steps of 25 m, so the streets below keep theirs.
 
 Phones and tablets leave small objects out below High. Their shadows are a texel or two wide and don't show on a phone screen, and at Balanced they were about three quarters of the shadow pass's triangles.
 
@@ -138,7 +159,7 @@ The city doesn't move, so its shadows are drawn once and kept. Each frame the ke
 
 The kept shadows are drawn again when the view's shadows leave the area the map covers, when a block streams in or out of that area, and when something in it is knocked over. The sun moves with the city's clock, so they are also drawn again each time the shadows have moved a fraction of a texel. Standing still on High that is 7 times a second at noon and 20 with the sun low, in steps too small to see. Driving, the steps are larger and it is 2 to 6 times a second. While the clock is being set, every shadow is drawn each frame. In the few minutes between sunset and moonlight there are no shadows and the pass is skipped. A redraw draws what every frame used to, and the rest of the map's margin fills in 32 objects a frame after it.
 
-The map is a fifth wider each way than the view needs, at the same texel size, so shadows look as they did and still end where they did. That and the kept copy take memory: 54 MB at High (34 before), 31 MB at Balanced (19), 14 MB at Smooth (8) and 3 MB at Basic (2). The map's unused color target is one byte a texel instead of four, which pays for part of it. With a dedicated graphics card at High the map is 4916 wide and takes 218 MB (134 before).
+The map is a fifth wider each way than the view needs, at the same texel size, so shadows look as they did and still end where they did. Depth is kept in 16 bits, a step of about a centimeter, and the map's unused color target is one byte a texel. The map and the kept copy together take 30 MB at High, 17 MB at Balanced, 8 MB at Smooth, and 2 MB at Basic. With a dedicated graphics card at High the map is 4916 wide and takes 121 MB.
 
 This relies on the shadow pass of three.js r186. With any other version, or if the depth copy fails, every caster is drawn each frame as before.
 
@@ -149,7 +170,7 @@ This relies on the shadow pass of three.js r186. With any other version, or if t
 - Detailed blocks instance their scenery (trees, lamps, benches, bins, signals, stops and small roof parts). Small batches of up to 32 instances that share a material merge into one mesh, up to 42,000 vertices per block. `blockBatches()` lists a block's batches.
 - The streets, a block's walls and roofs, and the far tiles keep a corner that triangles share once, with normals and colors in 16 bits. That is a third to a half of the memory they took, and half the corners to shade.
 - A building's lit rooms are drawn with its other windows. A mark in a pane's color tells the glass shader to show it as a plain light.
-- Parked cars share the traffic cars' bodies and ten-sided tires, at 568-640 triangles each. Pedestrians, signal lights, boats and water stay instanced because they change after building.
+- Parked cars share the traffic cars' bodies and ten-sided tires, at 620-736 triangles each. Pedestrians, signal lights, boats and water stay instanced because they change after building.
 - Residents, bus and taxi passengers and the walking player share one 620-triangle, 693-vertex model. Outfits, hair and hats, faces and bags are morph targets of it, mixed per person, with one instanced draw per resident chunk (and one for everyone at the bus stops) and no textures. Each vertex reads only its own part's shape, and shadows use the same shortcut. A head turning to watch a passing car costs one number per resident each frame. The walking player's own copy can also squash its body and move and tilt its head, through three uniforms only its material and shadow read.
 - Pigeons are three instanced draws (bodies, and each side's wings) for every bird near the player, with no shadows. Where each bird is comes from the clock and when its flock was last scared, so nothing is stepped. All of it, with the on-foot checks, costs a few tens of microseconds a frame.
 - Static matrices are cached. Off-screen objects skip updates until they're visible again, except traffic signals. Collision checks skip blocks that are too far away before checking individual colliders.
@@ -191,12 +212,12 @@ The Frame rate slider in the Display settings offers Auto and the rates the curr
 
 On Auto:
 
-- A computer with a dedicated graphics card draws every refresh while frames keep up. When too many miss their refresh and the game already runs closer to the next even rate down, it draws every second refresh, then every third, and no slower than about 55 fps. So 70 fps on a 120 Hz display becomes an even 60, and 100 fps stays 100. Under 55, the quality level drops instead.
+- A computer with a dedicated graphics card draws every refresh while frames keep up. When too many miss their refresh and the game already runs closer to the next even rate down, it first tries a lower resolution, once. If that is not enough, the resolution comes back and the game draws every second refresh, then every third, and no slower than about 55 fps. So 70 fps on a 120 Hz display becomes an even 60, and 100 fps stays 100. Under 55, the quality level drops instead.
 - How many frames may be late depends on the display, since a late frame is one refresh longer: 4 ms at 240 Hz, which is hard to see, and 8 ms at 120 Hz, which shows as judder. About a quarter of the frames may be late at 240 Hz, 9% at 144 Hz and 6% at 120 Hz.
 - The faster rate is tried again once the page's own work per frame would fit it. If the try fails, the wait before the next doubles, from 15 seconds up to 4 minutes. A change of quality level, view distance or resolution allows a new try at once.
 - Everything else (phones, tablets, built-in graphics) gets an even share of a fast display near 60: 60 fps on a 120 Hz display and 72 on 144 Hz. Without it the quality controller, which aims for 60, would settle on a level running somewhere between 60 and 120, which looks like stutter and heats the phone. A 90 Hz display is left alone, since half of it is 45.
 
-The quality controller measures against the frame rate in use when it's under 60, so a steady 30 isn't treated as slow.
+The quality controller measures against the frame rate in use when it's under 60, so a steady 30 isn't treated as slow. Near 60 it also counts late frames: more than 6% of them is slow, since 57 fps on a 60 Hz display is three visible hitches a second.
 
 ## VR
 
@@ -219,9 +240,29 @@ The texture covers 168 m around the player at 384 pixels a side on High and 144 
 
 Three more instanced draws add the lamp lenses, the glow around each light, and in wet weather their reflections in the street. All of it is skipped in daylight.
 
-Further off, every street lamp and lit window in the city is a point of light: about 5,600 lamps and 12,000 windows, drawn as one draw call per 960 m tile in view (12 at most) and none by day. A point is never smaller than two pixels, so distant lights don't flicker, and the haze dims them. Lamps fade in from 110 m as their own glow fades out, and windows from 220 m. A lamp that is knocked down goes dark.
+Further off, every street lamp and lit window in the city is a point of light: about 7,200 lamps, 18,000 to 20,000 windows, 500 lit signs, and 100 boats, drawn as one draw call per 960 m tile in view and none by day. A point is never smaller than two pixels, so distant lights don't flicker, and the haze dims them. Lamps fade in between 105 and 145 m as their own glow fades out. Windows take over from their panes at the edge of the skyline ring, and signs at the edge of the detailed blocks. While the far city is still being built, a block's lights come on only once the block is drawn. A lamp that is knocked down goes dark.
 
-Run `node scripts/night-lighting-test.mjs` with the dev server running to check the cameras, switching between day and night, shader errors and draw counts. `node scripts/lighting-review.mjs .artifacts/lighting-review` takes night and storm screenshots in three districts.
+Run `npm run test:night-lighting` to check the cameras, switching between day and night, shader errors and draw counts. `npm run review:lighting` takes night and storm screenshots in three districts.
+
+## Effects
+
+The Effects setting adds reflections of the city and light in the air (see [Time and Weather](weather.md#effects)). Neither draws the city again. Once a frame is drawn, its color and depth are copied out of the canvas, and everything is worked out from the copy:
+
+- **Reflections.** Each point of a small copy of the last frame is put back where it stood in the city, turned over in the plane of the street or the water, and drawn as a dot. The ground's own shader reads the result where it is wet. That is one draw for the street and one for the water, each only when there is any in view.
+- **Light in the air.** Each line of sight is followed in 16 steps through the map of the street lamps (see [Night Lighting](#night-lighting)) and the sun's shadow map. A pattern of 4 x 4 starting points and a blur of the same size keep it smooth without noise. It is drawn only in rain, snow, and mist.
+
+Full works on 540 rows of pixels at most, and Light on 270 rows with 10 steps. The programs are compiled behind the loading screen on every device, so the setting can change at any time without a hitch.
+
+GPU time added at 3840x2160 on an RTX 4080 SUPER, where a frame takes 2.4 to 3.5 ms, and frame time added on a software renderer standing in for a weak graphics chip:
+
+| | Full, RTX | Light, software renderer |
+| --- | ---: | ---: |
+| Dry, no water in view | 0 | 0 |
+| Dry, water in view | 0.2 ms | 1% |
+| Rain at night | 0.5 ms | 7 to 9% |
+| Fog | 0.5 ms | 4% |
+
+The copy takes 66 MB at 3840x2160 and is freed when neither the effects nor soft shading are on.
 
 ## Weather Cost
 
@@ -238,14 +279,12 @@ The High times are an RTX 4080 SUPER's at 2560x1440, the mean of three street vi
 
 ## Tests
 
-With the dev server running:
-
 ```sh
+npm run stats:world
+npm run test:rendering
 npm run test:smoke
 ```
 
-The smoke test uses seed 4817 at 1280x800 and reports a rough frame rate after a short drive. Set `TEST_URL` or `CHROME_PATH` to change the server or browser. Screenshots go to `.artifacts/smoke/`.
+`stats:world` builds the city in Node and prints how long that takes and how much each preset has to draw. The rendering test checks the changes made to three.js and N8AO: shader reuse, soft shading, and losing and restoring the graphics context. The smoke test uses seed 4817 at 1280x800 and reports a rough frame rate after a short drive. Screenshots go to `.artifacts/smoke/`.
 
-The browser checks cover ambient occlusion loading and unloading, all cameras, streaming, origin rebasing, screen sizes and density overrides. Unit tests run with `npm test`.
-
-Timings are recorded with Chromium's software renderer, so they're only useful for comparing builds on the same machine. They don't predict frame rates on phones.
+Timings are only useful for comparing builds on the same machine. They don't predict frame rates on phones.

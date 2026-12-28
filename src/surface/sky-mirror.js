@@ -54,11 +54,15 @@ vec3 skyMirror( vec3 color, vec3 place ) {
 			round *= round; round *= round;
 			amount = ( amount + 0.5 * round * round ) * surfacePanes;
 		}
+		if ( surfaceWater > 0.0 && mirroredAt.w > 0.0 ) sky = mirroredInWater( sky, toward, surfaceNormal, distance( place, cameraPosition ) );
 		if ( surfaceWet > 0.0 ) {
 			// A film of water takes some of it, a puddle all it can
 			amount = max( amount, max( surfaceWet * surfaceGloss * ( 0.07 + 0.78 * glancing * sqrt( glancing ) ), surfacePool * ( 0.16 + 0.84 * glancing ) ) );
 			// (too little to see on a roof, from above or under snow: its walls are not looked up)
-			if ( amount > 0.06 ) sky = streetMirror( place, ray, sky );
+			if ( amount > 0.06 ) {
+				sky = streetMirror( place, ray, sky );
+				if ( mirroredAt.z > 0.0 && abs( place.y - streetFrame.z ) < 0.4 ) sky = mirroredInStreet( sky, 1.0 - 0.8 * surfacePool );
+			}
 		}
 		color = mix( color, sky, ( amount + 0.22 * surfaceRing ) * ( 1.0 - surfaceSnowed ) );
 	}

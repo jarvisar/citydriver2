@@ -3,7 +3,7 @@ import { CITY, cityStyleDistrict } from './city.js';
 import { PAVEMENT_LEVEL } from './city-route.js';
 import { seededRandom } from './route.js';
 import { WalkSpace } from './city-walks.js';
-import { KERBSIDE } from './city-streets.js';
+import { KERBSIDE } from './street-furniture.js';
 import { cityWalker, walkerFloat, walkerAppearance, setWalkerAppearance, setWalkerTurn, addWalkerAlert } from './city-life.js';
 import { lookYaw, glance, lean, nearestOnLoop, walkPose, walkedAt } from './pedestrian-reactions.js';
 import { BUS_MODEL, BUS_DOORS, BUS_ROADS } from '../traffic-models.js';

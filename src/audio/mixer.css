@@ -9,7 +9,7 @@
 .audio-presets button { flex: 1; min-height: 38px; padding: 7px 4px; font-size: 11px; font-weight: 550; border: 1px solid transparent; border-radius: 7px; background: transparent; }
 .audio-presets button:hover { background: color-mix(in srgb, var(--ink) 8%, transparent); }
 .audio-presets button[aria-pressed=true] { background: var(--ink); color: var(--cream); border-color: var(--ink); }
-.audio-mixer .audio-description { margin: 9px 0 12px; font-size: 11px; line-height: 1.5; opacity: .65; }
+.audio-mixer .audio-description { margin: 9px 0 12px; font-size: 12px; line-height: 1.5; opacity: .65; }
 .audio-mixer .audio-description:last-child { margin-bottom: 0; }
 .audio-channel { display: grid; grid-template-columns: 1fr auto; align-items: center; margin-top: 10px; font-size: 12px; }
 .audio-channel:first-child { margin-top: 18px; padding-bottom: 10px; margin-bottom: 14px; border-bottom: 1px solid var(--ui-line); }
@@ -22,6 +22,6 @@
 .audio-channel input::-webkit-slider-thumb { appearance: none; -webkit-appearance: none; width: 16px; height: 16px; margin-top: -6px; border: 2px solid var(--cream); border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 1px var(--ui-line); }
 .audio-channel input::-moz-range-thumb { box-sizing: border-box; width: 16px; height: 16px; border: 2px solid var(--cream); border-radius: 50%; background: var(--ink); box-shadow: 0 0 0 1px var(--ui-line); }
 .audio-mixer :is(button, input):focus-visible { outline: 2px solid var(--ink); outline-offset: 3px; }
-.audio-mixer #audio-night { margin-top: 16px; font-size: 11px; }
+.audio-mixer #audio-night { margin-top: 16px; font-size: 14px; }
 @media (prefers-reduced-motion: reduce) { .audio-mixer-toggle .audio-chevron { transition: none; } }
 @media (forced-colors: active) { .audio-channel input { appearance: auto; -webkit-appearance: auto; accent-color: auto; } }

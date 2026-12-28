@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { randomAt } from './route.js';
-import { AIR_LIGHT, AIR_DRAW, airUniforms, bindAir, whiteUnder } from '../surface/air-light.js';
+import { AIR_LIGHT, AIR_DRAW, airUniforms, whiteUnder } from '../surface/air-light.js';
 import { RoadSpray } from './road-spray.js';
 
 // Rain, snow and blown leaves, moved wholly by the shaders: each drop has a
@@ -412,7 +412,7 @@ export class Precipitation {
   // For the lens about to draw (each eye's, in a headset)
   follow(mesh, renderer, scene, camera) {
     const { uniforms } = mesh.material, { lens, facing } = this, e = camera.matrixWorld.elements;
-    bindAir(uniforms, scene.fog);
+    if (scene.fog?.isPlayerFog) scene.fog.bind(uniforms);
     lens.set(e[12], e[13], e[14]); facing.set(-e[8], -e[10]);
     renderer.getCurrentViewport(view);
     uniforms.screen.value.set(view.z / 2, view.w / 2, mesh.userData.count ?? 0);

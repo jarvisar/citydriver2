@@ -47,8 +47,8 @@ const display = (size, weight = 600) => `${weight} ${size}px ${UI.display}`;
 function fit(ctx, text, width) {
   if (ctx.measureText(text).width <= width) return text;
   let end = text.length;
-  while (end > 1 && ctx.measureText(`${text.slice(0, end)}…`).width > width) end--;
-  return `${text.slice(0, end)}…`;
+  while (end > 1 && ctx.measureText(`${text.slice(0, end)}...`).width > width) end--;
+  return `${text.slice(0, end)}...`;
 }
 // Hint lines break between their ' · ' parts where they can.
 function wrap(ctx, text, width) {
@@ -62,6 +62,14 @@ function wrap(ctx, text, width) {
     lines.push(line);
   }
   return lines;
+}
+// A message on up to two lines, broken between its ' · ' parts where that does it, else between words
+function fold(ctx, text, width) {
+  const lines = wrap(ctx, text, width);
+  if (lines.length <= 2 && lines.every(line => ctx.measureText(line).width <= width)) return lines;
+  const words = text.split(' '); let first = words.shift();
+  while (words.length && ctx.measureText(`${first} ${words[0]}`).width <= width) first += ` ${words.shift()}`;
+  return [first, words.join(' ')].map(line => line.replace(/^· | ·$/g, '')).filter(Boolean);
 }
 // Pour a long list down two columns a page, with a heading over each group
 // (again at the top of a page it carries on to).
@@ -149,7 +157,7 @@ class Panel {
 // A menu model is `{ id, title, subtitle, hint, columns, flow, image, items }`.
 // Each item has a `label` and `activate`, and may have `value`, `toggle`
 // (on/off), `swatch` (a color), `current`, `primary`, `disabled`, `header`
-// (the action beside the title, as Resume is on the pause screen), `footer`,
+// (an action beside the title, as Resume is on the pause screen), `footer`,
 // `column` (0 or 1) and `group` (a heading over its rows). `flow` pours a long
 // list into two columns of pages; `mark` is an image beside the title.
 export class VRStatus {
@@ -164,8 +172,8 @@ export class VRStatus {
   build() {
     if (this.menu) return;
     this.menuFrame = new THREE.Group(); this.anchor.add(this.menuFrame);
-    // (1280 px tall: free drive's pause menu runs to about 1130)
-    this.menu = new Panel(this.menuFrame, MENU, 1280, 1000); this.menu.hang(MENU);
+    // (free drive's pause menu, the tallest, runs to about 1260 px. scripts/vr-review.mjs and tests/xr.test.js check that nothing is taller than the canvas)
+    this.menu = new Panel(this.menuFrame, MENU, 1344, 1000); this.menu.hang(MENU);
     this.hudFrame = new THREE.Group(); this.anchor.add(this.hudFrame);
     this.hudPanel = new Panel(this.hudFrame, HUD, 256, 999); this.hudPanel.hang(HUD);
     // A beam from each hand while a menu is up, and a dot where it points.
@@ -194,7 +202,8 @@ export class VRStatus {
     for (const { ray, cursor } of this.rays ?? []) ray.visible = cursor.visible = false;
   }
   get visible() { return Boolean(this.model); }
-  toast(text, tone = '') { this.flash = { text, tone, until: performance.now() + 2200 }; }
+  // (`time`, ms: as long as the page shows it)
+  toast(text, tone = '', time = 2200) { this.flash = { text, tone, until: performance.now() + time }; }
   // The mode's accent for the main action, switches and the HUD's headings;
   // whatever is showing is drawn again in it
   setAccent(mode) {
@@ -285,11 +294,12 @@ export class VRStatus {
     const column = two && !model.image ? (inner - COLUMN_GAP) / 2 : inner;
     this.regions = [];
     const place = (index, x, y, w, h = ROW) => this.regions.push({ index, x, y, width: w, height: h });
-    // Header: the title and a line under it, with the header action beside them.
+    // Header: the title with the header actions beside it (the first at the end), and a line under them.
     let y = PAD;
-    const mark = model.mark?.complete ? 64 : 0, titleX = PAD + (mark ? mark + 16 : 0);
-    const titleWidth = inner - (titleX - PAD) - (header.length || this.pages > 1 ? 260 : 0);
-    if (header.length) place(header[0], width - PAD - 240, y, 240, 70);
+    const mark = model.mark?.complete ? 64 : 0, titleX = PAD + (mark ? mark + 16 : 0), subWidth = inner - (titleX - PAD);
+    let right = width - PAD;
+    header.forEach((index, i) => { const w = i ? 180 : 240; place(index, right - w, y, w, 70); right -= w + 20; });
+    const titleWidth = header.length ? right - titleX : subWidth - (this.pages > 1 ? 260 : 0);
     y += Math.max(56 + (model.subtitle ? 38 : 0), header.length ? 74 : 0) + 26;
     const top = y, columnsY = [top, top], headings = [];
     if (model.image) {
@@ -345,7 +355,7 @@ export class VRStatus {
     if (model.wordmark) { ctx.font = font(50, 750); ctx.letterSpacing = '-3px'; ctx.fillText(fit(ctx, model.title ?? '', titleWidth), titleX, PAD + 46); }
     else { ctx.font = display(50); ctx.letterSpacing = '1px'; ctx.fillText(fit(ctx, (model.title ?? '').toUpperCase(), titleWidth), titleX, PAD + 48); }
     ctx.letterSpacing = '0px';
-    if (model.subtitle) { ctx.fillStyle = UI.muted; ctx.font = font(27); ctx.fillText(fit(ctx, model.subtitle, titleWidth), titleX, PAD + 90); }
+    if (model.subtitle) { ctx.fillStyle = UI.muted; ctx.font = font(27); ctx.fillText(fit(ctx, model.subtitle, subWidth), titleX, PAD + (header.length ? 97 : 90)); }
     ctx.font = display(25); ctx.fillStyle = UI.gold; ctx.letterSpacing = '2px';
     for (const heading of headings) ctx.fillText(heading.text.toUpperCase(), heading.x + 2, heading.y + 28);
     ctx.letterSpacing = '0px';
@@ -435,6 +445,15 @@ export class VRStatus {
       ctx.fillText(fit(ctx, text, width), x, y);
     };
     const toast = flash && { text: flash.text, color: TONES[flash.tone] ?? UI.text };
+    // The card's title and the line under it. A message takes that line, or both if it is too long for one.
+    const words = (title, detail, x, w, size, titleY, detailY) => {
+      ctx.font = font(26, 700);
+      const said = toast && ctx.measureText(toast.text).width > w ? fold(ctx, toast.text, w) : null;
+      if (said) { said.forEach((text, i) => line(text, x, titleY - 4 + i * 34, 26, 700, toast.color, w)); return; }
+      line(title, x, titleY, size, 500, UI.text, w, 'left', display);
+      ctx.font = font(26);
+      line(toast?.text ?? detail, x, detailY, !toast && ctx.measureText(detail).width > w ? 22 : 26, toast ? 700 : 400, toast?.color ?? UI.muted, w);
+    };
     if (model.taxi || model.free) {
       // (free drive has no clock: its heading sits where the clock would)
       if (model.free) { glass(0, 160); line(model.heading, 80, 104, 64, 600, UI.gold, 140, 'center', display); }
@@ -464,8 +483,7 @@ export class VRStatus {
         box(ctx, x + 2, H - 11, Math.max(8, (w - 4) * model.timer.fraction), 8, 4, TONES[model.timer.tone] ?? UI.accent, null);
       }
       ctx.letterSpacing = '1px'; line(model.stage.toUpperCase(), x + 24, 44, 26, 600, UI.accent, right - x - 24, 'left', display); ctx.letterSpacing = '0px';
-      line(model.title, x + 24, 90, 40, 500, UI.text, w - 48, 'left', display);
-      line(toast?.text ?? model.detail, x + 24, 128, 26, toast ? 700 : 400, toast?.color ?? UI.muted, w - 48);
+      words(model.title, model.detail, x + 24, w - 48, 40, 90, 128);
       // The money lit up in a meter's readout
       glass(W - 160, 160, UI.readout, UI.edge, 'well');
       ctx.shadowColor = UI.accent; ctx.shadowBlur = 14;
@@ -477,8 +495,7 @@ export class VRStatus {
       glass(x - 120, 108);
       line(model.heading, x - 66, 98, 58, 600, UI.gold, 90, 'center', display);
       glass(x, w);
-      line(model.place, x + 26, 68, 38, 500, UI.text, w - 52, 'left', display);
-      line(toast?.text ?? model.cash ?? model.weather, x + 26, 112, 26, toast ? 700 : 400, toast?.color ?? UI.muted, w - 52);
+      words(model.place, model.cash, x + 26, w - 52, 38, 68, 112);
     }
     let height = H;
     if (model.hint) {
@@ -486,10 +503,10 @@ export class VRStatus {
       const hints = wrap(ctx, model.hint, W - 76), size = hints.length > 1 ? 21 : 23;
       ctx.font = font(size);
       const hw = Math.min(W - 40, Math.max(...hints.map(text => ctx.measureText(text).width)) + 44);
-      box(ctx, (W - hw) / 2, H + 14, hw, 44, 22, UI.glass, UI.edge);
-      // Keep the same dashboard footprint, including the final pause control.
-      hints.forEach((text, i) => line(text, W / 2, hints.length > 1 ? H + 31 + i * 21 : H + 44, size, 400, UI.text, hw - 36, 'center'));
-      height = H + 60;
+      const tall = hints.length > 1 ? 66 : 44;
+      box(ctx, (W - hw) / 2, H + 14, hw, tall, 22, UI.glass, UI.edge);
+      hints.forEach((text, i) => line(text, W / 2, hints.length > 1 ? H + 41 + i * 25 : H + 44, size, 400, UI.text, hw - 36, 'center'));
+      height = H + 16 + tall;
     }
     panel.crop(W, height + 2);
   }
@@ -503,8 +520,9 @@ export class VRStatus {
     this.menuFrame.rotation.set(0, Math.atan2(-this.facing.x, -this.facing.z), 0);
     this.placed = true;
   }
+  // The controllers' beams on the menu. True if one of them pressed a row.
   point(frame, referenceSpace, rig, enabled) {
-    if (!this.menu?.mesh.visible || !frame) return;
+    if (!this.menu?.mesh.visible || !frame) return false;
     if (!this.placed) this.placeMenu();
     const mesh = this.menu.mesh;
     mesh.updateWorldMatrix(true, false);
@@ -548,5 +566,6 @@ export class VRStatus {
     this.settle = false;
     if (moved !== undefined && moved !== this.selected) { this.selected = moved; this.update(this.model); }
     activate?.();
+    return Boolean(activate);
   }
 }

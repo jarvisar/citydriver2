@@ -228,7 +228,7 @@ function* coppertop(kit, w, v, k) {
   turned(n, [[r(1.9), 1.9], [r(28), 28]], brick, 0, v);
   yield;
   // Piers up every other side, and arches over the ones between
-  const low = ring(n, r(1.9), 0, v), high = ring(n, r(28), 0, v), lean = (r(1.9) - r(28)) * Math.cos(Math.PI / n);
+  const low = ring(n, r(1.9), 0, v), lean = (r(1.9) - r(28)) * Math.cos(Math.PI / n);
   for (let i = 1; i < n; i += 2) {
     const f = edgeFacade(kit.c, low[i], low[(i + 1) % n]), a = f.span / 2, b = r(28) * Math.sin(Math.PI / n), out = .3;
     patch(f, [[-a, 1.6, out], [a, 1.6, out], [b, 28, out - lean], [-b, 28, out - lean]], brick[1]);
@@ -615,7 +615,7 @@ function* smockMill(kit, w) {
 // A slim whitewashed tower on a tarred foot, a balcony high up under a copper
 // onion cap, and eight sails
 function* whiteMill(kit, w) {
-  const { nameBoard } = kit, { near, turned, wall, arched, beam, ring } = w, n = 12, white = ['#efe9db', '#e1d9c8'], blue = '#5b7f8f', r = y => 5.6 - 2 * (y - 1.7) / 29.9;
+  const { nameBoard } = kit, { turned, wall, arched, ring } = w, n = 12, white = ['#efe9db', '#e1d9c8'], blue = '#5b7f8f', r = y => 5.6 - 2 * (y - 1.7) / 29.9;
   turned(n, [[5.95, 0], [5.95, .5], [5.75, .5], [5.7, 1.7], [r(1.7), 1.7]], '#5a5d5c');
   turned(n, [[r(1.7), 1.7], [r(31.6), 31.6]], white);
   yield;

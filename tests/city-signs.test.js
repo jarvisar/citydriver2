@@ -1,11 +1,12 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { readFileSync } from 'node:fs';
 import { SHEET_SIGNS, SIGN_SHEET_SIZE } from '../src/world/city-sign-sheet.js';
 import { SIGN_CATALOG, SIGN_ATLAS, SIGN_USES, SIGNS_BY_USE, BUSINESS_SIGNS, DISCOVERY_SIGNS, dealSign, createSignMaterials } from '../src/world/city-signs.js';
 import { CitydriverWorld } from '../src/world/citydriver-world.js';
 import { createGlassMaterial } from '../src/world/city-glass.js';
 import * as THREE from 'three';
-import { hangs, crownSign, upstairsSign } from '../src/world/city-building-signs.js';
+import { CROWN_SIGNS, hangs, crownSign, upstairsSign } from '../src/world/city-building-signs.js';
 import { planLot, shopFront } from '../src/world/city-buildings.js';
 import { edgeFacade, edgeWindows, windowBays } from '../src/world/city-building-parts.js';
 import { CITY } from '../src/world/city.js';
@@ -15,6 +16,14 @@ import { seededRandom } from '../src/world/route.js';
 import { averagePoint, calcPolygonArea, insidePolygon } from '../src/mapgen/polygon-util.js';
 
 const apart = (a, b, gap = 0) => a[0] + a[2] + gap <= b[0] || b[0] + b[2] + gap <= a[0] || a[1] + a[3] + gap <= b[1] || b[1] + b[3] + gap <= a[1];
+
+test('the worker that draws the atlas does not load the city', () => {
+  // (a second city was generated in it, and the production build failed: a worker's file can't await one)
+  const loaded = new Set([new URL('../src/world/sign-atlas-worker.js', import.meta.url).href]);
+  for (const file of loaded) for (const [, from] of readFileSync(new URL(file), 'utf8').matchAll(/^(?:import|export) .*from '(\..*)';/gm)) loaded.add(new URL(from, file).href);
+  assert.ok(loaded.size > 4);
+  assert.ok(![...loaded].some(file => file.endsWith('/city.js')), 'the city is loaded');
+});
 
 test('every design on the sheet is cataloged once, inside the sheet and clear of the others', () => {
   assert.ok(SHEET_SIGNS.length >= 120);
@@ -47,7 +56,7 @@ test('the atlas gives every face a rectangle of its own at the face\'s proportio
 });
 
 test('every business sign on the sheet is up somewhere in the city, each kind of building with its own', () => {
-  const c = { east: 0, start: 0 }, shown = new Set(), mounts = {};
+  const c = { east: 0, start: 0 }, shown = new Set(), mounts = {}, roofs = [];
   CITY.lots.forEach((polygon, index) => {
     const lot = { polygon, index, block: CITY.lotBlocks[index], edges: CITY.lotEdges[index], depth: CITY.lotDepths[index], centre: averagePoint(polygon), area: calcPolygonArea(polygon), seed: index * 7919 };
     const plan = planLot(c, lot);
@@ -62,7 +71,11 @@ test('every business sign on the sheet is up somewhere in the city, each kind of
     if (shop) assert.ok(plan.shopfront && shop.uses.includes('shop'));
     if (lobby) assert.ok(['office', 'atrium'].includes(plan.type) && lobby.uses.includes('firm'));
     if (works) assert.ok(plan.type === 'warehouse' && works.uses.includes('works'));
-    if (crown) assert.ok(plan.floors >= 5 && crown.uses.some(use => use === 'firm' || use === 'home'));
+    if (crown) {
+      assert.ok(plan.floors >= 5 && (CROWN_SIGNS.includes(crown) || crown.uses.includes('home')));
+      if (lobby && crown.uses.includes('firm')) assert.equal(lobby, crown, 'the firm on the roof is the one at the door');
+      roofs.push({ crown, ...lot.centre });
+    }
     if (upstairs) assert.ok(plan.shopfront && upstairs.uses.includes('upstairs') && upstairs !== shop);
     assert.ok(!vacant || !shop, 'an empty shop has no name');
     assert.equal(new Set(decals).size, decals.length, 'no sticker twice in one window');
@@ -71,6 +84,9 @@ test('every business sign on the sheet is up somewhere in the city, each kind of
   assert.deepEqual(missing, [], 'every design is used');
   for (const mount of ['shop', 'upstairs', 'lobby', 'crown', 'works', 'board', 'poster']) assert.ok(mounts[mount] > 3, `${mount} signs are up`);
   assert.ok(mounts.shop > mounts.poster * 8, 'most shops are let');
+  // (from the firms' designs alone three in four had their twin on a roof close by)
+  const twins = roofs.filter(a => roofs.some(b => a !== b && a.crown === b.crown && Math.hypot(a.x - b.x, a.y - b.y) < 200));
+  assert.ok(twins.length < roofs.length * .3, `${twins.length} of ${roofs.length} roof boards have the same one within 200 m`);
 });
 
 test('a block deals each use\'s signs in turn, only from that use', () => {
@@ -223,5 +239,11 @@ test('signs are lit like the paint round them, light up after dark, and stay in 
   assert.ok(glass.userData.shopGlow.value > .5, 'shop windows lit at night');
   CitydriverWorld.prototype.setWindowGlow.call(world, 0);
   assert.equal(signs.userData.glow.value, 0, 'plain paint by day');
-  assert.equal(glass.userData.shopGlow.value, 0, 'plain glass by day');
+  assert.equal(glass.userData.shopGlow.value, 0, 'no lamps in the shops by day');
+  // By day the shops are seen by daylight, which gives way to their lamps
+  // without a dip on the way
+  const { shopDay, shopGlow } = glass.userData, shown = [];
+  for (let k = 0; k <= 100; k++) { CitydriverWorld.prototype.setWindowGlow.call(world, k / 100); shown.push(shopDay.value + shopGlow.value); }
+  assert.ok(shown[0] > .1 && shown[0] < .3 && shopDay.value === 0, 'daylight by day, lamps alone by night');
+  assert.ok(shown.every((value, k) => !k || value >= shown[k - 1] && value - shown[k - 1] < .02), 'never darker, and never in a step');
 });

@@ -8,9 +8,11 @@
 // a pedestrian over loses it, and a chain going when time runs out plays on.
 
 import { randomAt } from './world/route.js';
+import { Save } from './save.js';
+import { lengthText } from './units.js';
 
 // The truck, in site-work orange (see CARS.demolition)
-export const DEMOLITION_CAR = 'demolition', DEMOLITION_PAINT = '#e27a24';
+export const DEMOLITION_CAR = 'demolition';
 export const RUN_SECONDS = 60;
 // Wrecking a moving car adds this much to the clock, which holds no more than MAX_SECONDS
 export const TAKEDOWN_SECONDS = 3, MAX_SECONDS = 120;
@@ -25,8 +27,6 @@ export const chainMultiplier = chain => Math.min(MULTIPLIER_MAX, 1 + Math.floor(
 // combos do: holding ×5 takes a smash every 1.7 s
 export const CHAIN_TIGHTEN = .2;
 export const chainSeconds = multiplier => CHAIN_SECONDS - CHAIN_TIGHTEN * (multiplier - 1);
-// Called out as the multiplier climbs
-export const CALLOUTS = ['', '', 'Smash', 'Wrecking', 'Rampage', 'Total chaos'];
 export const FINE = 10000, FINE_GAP = 1;
 // Each smash tops up the boost, as a taxi's stunts do, and a wreck more
 export const SMASH_BOOST = .06, WRECK_BOOST = .2;
@@ -67,7 +67,7 @@ export const PIECE_NAMES = {
 // them earned most of every big run's score (1.3M of 1.6M in one bot run).
 export const CAR_PRICES = { hatchback: 14000, sedan: 19000, taxi: 19000, wagon: 21000, pickup: 26000, van: 29000, ambulance: 34000, demolition: 38000, fireengine: 42000, bus: 45000 };
 export const PARKED_SHARE = .5;
-const CAR_NAMES = { hatchback: 'Hatchback', sedan: 'Sedan', taxi: 'Cab', wagon: 'Estate', pickup: 'Pickup', van: 'Van', ambulance: 'Ambulance', demolition: 'Truck', fireengine: 'Fire engine', bus: 'Bus' };
+const CAR_NAMES = { hatchback: 'Hatchback', sedan: 'Sedan', taxi: 'Cab', wagon: 'Estate wagon', pickup: 'Pickup', van: 'Van', ambulance: 'Ambulance', demolition: 'Truck', fireengine: 'Fire engine', bus: 'Bus' };
 const CAR_PRICE = 18000;
 // A blow closing at WRECK_SPEED (m/s) writes a car off at once; slower ones
 // dent it by the square of their speed, so it pays to hit hard. Under
@@ -116,7 +116,7 @@ export function runContracts(runs, rank = 0) {
 // before contracts and the last chain made runs longer, and before a
 // pedestrian hit by debris stopped costing the chain.)
 export const DEMOLITION_RANKS = [
-  { id: 'none', badge: '–', name: 'Fender bender', min: 0 },
+  { id: 'none', badge: '-', name: 'Fender bender', min: 0 },
   { id: 'd', badge: 'D', name: 'Nuisance', min: 50000 },
   { id: 'c', badge: 'C', name: 'Vandal', min: 125000 },
   { id: 'b', badge: 'B', name: 'Menace', min: 250000 },
@@ -135,16 +135,15 @@ export const SCORE_SLOTS = 5;
 const validCount = value => Number.isSafeInteger(value) && value >= 0;
 export class DemolitionRecords {
   constructor(storage = null) {
-    this.storage = storage; this.saved = Boolean(storage); this.scores = []; this.runs = 0; this.lifetime = 0;
-    // The save as this tab last read or wrote it (see TaxiFleet.sync)
-    this.seen = null;
-    try {
-      this.seen = storage?.getItem(SCORES_KEY) ?? null;
-      this.load(JSON.parse(this.seen ?? 'null'));
-    } catch { /* Corrupt or unavailable storage starts a fresh table. */ }
+    this.store = new Save(storage, SCORES_KEY, 1); this.scores = []; this.runs = 0; this.lifetime = 0;
+    this.sync();
   }
-  load(data) {
-    if (data?.version !== 1) return;
+  get saved() { return this.store.kept; }
+  // Picks up a save made since this tab's last, by another tab, as the fleet does
+  sync() {
+    const data = this.store.read();
+    if (!data) return;
+    if (data.version !== 1) { this.store.damaged = true; return; }
     if (validCount(data.runs)) this.runs = data.runs;
     if (validCount(data.lifetime)) this.lifetime = data.lifetime;
     this.scores = (Array.isArray(data.scores) ? data.scores : []).filter(entry => validCount(entry?.score) && entry.score > 0)
@@ -152,23 +151,9 @@ export class DemolitionRecords {
         chain: validCount(chain) ? chain : 0, date: typeof date === 'string' ? date.slice(0, 10) : '' }))
       .sort((a, b) => b.score - a.score).slice(0, SCORE_SLOTS);
   }
-  // Picks up another tab's save before a change, as the fleet does
-  sync() {
-    if (!this.saved) return;
-    let text;
-    try { text = this.storage.getItem(SCORES_KEY); } catch { return; }
-    if (text === this.seen) return;
-    this.seen = text;
-    try { this.load(JSON.parse(text ?? 'null')); } catch { /* Keep this tab's table. */ }
-  }
   get best() { return this.scores[0]?.score ?? 0; }
   save() {
-    try {
-      if (!this.storage) throw new Error('Storage unavailable');
-      const text = JSON.stringify({ version: 1, runs: this.runs, lifetime: this.lifetime, scores: this.scores });
-      this.storage.setItem(SCORES_KEY, text);
-      this.seen = text; this.saved = true;
-    } catch { this.saved = false; }
+    this.store.write({ runs: this.runs, lifetime: this.lifetime, scores: this.scores });
   }
   // Closes a run: its place in the table (from 0), or -1 if it missed it
   record(run, now = Date.now()) {
@@ -208,8 +193,8 @@ export class DemolitionRun {
     this.chain = 0; this.pot = 0; this.chainTime = 0; this.boost = 1; this.boostActive = false;
     this.events = []; this.summary = null; this.last = null; this.cars = new WeakMap();
     // What the run can be measured by, on the results screen
-    this.smashed = 0; this.carsHit = 0; this.wrecked = 0; this.takedowns = 0; this.trees = 0; this.people = 0; this.fines = 0; this.fineCount = 0;
-    this.bestChain = 0; this.bestMultiplier = 1; this.bestBank = 0; this.biggest = null; this.bonusSeconds = 0; this.paid = 0; this.banked = 0;
+    this.smashed = 0; this.carsHit = 0; this.wrecked = 0; this.takedowns = 0; this.fines = 0; this.fineCount = 0;
+    this.bestChain = 0; this.bestMultiplier = 1; this.bestBank = 0; this.bonusSeconds = 0; this.paid = 0; this.banked = 0;
     this.previousBest = this.records.best; this.overtime = false; this.beatBest = false; this.fined = -Infinity;
     // What the contracts count besides the run's own numbers: furniture by kind, parked cars written off
     this.tally = { parkedWrecks: 0, signals: 0 };
@@ -248,6 +233,12 @@ export class DemolitionRun {
         text: `Contract done · ${contract.text}${seconds ? ` · +${seconds}s` : ''}` });
     }
   }
+  // The car put back on the road costs time, but not once the clock has run out. Returns the seconds.
+  penalize(seconds) {
+    if (this.overtime) return 0;
+    this.timeLeft = Math.max(0, this.timeLeft - seconds);
+    return seconds;
+  }
   // Boost is metered, as on a taxi run; smashing fills it
   controls(dt, input) {
     const gas = input.forward > 0 || input.touchDrive?.amount > .1;
@@ -268,9 +259,8 @@ export class DemolitionRun {
     this.bestChain = Math.max(this.bestChain, this.chain); this.bestMultiplier = Math.max(this.bestMultiplier, multiplier);
     this.boost = Math.min(1, this.boost + (kind === 'wreck' ? WRECK_BOOST : SMASH_BOOST));
     this.last = { label, value: earned, kind, at: this.elapsed };
-    if (!this.biggest || earned > this.biggest.value) this.biggest = { label, value: earned };
     this.events.push({ kind, label, value: earned, price: value, chain: this.chain, multiplier, x: at?.x ?? 0, y: at?.y ?? 0, z: at?.z ?? 0, ...extra });
-    if (multiplier > before) this.events.push({ kind: 'multiplier', multiplier, text: `${CALLOUTS[multiplier]}! ×${multiplier}` });
+    if (multiplier > before) this.events.push({ kind: 'multiplier', multiplier });
     return value;
   }
   // Furniture knocked loose: `kinds` are its pieces (see LooseProps)
@@ -279,7 +269,7 @@ export class DemolitionRun {
     const value = kinds.reduce((sum, kind) => sum + (PRICES[kind] ?? 0), 0);
     if (!value) return 0;
     this.begin();
-    this.smashed++; if (kinds.includes('tree')) this.trees++;
+    this.smashed++;
     const kind = kinds[0], label = kinds.length > 1 && kind === 'table' ? 'Cafe terrace' : PIECE_NAMES[kind] ?? 'Street furniture';
     this.tally[kind] = (this.tally[kind] ?? 0) + 1;
     if (kind === 'signal' || kind === 'mast') this.tally.signals++;
@@ -329,7 +319,6 @@ export class DemolitionRun {
   pedestrian(at = null, by = 'player', kind = null) {
     if (!this.running) return;
     const bail = by === 'player', lost = bail ? this.pending : 0, fine = kind !== 'person' && this.elapsed - this.fined >= FINE_GAP ? FINE : 0;
-    this.people++;
     if (fine) { this.fines += fine; this.fineCount++; this.score -= fine; this.fined = this.elapsed; }
     if (bail) { this.chain = 0; this.pot = 0; this.chainTime = 0; }
     if (!fine && !lost) return;
@@ -372,7 +361,7 @@ export class DemolitionRun {
     if (!this.running || !this.chain || event.landing === 'spun' || event.landing === 'splash') return;
     this.chainTime = Math.max(this.chainTime, chainSeconds(this.multiplier));
     // (a drop off something, onto a car, is kept quietly)
-    if (event.distance >= AIR_NEWS) this.events.push({ kind: 'progress', text: `Air · ${Math.round(event.distance)} m · chain ×${this.multiplier} kept` });
+    if (event.distance >= AIR_NEWS) this.events.push({ kind: 'progress', text: `Air · ${lengthText(event.distance)} · chain ×${this.multiplier} kept` });
   }
   finish() {
     this.bank();

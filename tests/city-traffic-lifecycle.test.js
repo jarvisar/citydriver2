@@ -37,6 +37,25 @@ test('disabled city traffic stays hidden and still through resets, then respawns
   }
 });
 
+test('with the traffic off the signals still keep time', t => {
+  const { player, traffic } = setup(t), before = traffic.time;
+  traffic.setEnabled(false, player);
+  for (let i = 0; i < 60; i++) traffic.update(1 / 60, player);
+  assert.ok(Math.abs(traffic.time - before - 1) < 1e-6, `${(traffic.time - before).toFixed(2)} s on`);
+});
+
+test('a car once held for the player drives on after the traffic starts again', t => {
+  const { player, traffic } = setup(t);
+  // (as OnFoot.hold does, a while into a drive)
+  traffic.time = 300;
+  const cars = traffic.vehicles.filter(car => car.edge && !car.service && !car.duty);
+  for (const car of cars) car.waiting = traffic.time + .5;
+  traffic.setEnabled(false, player); traffic.setEnabled(true, player);
+  for (let i = 0; i < 240; i++) traffic.update(1 / 60, player);
+  const moved = cars.filter(car => car.speed > 2).length;
+  assert.ok(moved > cars.length / 3, `${moved} of ${cars.length} driving`);
+});
+
 test('the city fleet uses all road-car shapes, varied paint and finite shared geometry', t => {
   const { traffic } = setup(t);
   const cars = traffic.vehicles.filter(car => !car.service);

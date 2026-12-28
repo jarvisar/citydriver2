@@ -2,9 +2,12 @@ import { createHash } from 'node:crypto';
 import { readFile, readdir, writeFile } from 'node:fs/promises';
 import path from 'node:path';
 
+// Files on the site that the game never loads: they stay out of its offline cache
+const SITE_ONLY = /^(screenshots\/|robots\.txt$|sitemap\.xml$)/;
+
 // Keep installation support independent of the scene and its HTML.
 export function citydriverPwa() {
-  let config;
+  let config, written = false;
   return {
     name: 'citydriver-pwa',
     configResolved(resolved) { config = resolved; },
@@ -25,15 +28,17 @@ export function citydriverPwa() {
         },
       ];
     },
+    writeBundle() { written = true; },
     async closeBundle() {
-      if (config.command !== 'build') return;
+      // (called for a build that failed as well: with no files to list, that hid what went wrong)
+      if (config.command !== 'build' || !written) return;
       const outDir = path.resolve(config.root, config.build.outDir);
       const files = [];
       async function walk(directory, prefix = '') {
         for (const entry of await readdir(directory, { withFileTypes: true })) {
           const name = `${prefix}${entry.name}`;
           if (entry.isDirectory()) await walk(path.join(directory, entry.name), `${name}/`);
-          else if (name !== 'sw.js' && !name.endsWith('.map')) files.push(name);
+          else if (name !== 'sw.js' && !name.endsWith('.map') && !SITE_ONLY.test(name)) files.push(name);
         }
       }
       await walk(outDir);

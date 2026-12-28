@@ -486,7 +486,7 @@ export function* buildCityStages(seed = SEED) {
     if (hairline(piece.outer)) { cornerPatches.push(piece.outer); continue; }
     const waterside = piece.outer.some(p => mask.at(p.x + 2, p.y) || mask.at(p.x - 2, p.y) || mask.at(p.x, p.y + 2) || mask.at(p.x, p.y - 2));
     if (!waterside || (calcPolygonArea(piece.outer) < 4 && touchesRoad(piece.outer))) { cornerPatches.push(piece.outer); continue; }
-    walks.push({ points: [], halfWidth: QUAY / 2, polygon: piece.outer, road: null, filler: true });
+    walks.push({ points: [], halfWidth: QUAY / 2, polygon: piece.outer, road: null });
   }
   for (const walk of walks) pavement.add(walk.polygon, { kind: 'quay', road: walk.road });
   yield 'bridges';

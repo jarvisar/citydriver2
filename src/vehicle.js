@@ -5,7 +5,8 @@ import { citydriverRoute } from './world/city-route.js';
 import { stableShadowDepth } from './world/shadow-depth.js';
 import { CARS, DEFAULT_CAR, DRAG, ROUTE_PAINT, carEntry, carStats } from './cars.js';
 import { createShapeCar } from './car-models.js';
-import { bodyMaterial, lampGlow, markedBody, wheelGeometry } from './traffic-models.js';
+import { bodyMaterial, easeBrake, lampGlow, markedBody, wheelMaterial } from './traffic-models.js';
+import { drivenWheel, rimWindows, WINDOW } from './wheels.js';
 import { createFormulaCar } from './formula-model.js';
 import { createSpecialCar } from './special-models.js';
 import { createHelicopter, Helicopter } from './helicopter.js';
@@ -38,9 +39,9 @@ function outline(group, points, [x0, x1], material) {
 // A group's plain parts drawn in one with its paint and lamps, as a road car
 // is (see markedBody). Plain is the default roughness with no metal or glow,
 // so only glass and chrome are left. `lamps` maps a stand-in material to its
-// lamp.
+// lamp, or to a shade of the paint.
 function markParts(group, paint, lamps, keep) {
-  const sets = { paint: [], details: [], headlights: [], taillights: [] };
+  const sets = { paint: [], shade: [], details: [], headlights: [], taillights: [] };
   let receive = false;
   for (const mesh of [...group.children]) {
     if (mesh === keep || !mesh.isMesh) continue;
@@ -89,10 +90,10 @@ export function createClassicCar(entry = carEntry(DEFAULT_CAR)) {
   // The paint, the hardtop, the tires and the lamps differ only in color and
   // glow, so they draw as one (see markParts). The lamps' materials only mark
   // their parts.
-  const head = lampGlow('#e9cc84', .24), tail = lampGlow('#b8220d', .1);
-  const paint = bodyMaterial('#d96143', { head: head.uniform, tail: tail.uniform }); const roof = mat('#f5e8c8'); const glass = mat('#36545a', { roughness: .3, metalness: .16 });
+  const head = lampGlow('#e9cc84', .24), tail = lampGlow('#b8220d', .1), brakeLamp = { value: 0 }, rolling = { value: new THREE.Vector2() };
+  const paint = bodyMaterial('#d96143', { head: head.uniform, tail: tail.uniform, brake: brakeLamp }); const roof = mat('#f5e8c8'); const glass = mat('#36545a', { roughness: .3, metalness: .16 });
   const tires = mat('#303b36'); const chrome = mat('#c9cbb6', { metalness: .2 });
-  const front = mat('#fff5cf'), rear = mat('#8e3328'), lamps = new Map([[front, 'headlights'], [rear, 'taillights']]);
+  const front = mat('#fff5cf'), rear = mat('#8e3328'), seam = mat('#9b9b9b'), lamps = new Map([[front, 'headlights'], [rear, 'taillights'], [seam, 'shade']]);
   const nightLights = [{ material: head.material, day: .24, night: 2.2 }, { material: tail.material, day: .1, night: 2.5 }];
   // A boxy tourer: the tub, a bonnet and a boot stepped up from it, and the
   // glasshouse under a cream hardtop.
@@ -106,6 +107,11 @@ export function createClassicCar(entry = carEntry(DEFAULT_CAR)) {
     for (const z of [-.795, .23, 1.035]) box(body, [.09, .78, .09], [side * .895, 1.58, z], paint);
     box(body, [.085, .16, 2], [side * .92, 1.24, .14], paint);
     for (const z of [.06, .7]) box(body, [.05, .05, .2], [side * 1.04, 1.14, z], chrome);
+    // The doors' edges, a hair proud of the tub: behind the front arch, between the doors, and down onto the back one
+    for (const [z, foot] of [[-.46, .6], [.23, .6], [.86, 1.07]]) {
+      const edge = new THREE.Mesh(new THREE.PlaneGeometry(.035, 1.2 - foot), seam);
+      edge.rotation.y = side * Math.PI / 2; edge.position.set(side * 1.031, (foot + 1.2) / 2, z); body.add(edge);
+    }
     // A door mirror on a foot at the sill, its glass facing back.
     box(body, [.1, .1, .1], [side * .97, 1.34, -.68], paint);
     box(body, [.2, .13, .07], [side * 1.1, 1.42, -.68], paint);
@@ -142,11 +148,18 @@ export function createClassicCar(entry = carEntry(DEFAULT_CAR)) {
   }
   markParts(rack, paint, lamps);
   const surfboard = new THREE.Group(); surfboard.name = 'surfboard'; body.add(surfboard);
+  // Two boards side by side, bottoms up, nose to the front, with a stripe
+  // down each and its fin standing at the tail. (One broad board, round at both
+  // ends, looked like a satellite dish from the chase camera.)
   const boardShape = new THREE.Shape();
-  boardShape.moveTo(0, -1.65); boardShape.quadraticCurveTo(.5, -1.35, .47, .65); boardShape.quadraticCurveTo(.43, 1.55, 0, 1.65); boardShape.quadraticCurveTo(-.43, 1.55, -.47, .65); boardShape.quadraticCurveTo(-.5, -1.35, 0, -1.65);
-  const board = new THREE.Mesh(new THREE.ExtrudeGeometry(boardShape, { depth: .11, bevelEnabled: false, curveSegments: 3 }), roof);
-  board.rotation.x = Math.PI / 2; board.position.set(.14, RACK + .11, .04); board.castShadow = true; surfboard.add(board);
-  box(surfboard, [.065, .02, 2.85], [.14, RACK + .115, .02], paint);
+  boardShape.moveTo(0, -1.72); boardShape.quadraticCurveTo(.3, -1.15, .31, 0); boardShape.quadraticCurveTo(.31, 1.1, .17, 1.6);
+  boardShape.lineTo(-.17, 1.6); boardShape.quadraticCurveTo(-.31, 1.1, -.31, 0); boardShape.quadraticCurveTo(-.3, -1.15, 0, -1.72);
+  for (const [x, color, stripe] of [[-.37, mat('#3f9c98'), roof], [.37, roof, paint]]) {
+    const board = new THREE.Mesh(new THREE.ExtrudeGeometry(boardShape, { depth: .09, bevelEnabled: false, curveSegments: 3 }), color);
+    board.rotation.x = Math.PI / 2; board.position.set(x, RACK + .09, .04); board.castShadow = true; surfboard.add(board);
+    box(surfboard, [.06, .02, 2.9], [x, RACK + .094, .02], stripe);
+    outline(surfboard, [[1.06, RACK + .08], [1.42, RACK + .08], [1.5, RACK + .34], [1.36, RACK + .3]], [x - .025, x + .025], stripe);
+  }
   markParts(surfboard, paint, lamps);
   // The spare hangs on the tail, clear of the lamps and the plate.
   const spare = new THREE.Group(); spare.name = 'desert-spare'; spare.position.set(0, 1.22, 2.095); body.add(spare);
@@ -154,6 +167,7 @@ export function createClassicCar(entry = carEntry(DEFAULT_CAR)) {
   spareTire.rotation.x = Math.PI / 2; spareTire.castShadow = true; spare.add(spareTire);
   const spareHub = new THREE.Mesh(new THREE.CylinderGeometry(.23, .23, .295, 10), roof);
   spareHub.rotation.x = Math.PI / 2; spare.add(spareHub);
+  const spareRim = new THREE.Mesh(rimWindows(.23), mat(WINDOW)); spareRim.position.z = .154; spare.add(spareRim); markParts(spare, paint, lamps);
   const roofBox = new THREE.Group(); roofBox.name = 'alpine-roof-box'; body.add(roofBox);
   // The box's nose is chamfered top and bottom, like a real one's.
   outline(roofBox, [[-.8, RACK + .07], [-.66, RACK], [1, RACK], [1.06, RACK + .05], [1.06, RACK + .3], [-.74, RACK + .3], [-.8, RACK + .25]], [-.62, .62], tires);
@@ -206,14 +220,12 @@ export function createClassicCar(entry = carEntry(DEFAULT_CAR)) {
   across(bike, .1, .02, [.045, axle - .04, .08], chrome, 10);
   tube([.05, RACK + .045, -.16], [.05, axle + .22, -.16], .022, rubber); box(bike, [.1, .07, .07], [.025, axle + .19, -.158], rubber);
   markParts(bike, paint, lamps); mergeParts(bike);
-  // One draw per wheel (see wheelGeometry)
-  const wheels = [], wheelMaterial = mat('#ffffff', { vertexColors: true });
+  // One draw per wheel (see drivenWheel)
+  const wheels = [], wheelPaint = wheelMaterial(rolling), wheelShape = drivenWheel({ radius: .48, width: .28, hubRadius: .26 }, { tire: '#303b36', rim: '#f5e8c8' });
   for (const x of [-1.02, 1.02]) for (const z of [-1.18, 1.21]) {
     const pivot = new THREE.Group(); pivot.position.set(x, .48, z); car.add(pivot);
-    const tire = new THREE.CylinderGeometry(.48, .48, .28, 12), hub = new THREE.CylinderGeometry(.23, .23, .295, 10);
-    const wheel = new THREE.Mesh(wheelGeometry(tire, hub, '#303b36', '#f5e8c8'), wheelMaterial); wheel.rotation.z = Math.PI / 2; wheel.castShadow = true; pivot.add(wheel);
-    tire.dispose(); hub.dispose();
-    wheels.push({ pivot, wheel, hub: wheel, front: z < 0 });
+    const wheel = new THREE.Mesh(wheelShape, wheelPaint); wheel.rotation.z = Math.PI / 2; wheel.castShadow = true; pivot.add(wheel);
+    wheels.push({ pivot, wheel, front: z < 0 });
   }
   // Reuse the model and its materials so repeated route changes stay bounded.
   // A chosen trim ignores the route; the default car follows it. A garage color
@@ -235,7 +247,7 @@ export function createClassicCar(entry = carEntry(DEFAULT_CAR)) {
     car.traverse(object => { if (object.isMesh) { object.geometry.dispose(); materials.add(object.material); } });
     for (const material of materials) material.dispose();
   }
-  return { car, body, wheels, nightLights, applyTrim, paintCar, disposeModel };
+  return { car, body, wheels, nightLights, brakeLamp, rolling, applyTrim, paintCar, disposeModel };
 }
 
 // A car is built as it is modeled, then stood in the scene at its shape's
@@ -332,7 +344,7 @@ export class ActorMotion {
     this.fit(walking ? carId : CARS[carId] ? carId : DEFAULT_CAR, model ?? (walking ? createWalkerModel() : createCar(carId)), { paint });
     this.s = state.s ?? 24; this.u = state.u ?? 2.4; this.speed = 0; this.steer = 0; this.heading = state.heading ?? route.frame(this.s).angle;
     this.distance = state.distance ?? 0; this.pitch = 0; this.roll = 0;
-    this.reverseDelay = 0; this.driftAmount = 0; this.driftDirection = 0; this.drifting = false; this.boosting = false; this.slip = 0;
+    this.reverseDelay = 0; this.driftAmount = 0; this.driftDirection = 0; this.drifting = false; this.handbraking = false; this.boosting = false; this.slip = 0;
     // Where the car's weight is: -1 over the back under power, +1 over the nose on the brakes.
     this.weight = 0; this.load = 0;
     this.bodyPitch = 0; this.bodyRoll = 0; this.bodyLift = 0; this.wheelSpin = 0;
@@ -443,6 +455,8 @@ export class ActorMotion {
     target.position.copy(source.position); target.quaternion.copy(source.quaternion);
     for (const key of POSE_KEYS) target[key] = source[key];
   }
+  // Left standing, or rolling on with nobody at the wheel
+  rest() { if (this.brakeLamp) this.brakeLamp.value = 0; if (this.rolling) this.rolling.value.y = 0; }
   // What happened to the car since last asked (a jump landed, a splash: see CarAir)
   drain() { const events = this.events; this.events = []; return events; }
   // Which way the car is really going: its own drive, and any knock on top.
@@ -542,6 +556,18 @@ export class ActorMotion {
     if (!this.freeDriving) this.u = clamp(this.u, ...this.route.bounds(this.s));
     this.placeAfterCollision();
   }
+  // Between two walls nearer each other than the car is wide (see
+  // collideScenery): back where it was before this step, stopped, rather than
+  // put out of one into the other. Only if it was clear there: `deep()` says
+  // how far into something it is now, at `most`. (Held where it was already
+  // well into both, a car put down between them could never be driven out.)
+  wedge(deep, most) {
+    if (this.pilot || this.walker || !Number.isFinite(this.stepS)) return;
+    const { s, u, heading } = this;
+    this.s = this.stepS; this.u = this.stepU; this.heading = this.stepHeading; this.placeAfterCollision();
+    if (deep() > most) { this.s = s; this.u = u; this.heading = heading; this.placeAfterCollision(); return; }
+    this.speed = 0; this.knock.x = this.knock.z = this.knock.spin = 0; this.slideHeading = this.heading;
+  }
   // Whether the player's machine clears a standing thing rather than hitting
   // it (see collideScenery): a flying machine over it, a car up on a ramp or
   // jumping over it (`contact`, where they would meet: see CarAir.passes), or
@@ -585,7 +611,7 @@ export class ActorMotion {
     const spin = THREE.MathUtils.lerp(a.wheelSpin, b.wheelSpin, t);
     for (const w of this.wheels) {
       if (w.front) w.pivot.rotation.y = -steer * .38;
-      w.wheel.rotation.x = w.hub.rotation.x = spin * (w.spinRatio ?? 1);
+      w.wheel.rotation.x = spin * (w.spinRatio ?? 1);
     }
     this.pilot?.animate(spin); this.walker?.animate(spin, origin);
   }
@@ -594,6 +620,7 @@ export class ActorMotion {
     if (this.pilot) { this.pilot.update(dt, input); return; }
     if (this.walker) { this.walker.update(dt, input); return; }
     this.copyPose(this.previousPose, this.currentPose);
+    this.stepS = this.s; this.stepU = this.u; this.stepHeading = this.heading;
     const { frame: roadFrame, position: positionAt } = this.route;
     const stats = this.stats;
     // Off its wheels the tires have nothing to push against (see CarAir), and
@@ -645,7 +672,9 @@ export class ActorMotion {
     // (the touch stick let go, the car being left) at any speed
     // (part of a `stop`, as the touch stick eases into one, is that much of it)
     const stopping = clamp(Number(input.stop) || 0, 0, 1);
-    const parkingBrake = !aloft && (stopping > 0 || (drift.held && !drift.active && Math.abs(this.speed) < DRIFT_MIN));
+    // (`handbraking` is the button alone, which a Crazy stop asks for: see TaxiRun.trackRing)
+    this.handbraking = !aloft && drift.held && !drift.active && Math.abs(this.speed) < DRIFT_MIN;
+    const parkingBrake = this.handbraking || (!aloft && stopping > 0);
     // A little extra low-speed pull makes starts and corner exits lively. It
     // fades out before cruising and leaves each car's top speed intact.
     const launch = 1 + .22 * (1 - looseness) * clamp(1 - this.speed / 12, 0, 1);
@@ -776,6 +805,8 @@ export class ActorMotion {
     this.bodyPitch = THREE.MathUtils.damp(this.bodyPitch, aloft ? 0 : -clamp(acceleration, -15, 12) * .0034, 7, dt);
     this.bodyLift = this.lift;
     this.wheelSpin -= step / (.48 * this.modelScale);
+    // (which blurs the spokes: see SPIN in traffic-models.js)
+    if (this.rolling) this.rolling.value.y = Math.abs(this.speed) / this.modelScale;
     // The chase camera widens and drops back once the car is really moving.
     // Nothing below two fifths of its top speed, everything by the time the
     // needle is against the stop. Once the car moves, a camera the mouse
@@ -799,6 +830,8 @@ export class ActorMotion {
     this.audioTelemetry.offRoad = looseness;
     // (the handbrake on, not the drift button held)
     this.audioTelemetry.handbrake = parkingBrake ? 1 : 0;
+    // The brake lamps: on either brake, and standing still (backing up is no braking)
+    if (this.brakeLamp) easeBrake(this.brakeLamp, this.audioTelemetry.brake > .05 || Math.abs(this.speed) < .4, dt);
     // (a turbo sounds as the boost does, and a drift's stages and turbos have their own: see DriveAudio)
     this.audioTelemetry.boost = this.boosting || turbo ? 1 : 0;
     this.audioTelemetry.driftStage = drift.stage; this.audioTelemetry.driftStages = drift.stagesReached;
@@ -853,7 +886,7 @@ export class PlayerController {
   setCar(id, { paint = null, model = null } = {}) {
     const old = this.actor, previous = old.motion, parent = old.visual.parent;
     const state = { s: previous.s, u: previous.u, heading: previous.heading, distance: previous.distance };
-    const speed = previous.speed, height = previous.groundedPosition.y, flew = Boolean(previous.pilot);
+    const speed = previous.speed, height = previous.groundedPosition.y, flew = Boolean(previous.pilot), drove = Boolean(previous.carAir);
     const motion = new ActorMotion(previous.route, state, CARS[id] ? id : DEFAULT_CAR, paint, CARS[id] ? model : null);
     this.context(motion, previous); this.releasePerson(); this.actor = motion.actor; this.owned.add(this.actor);
     this.actor.transfer('player', parent); this.actor.visual.visible = true;
@@ -861,6 +894,11 @@ export class PlayerController {
     motion.setLights(motion.night); motion.setAppearance(motion.journeyId); motion.setPaint(paint);
     motion.speed = clamp(speed, -motion.stats.reverseSpeed, motion.stats.topSpeed);
     motion.pilot?.takeOver(motion.heading, motion.speed, height);
+    // A longer car has its nose where the last one's was, not in the wall that one stopped at
+    if (motion.carAir) {
+      const back = drove ? Math.max(0, motion.spec.length - previous.spec.length) / 2 : 0;
+      motion.shift(-Math.sin(motion.heading) * back, Math.cos(motion.heading) * back); motion.y = height;
+    }
     if (flew && !motion.pilot) motion.reset(); else motion.update(0, {});
   }
   stepOut(appearance) {
@@ -871,7 +909,7 @@ export class PlayerController {
       this.person = motion.actor; this.owned.add(this.person);
     }
     const motion = this.person.motion;
-    this.context(motion, previous);
+    this.context(motion, previous); previous.rest();
     motion.s = state.s; motion.u = state.u; motion.heading = state.heading;
     motion.speed = 0; motion.knock.x = motion.knock.z = motion.knock.spin = 0;
     motion.trauma = motion.lost = motion.pushing = 0;
@@ -898,7 +936,7 @@ export class PlayerController {
     motion.steer = motion.trauma = motion.lost = motion.pushing = 0; motion.drift?.reset();
     motion.wheelSpin = 0; motion.bodyPitch = motion.bodyRoll = 0;
     Object.assign(motion.jolt, { pitch: 0, roll: 0, pitchRate: 0, rollRate: 0 });
-    if (motion.pilot) { motion.pilot.unmanned = false; motion.pilot.events = []; }
+    if (motion.pilot) { motion.pilot.unmanned = false; motion.pilot.events = []; } else motion.y = body.position.y;
     motion.setLights(motion.night); motion.setAppearance(motion.journeyId); motion.setPaint(paint);
     motion.update(0, {});
     return actor;
@@ -910,8 +948,8 @@ export class PlayerController {
 
 // These are the player-facing movement fields used by the simulation, menus
 // and review tools. Forwarding on the prototype avoids a Proxy in hot loops.
-const PLAYER_FIELDS = ['air', 'airborne', 'aloft', 'arcade', 'audioTelemetry', 'body', 'bodyLift', 'bodyPitch', 'bodyRoll', 'boosting', 'canopy', 'car', 'carAir', 'carId', 'currentPose', 'distance', 'figure', 'sinking', 'vy', 'y',
-  'drift', 'driftAmount', 'driftDirection', 'driftMode', 'drifting', 'freeDriving', 'groundedPosition', 'heading', 'jetpack', 'jolt', 'journeyId', 'knock',
+const PLAYER_FIELDS = ['air', 'airborne', 'aloft', 'arcade', 'audioTelemetry', 'body', 'bodyLift', 'bodyPitch', 'bodyRoll', 'boosting', 'brakeLamp', 'canopy', 'car', 'carAir', 'carId', 'currentPose', 'distance', 'figure', 'sinking', 'vy', 'y',
+  'drift', 'driftAmount', 'driftDirection', 'driftMode', 'drifting', 'freeDriving', 'groundedPosition', 'handbraking', 'heading', 'jetpack', 'jolt', 'journeyId', 'knock',
   'load', 'lost', 'model', 'modelScale', 'night', 'nightLights', 'paintColor', 'pilot', 'pitch', 'previousPose', 'props', 'pushing', 'rainbowColor',
   'rainbowHue', 'reverseDelay', 'roll', 'rotors', 'route', 's', 'scenery', 'slideHeading', 'slip', 'spec', 'speed', 'stats', 'steer', 'traffic', 'trauma', 'u',
   'velocity', 'walker', 'weight', 'wheels', 'wheelSpin', 'yawRate'];

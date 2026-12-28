@@ -207,7 +207,7 @@ export function planDistricts({ styles = [], downtown = null, midtown = null, sh
 // The land cut into superblocks by the avenues, and each cell's superblock.
 // `wanted[bank]` is how many districts a bank is to hold.
 function cutSuperblocks(raster, avenues, parks, field, { centre, radius }, wanted) {
-  const { origin, cell, cols, rows, count, xOf, yOf, cellAt, landCells, shore, banks, bankOf } = raster, total = landCells.length;
+  const { origin, cell, cols, rows, count, xOf, yOf, cellAt, landCells, shore, bankOf } = raster, total = landCells.length;
   // What lies between each cell and the next to its right, and the one above
   const right = new Uint8Array(count), above = new Uint8Array(count);
   const draw = (a, b, kind) => {

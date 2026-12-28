@@ -39,7 +39,6 @@ body[data-controller=true] .controller-hint { display: block; }
   .welcome { top: 50%; transform: translateY(-45%); max-width: 450px; max-height: calc(100% - 200px); padding: 28px; border: 1px solid #ffffff70; border-radius: 16px; background: #f9f8eedb; backdrop-filter: blur(12px); overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; }
   .welcome.hidden { transform: translateY(-40%); pointer-events: none; }
   .welcome h1 { font-size: clamp(42px, 4vw, 60px); }
-  .welcome p { font-size: 14px; }
   .location-title { font-size: 10px; }
   .location-sub { font-size: 12px; }
 }
@@ -73,9 +72,7 @@ body[data-controller=true] .controller-hint { display: block; }
   .welcome { left: calc(16px + var(--safe-left)); top: max(calc(132px + var(--safe-top)), 25%); bottom: calc(186px + var(--safe-bottom)); transform: none; width: 360px; max-width: calc(100% - 32px - var(--safe-left) - var(--safe-right)); height: fit-content; max-height: calc(100% - 318px - var(--safe-top) - var(--safe-bottom)); overflow-y: auto; overscroll-behavior: contain; pointer-events: auto; padding: 22px; border: 1px solid #ffffff70; border-radius: 16px; background: #f9f8eedb; backdrop-filter: blur(12px); }
   .welcome.hidden { transform: translateY(8px); pointer-events: none; }
   .welcome h1 { font-size: clamp(34px, 10vw, 44px); margin: 16px 0; letter-spacing: -1.8px; }
-  .welcome p { font-size: 13px; max-width: none; line-height: 1.7; margin-bottom: 20px; }
   .welcome .start-button { width: 100%; min-height: 48px; font-size: 14px; }
-  .welcome .eyebrow { font-size: 8px; }
   .bottom-bar { left: calc(16px + var(--safe-left)); right: calc(16px + var(--safe-right)); bottom: calc(20px + var(--safe-bottom)); }
   .location { gap: 8px; }
   .location-title { font-size: 9px; letter-spacing: 1px; }
@@ -123,7 +120,6 @@ body[data-controller=true] .controller-hint { display: block; }
   .topbar { top: calc(10px + var(--safe-top)); left: calc(16px + var(--safe-left)); right: calc(16px + var(--safe-right)); }
   .welcome { top: calc(66px + var(--safe-top)); bottom: auto; left: calc(16px + var(--safe-left)); width: 340px; max-width: 48%; max-height: calc(100% - 190px - var(--safe-top) - var(--safe-bottom)); transform: none; padding: 16px; overflow-y: auto; pointer-events: auto; border-radius: 14px; background: #f9f8eedb; backdrop-filter: blur(12px); }
   .welcome h1 { font-size: 32px; margin: 10px 0; }
-  .welcome p { font-size: 12px; margin-bottom: 12px; }
   .welcome .start-button { min-height: 44px; }
   .bottom-bar { bottom: calc(132px + var(--safe-bottom)); left: calc(16px + var(--safe-left)); right: calc(16px + var(--safe-right)); }
   .controls { position: fixed; top: auto; bottom: calc(18px + var(--safe-bottom)); left: 50%; transform: translateX(-50%); margin: 0; }
@@ -175,7 +171,7 @@ body[data-controller=true] .controller-hint { display: block; }
 .panel-switch::after { content: ''; position: absolute; top: 2px; left: 2px; width: 12px; height: 12px; border-radius: 50%; background: var(--ink); transition: transform .2s, background .2s; }
 .panel-toggle[aria-pressed=true] .panel-switch { background: var(--ink); border-color: var(--ink); }
 .panel-toggle[aria-pressed=true] .panel-switch::after { transform: translateX(14px); background: var(--cream); }
-.graphics-status { font-size: 11px; line-height: 1.6; margin: 10px 0 0; opacity: .7; }
+.graphics-status { font-size: 12px; line-height: 1.6; margin: 10px 0 0; opacity: .7; }
 @media (max-width: 760px) {
   .graphics-panel { width: 100%; margin-bottom: 14px; }
   .graphics-levels button { flex: 1 1 28%; padding: 0 8px; }

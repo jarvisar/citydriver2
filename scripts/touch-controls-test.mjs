@@ -3,24 +3,14 @@
 // HUD and the menus with a thumb still down, and swapped sides.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
-import { chromium } from '@playwright/test';
-import { createServer } from 'vite';
+import { launch, openGame, serve } from './browser.mjs';
 
 const out = process.argv[2] ?? '.artifacts/touch-controls';
 await mkdir(out, { recursive: true });
-const server = await createServer({ server: { port: 0, host: '127.0.0.1', watch: null, hmr: false }, logLevel: 'error' });
-await server.listen();
-let browser;
+const server = await serve(), browser = await launch(), errors = [];
 try {
-  browser = await chromium.launch({ ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}), args: [...(process.platform === 'win32' ? ['--use-angle=d3d11', '--enable-gpu'] : []), '--ignore-gpu-blocklist'] });
-  const errors = [];
   for (const [name, width, height] of [['portrait', 390, 844], ['landscape', 844, 390]]) {
-    const page = await browser.newPage({ viewport: { width, height }, isMobile: true, hasTouch: true });
-    page.setDefaultTimeout(120000);
-    page.on('pageerror', error => errors.push(error.message));
-    await page.addInitScript(() => localStorage.setItem('citydriver.graphics', JSON.stringify({ mode: 'basic' })));
-    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?seed=4817&ao=0`);
-    await page.waitForFunction(() => window.__citydriver && document.querySelector('#loading.loaded'));
+    const page = await openGame(browser, server.url, { width, height, touch: true, errors, level: 'basic' });
     const cdp = await page.context().newCDPSession(page), down = new Map();
     const send = (type, points) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: points.map(([id, { x, y }]) => ({ id, x, y, radiusX: 8, radiusY: 8, force: 1 })) });
     const press = async (id, x, y) => { down.set(id, { x, y }); await send('touchStart', [...down]); };
@@ -136,7 +126,7 @@ try {
     await press(1, x, y); await move(1, x, y - 30); await press(3, ...await middle('[data-drive-button=handbrake]')); await page.waitForTimeout(1500); await lift(3); await lift(1);
     const up = await game(() => window.__citydriver.vehicle.pilot.height); assert.ok(up > 4, `up in the air: ${up}`);
     await tap('#use-car'); assert.equal(await game(() => window.__citydriver.onFoot.leaving), true, 'Get out sets it down');
-    await page.waitForFunction(() => window.__citydriver.vehicle.walker, null, { timeout: 60000 });
+    await page.waitForFunction(() => window.__citydriver.vehicle.walker);
 
     // A run left for another mode is asked twice
     await game(() => { const g = window.__citydriver; g.beginTaxi(); g.traffic.setEnabled(false); const fare = g.taxi.customers.find(each => each.id !== g.taxi.blockedPickup?.id); Object.assign(g.vehicle, { s: fare.s, u: fare.u, speed: 0 }); });
@@ -155,4 +145,4 @@ try {
     console.log(`${name}: a stick that stays put, grip changes, taps with a thumb down, swapped sides, landing, leaving a run and the results' garage passed`);
   }
   assert.deepEqual(errors, []);
-} finally { await browser?.close(); await server.close(); }
+} finally { await browser.close(); await server.close(); }

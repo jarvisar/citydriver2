@@ -1,5 +1,5 @@
 import * as THREE from 'three';
-import { HAZE_AMOUNT, HAZE_SKY } from '../player-fog.js';
+import { HAZE_AMOUNT, HAZE_SKY, hazeUniforms } from '../player-fog.js';
 import { LAMPS_AT, lightMap } from './light-map.js';
 
 // The light on what is in the air (rain, snow, spray, mist), as the display
@@ -55,22 +55,14 @@ vec4 airLit( vec3 sky, vec3 lamps, float least, float most ) {
 	return vec4( pow( min( own + light, 1.0 ), vec3( 0.4545 ) ), 1.0 ) * mix( least, most, bright / ( bright + own.g + 0.03 ) );
 }`;
 
-// (the haze's uniforms hold PlayerFog's own objects once a fog is seen)
 export const airUniforms = () => ({
-  hazeOrigin: { value: new THREE.Vector3() }, hazeRange: { value: new THREE.Vector4(1e9, 0, 1e9, 2e9) }, hazeHeight: { value: new THREE.Vector2(0, 1) }, hazeMist: { value: new THREE.Vector3(0, 1, 0) },
-  hazeHorizon: { value: new THREE.Vector3(.7, .75, .8) }, hazeAway: { value: new THREE.Vector3(.7, .75, .8) }, hazeZenith: { value: new THREE.Vector3(.7, .75, .8) }, hazeGlow: { value: new THREE.Vector3() }, hazeSun: { value: new THREE.Vector3(0, 1, 0) },
-  ...lightMap.uniforms, screen: { value: new THREE.Vector3(640, 360, 0) }, air: { value: new THREE.Vector4(1, 0, 0, 0) }, airWhite: { value: new THREE.Vector3(.7, .75, .8) },
+  ...hazeUniforms(true), ...lightMap.uniforms, screen: { value: new THREE.Vector3(640, 360, 0) }, air: { value: new THREE.Vector4(1, 0, 0, 0) }, airWhite: { value: new THREE.Vector3(.7, .75, .8) },
 });
 // Lying snow's color under a sky and a light (see cityState), near enough as
 // the renderer tone maps it: it is what a flake is seen against
 export function whiteUnder({ skyColor, skyLight, lightColor, lightIntensity, lightDirection, exposure }, out) {
   const own = key => (1 - Math.exp(-.24 * ((skyColor[key] * skyLight + lightColor[key] * lightIntensity * Math.max(0, lightDirection.y)) * exposure) ** 1.5)) ** .4545;
   return out.set(own('r'), own('g'), own('b'));
-}
-export function bindAir(uniforms, fog) {
-  if (!fog?.isPlayerFog || uniforms.hazeRange.value === fog.range) return;
-  uniforms.hazeOrigin.value = fog.origin; uniforms.hazeRange.value = fog.range; uniforms.hazeHeight.value = fog.height; uniforms.hazeMist.value = fog.mist;
-  uniforms.hazeHorizon.value = fog.shown.horizon; uniforms.hazeAway.value = fog.shown.away; uniforms.hazeZenith.value = fog.shown.zenith; uniforms.hazeGlow.value = fog.shown.glow; uniforms.hazeSun.value = fog.sun;
 }
 // Its color is already the display's, with what it hides of what is behind it in alpha
 export const AIR_DRAW = { transparent: true, premultipliedAlpha: true, depthTest: true, depthWrite: false, toneMapped: false, fog: false, side: THREE.DoubleSide };

@@ -1,24 +1,13 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
-import { chromium } from '@playwright/test';
-import { createServer } from 'vite';
-import { standInPointerLock } from './pointer-lock.mjs';
+import { launch, loaded, openGame, serve } from './browser.mjs';
 
-const out = process.argv[2] ?? '.scratch/camera-controls';
+const out = process.argv[2] ?? '.artifacts/camera-controls';
 await mkdir(out, { recursive: true });
-const server = await createServer({ server: { port: 0, host: '127.0.0.1', watch: null, hmr: false }, logLevel: 'error' });
-await server.listen();
-let browser;
+const server = await serve(), browser = await launch(), errors = [];
 try {
-  // The headless shell, not full Chrome, which takes the computer's real cursor when the page locks the pointer
-  browser = await chromium.launch({ ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}), args: [...(process.platform === 'win32' ? ['--use-angle=d3d11', '--enable-gpu'] : []), '--ignore-gpu-blocklist'] });
-  const errors = [], page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.setDefaultTimeout(90000); await page.addInitScript(standInPointerLock);
-  page.on('pageerror', e => errors.push(e.message));
-  page.on('console', m => { if (m.type() === 'error') errors.push(m.text()); });
-  const url = `http://127.0.0.1:${server.httpServer.address().port}/?seed=4817&ao=0`;
-  const ready = () => page.waitForFunction(() => window.__citydriver && document.querySelector('#loading.loaded'));
-  await page.goto(url); await ready(); await page.click('#free-drive');
+  const page = await openGame(browser, server.url, { errors });
+  await page.click('#free-drive');
   await page.evaluate(() => { const g = window.__citydriver; g.traffic.setEnabled(false); g.action('pause'); });
   await page.click('#pause-tab-settings'); await page.click('#camera-toggle');
   const range = (id, value) => page.locator(id).evaluate((input, value) => { input.value = value; input.dispatchEvent(new Event('input', { bubbles: true })); }, String(value));
@@ -46,7 +35,7 @@ try {
   assert.equal(await page.locator('#invert-look').getAttribute('aria-pressed'), 'true');
   await page.screenshot({ path: `${out}/desktop-settings.png` });
   const saved = await profile();
-  await page.reload(); await ready(); await page.click('#free-drive');
+  await page.reload(); await loaded(page); await page.click('#free-drive');
   assert.deepEqual(await profile(), saved, 'choices survive reload and starting a new drive');
 
   // Walking changes profiles, entering another vehicle restores driving.
@@ -163,7 +152,7 @@ try {
   });
   assert.deepEqual(padViews, [2, 1, 2]); await step();
   const savedZoom = (await lens()).saved;
-  await page.reload(); await ready(); await page.click('#free-drive');
+  await page.reload(); await loaded(page); await page.click('#free-drive');
   assert.deepEqual((await lens()).saved, savedZoom, 'scroll-selected perspective survives reload');
   assert.equal((await lens()).view, 2);
   await page.evaluate(() => {
@@ -201,7 +190,7 @@ try {
 
   // Driving again, with real frames: V keeps the way the player looks, C looks
   // behind while it is held, and Auto-center decides whether the view comes back
-  await page.reload(); await ready(); await page.click('#free-drive');
+  await page.reload(); await loaded(page); await page.click('#free-drive');
   await page.evaluate(() => { const g = window.__citydriver; g.traffic.setEnabled(false); g.chooseCar('sedan'); g.rendering.setView('third', true); g.rendering.look(1, 0); });
   const way = () => page.evaluate(() => { const g = window.__citydriver, m = g.rendering.camera.matrixWorld.elements, a = Math.atan2(-m[8], m[10]) + g.vehicle.car.rotation.y; return Math.atan2(Math.sin(a), Math.cos(a)); });
   await page.waitForTimeout(200); assert.ok(Math.abs(await way() - 1) < .02);
@@ -217,9 +206,7 @@ try {
   }
   console.log('overhead zoom, V, look behind and Auto-center passed');
 
-  const mobile = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  mobile.setDefaultTimeout(90000); mobile.on('pageerror', e => errors.push(e.message));
-  await mobile.goto(url); await mobile.waitForFunction(() => window.__citydriver && document.querySelector('#loading.loaded'));
+  const mobile = await openGame(browser, server.url, { width: 390, height: 844, touch: true, errors });
   await mobile.tap('#free-drive'); await mobile.waitForTimeout(500);
   for (const [width, height] of [[320, 568], [390, 844], [844, 390], [568, 320], [768, 1024]]) {
     await mobile.setViewportSize({ width, height }); await mobile.waitForTimeout(150);
@@ -256,4 +243,4 @@ try {
   assert.equal(await mobile.evaluate(() => window.__citydriver.rendering.chaseView), true);
   console.log('tablet zoom buttons enter and leave first person');
   assert.deepEqual(errors, []);
-} finally { await browser?.close(); await server.close(); }
+} finally { await browser.close(); await server.close(); }

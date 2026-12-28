@@ -274,21 +274,22 @@ test('free drive\'s book of jumps: stars by distance, a best for each jump, and 
   if (!site) return;
   const jump = (distance, extra = {}) => ({ kind: 'jump', distance, air: 1.2, turns: 0, landing: 'clean', jump: site, ...extra });
   const first = book.land(jump(site.stars[0] + 1));
-  assert.match(first.text, /★☆☆/); assert.equal(first.gained, 1);
+  assert.equal(first.stars, 1); assert.equal(first.name, site.name); assert.equal(first.gained, 1); assert.equal(first.gold, true);
   const best = book.land(jump(site.stars[2] + 1));
-  assert.match(best.text, /★★★/); assert.match(best.text, /Best here/);
+  assert.equal(best.stars, 3);
   assert.equal(best.gained, 2, 'only the stars it newly took pay');
   assert.equal(book.land(jump(site.stars[0] + 1)).gained, 0);
   assert.equal(book.best.get(site.id), Math.round(site.stars[2] + 1));
   assert.equal(book.land(jump(site.stars[2] + 30, { landing: 'splash' })), null, 'a splash is no landing');
   assert.equal(book.best.get(site.id), Math.round(site.stars[2] + 1));
   assert.equal(book.landed, 1);
-  // Off anything else: a hop is not worth a word, big air and a spin are
+  // Off anything else there are no stars, and only a spin landed is worth a chime
   const loose = (distance, air, turns = 0) => book.land({ kind: 'jump', distance, air, turns, landing: 'clean', jump: null });
-  assert.equal(loose(6, .5), null);
-  assert.match(loose(40, 1.8).text, /^Big air/);
-  assert.match(loose(30, 1.2, 1).text, /^360/);
-  assert.ok(book.records.longest >= site.stars[2] && book.records.turns === 1);
+  assert.deepEqual(loose(40, 1.8), { gained: 0, gold: false });
+  assert.deepEqual(loose(30, 1.2, 1), { gained: 0, gold: true });
+  assert.ok(book.records.longest >= site.stars[2] && book.records.turns === 1 && book.records.air === 1.8);
+  book.land(jump(900, { landing: 'spun', turns: 3 }));
+  assert.ok(book.records.longest < 900 && book.records.turns === 1, 'a spin out sets no records');
 });
 
 test('jump records keep unsaved landings when another tab saves, then retry', () => {

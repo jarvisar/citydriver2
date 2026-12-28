@@ -62,9 +62,9 @@ export class WorldMap {
     return { scale, height: (b.maxY - b.minY) * scale, toCanvas: (u, s) => [(u - b.minX) * scale, (b.maxY - s) * scale], toWorld: (x, y) => ({ u: b.minX + x / scale, s: b.maxY - y / scale }) };
   }
   // The found place under a canvas point, if one's marker is there
-  placeAt(x, y, width, found) {
+  placeAt(x, y, width, found, reach = 11) {
     const { toCanvas } = this.frame(width);
-    let best = null, nearest = 11;
+    let best = null, nearest = reach;
     for (const place of found) {
       const [px, py] = toCanvas(place.u, place.s), distance = Math.hypot(px - x, py - y);
       if (distance < nearest) { best = place; nearest = distance; }
@@ -72,9 +72,9 @@ export class WorldMap {
     return best;
   }
   // The jump under a canvas point, if its marker is there (see draw)
-  jumpAt(x, y, width, jumps) {
+  jumpAt(x, y, width, jumps, reach = 11) {
     const { toCanvas } = this.frame(width);
-    let best = null, nearest = 10;
+    let best = null, nearest = reach;
     for (const jump of jumps) {
       const [px, py] = toCanvas(jump.u, jump.s), distance = Math.hypot(px - x, py - y);
       if (distance < nearest) { best = jump; nearest = distance; }

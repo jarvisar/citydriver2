@@ -5,7 +5,7 @@ import { TaxiCareer } from '../src/taxi-career.js';
 import { StuntChain, STUNTS, SMASH_SHARE, REPEATS, nearMiss } from '../src/stunt-chain.js';
 import { CHAIN_SECONDS, PRICES, CAR_PRICES, PARKED_SHARE, DemolitionRun, demolitionPay, DEMOLITION_RANKS } from '../src/demolition-run.js';
 import { freeHudModel, headsetHudModel } from '../src/run-hud-model.js';
-import { placePay, PLACE_PAY, KIND_PAY } from '../src/city-guide.js';
+import { placePay, PLACE_PAY, KIND_PAY } from '../src/city-exploration.js';
 import { TestDrive, TEST_DRIVE_ENDING } from '../src/test-drive.js';
 
 const player = () => ({ s: 25, u: 3, heading: 0, speed: 0, audioTelemetry: { impactSerial: 0, crashSerial: 0 }, groundedPosition: { x: 3, y: 0, z: -25 } });
@@ -163,17 +163,22 @@ test('free drive\'s card shows the chain, then a fare by the cab, and otherwise 
   const fare = run.customers.find(customer => customer.id !== run.blockedPickup?.id);
   Object.assign(car, { s: fare.s + 20, u: fare.u });
   let model = freeHudModel(stunts, car, { taxi: run });
-  assert.equal(model.task, true); assert.equal(model.stage, 'Fare'); assert.equal(model.title, `To ${fare.destination.name}`);
+  assert.equal(model.task, true); assert.equal(model.stage, 'Pick up'); assert.equal(model.title, `To ${fare.destination.name}`);
   assert.equal(model.running, false, 'no clock or shift money');
   assert.equal(model.strip, null); assert.equal(model.note.hold, true, 'the offer stays while the cab is by the ring'); assert.match(model.tag, /^\$\d/);
   stunts.add(10, 'Near miss');
-  assert.equal(freeHudModel(stunts, car, { taxi: run }).stage, 'Fare', 'one stunt is no chain yet');
+  assert.equal(freeHudModel(stunts, car, { taxi: run }).stage, 'Pick up', 'one stunt is no chain yet');
   stunts.add(10, 'Near miss');
   model = freeHudModel(stunts, car, { taxi: run });
   assert.equal(model.stage, 'Chain ×1'); assert.equal(model.title, 'Near miss'); assert.equal(model.timer.tone, 'chain');
   assert.equal(model.strip, 'chain'); assert.equal(model.multiplier, '×1'); assert.equal(model.pot, '$20'); assert.equal(model.note, null, 'its numbers, with no words');
   const headset = headsetHudModel(model, { heading: 'N', place: 'Harbor', cash: '$40' });
   assert.equal(headset.free, true); assert.equal(headset.cash, '$40'); assert.match(headset.stage, /^Chain/);
+  // The tip about chains waits for a stunt with no name of its own, so a first jump says its stars
+  const tip = id => id === 'chain' ? 'A tip' : '';
+  assert.equal(freeHudModel(stunts, car, { hint: tip }).detail, 'A tip');
+  stunts.addNamed(20, 'Loading ramp ★★☆');
+  model = freeHudModel(stunts, car, { hint: tip }); assert.equal(model.detail, ''); assert.equal(model.title, 'Loading ramp ★★☆'); assert.ok(model.note);
   // With no fare near, the cab's card still says what starts the shift (it was a one-off tip, then nothing)
   const waiting = freeHudModel(new StuntChain(), player(), { taxi: { waiting: true, customers: [], boarding: null, timeLeft: SHIFT_SECONDS } });
   assert.equal(waiting.task, true); assert.equal(waiting.stage, 'Taxi shift'); assert.equal(waiting.title, 'Find a passenger');
@@ -246,7 +251,7 @@ test('a test drive warns before its end, then waits for the car to stop or land 
   const chain = new StuntChain(); chain.add(10, 'Near miss'); chain.add(10, 'Near miss');
   assert.equal(freeHudModel(chain, player(), { test: { label: 'Plane', clock: '1:40', left: 100, fraction: .8, over: false } }).status, 'chain', 'a chain going comes first');
   const ending = freeHudModel(chain, player(), { test: { label: 'Plane', clock: '0:00', left: 0, fraction: 0, over: true, landing: true, own: 'Taxi' } });
-  assert.equal(ending.title, 'Landing…'); assert.equal(ending.party, 'Back to your Taxi', 'but not over the end of a test drive');
+  assert.equal(ending.title, 'Landing...'); assert.equal(ending.party, 'Back to the Taxi', 'but not over the end of a test drive');
 });
 
 test('a jump with a name comes up in the card on its own, and a hop off a curb does not', () => {

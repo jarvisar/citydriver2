@@ -51,6 +51,8 @@ body:not([data-mode=free]) .topbar { justify-content: flex-end; }
 .taxi-nav { display: flex; align-items: center; gap: 5px; }
 #taxi-arrow { display: block; width: 32px; height: 32px; }
 #taxi-nav-distance, #task-pot { font-family: var(--city-display); font-size: 20px; font-weight: 600; line-height: 1.2; text-shadow: var(--city-engrave); }
+/* (as wide as the widest, so what is beside it keeps still as the car drives) */
+#taxi-nav-distance { min-width: 2.6em; }
 #task-multiplier { font-family: var(--city-display); font-size: 25px; font-weight: 700; line-height: 1; color: var(--city-accent); text-shadow: var(--city-engrave); }
 #task-multiplier.bumped { animation: task-bump .28s ease-out; }
 @keyframes task-bump { from { transform: scale(1.7); } }
@@ -70,6 +72,9 @@ body:not([data-mode=free]) .topbar { justify-content: flex-end; }
 /* In the ring the note lights up green (#app, to win over the panels' shared finish) */
 #app .taxi-task[data-arriving=true] .task-note { border-color: #1f5a27; box-shadow: inset 0 1px 0 var(--city-shine), 0 0 0 2px #7ce787, 0 0 16px #7ce78799; }
 .taxi-task[data-arriving=true] #taxi-task-detail { color: #c3f4bb; font-weight: 700; }
+#app #toast { text-wrap: balance; }
+/* Over the pause menu it is at the bottom, clear of the page's headings and first rows */
+#app:has(#pause-overlay:not([hidden])) > #toast { top: auto; bottom: max(var(--ui-bottom), 20px); }
 #app .taxi-task > #toast { position: static; transform: none; margin: 0; max-width: 100%; }
 .task-note { animation: task-in .16s ease-out; }
 @keyframes task-in { from { opacity: 0; transform: translateY(-5px); } }
@@ -170,7 +175,7 @@ body[data-controller=true] #use-car .pad-hint { display: inline-block; }
 .map-goal-count { font-size: 12px; white-space: nowrap; }
 /* Its header: the whole city opens in a dialog, and the chevron folds the
    street map away and brings it back (it points the way the map will go) */
-.city-guide-header { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 0 -4px 4px; padding-inline: 4px; background: linear-gradient(#46535d, #2b343c); border-radius: 5px; box-shadow: inset 0 0 0 1px var(--city-edge), inset 0 2px 0 var(--city-shine); }
+.city-guide-header { display: flex; align-items: center; justify-content: space-between; gap: 4px; margin: 0 -4px 4px; padding-inline: 10px 2px; background: linear-gradient(#46535d, #2b343c); border-radius: 5px; box-shadow: inset 0 0 0 1px var(--city-edge), inset 0 2px 0 var(--city-shine); }
 .city-guide-header > span { color: #c0d0c8; white-space: nowrap; }
 .city-guide-header b { margin-left: 5px; color: #f1cc8e; font-weight: 600; letter-spacing: 0; }
 .city-guide-actions { display: flex; align-items: center; gap: 2px; }
@@ -178,8 +183,9 @@ body[data-controller=true] #use-car .pad-hint { display: inline-block; }
 .city-guide-actions svg { width: 18px; height: 18px; flex-shrink: 0; }
 #city-map-toggle { min-width: 44px; padding: 0; }
 #city-map-toggle[aria-expanded=false] svg { transform: rotate(180deg); }
-/* (a run has no places count, so the map's header is just its buttons) */
+/* (a run has no places count, so the map's header is just its buttons, one at each end) */
 body:not([data-mode=free]) .city-guide-header > span { display: none; }
+body:not([data-mode=free]) .city-guide-actions { flex: 1; justify-content: space-between; }
 .city-guide[data-expanded=false] { width: auto; padding: 0; }
 .city-guide[data-expanded=false] .city-guide-header { margin: 0; box-shadow: none; }
 .city-guide[data-expanded=false] .city-guide-header > span { display: none; }
@@ -384,7 +390,8 @@ body[data-controller=true] .city-guide[data-expanded=true] { width: 256px; }
 
 /* A dot on Pause (and on the title's Garage) once there is something new the
    balance can buy, until the garage is opened */
-:is(#pause, #menu-garage)[data-news=true] { position: relative; }
+/* (#welcome: the title's buttons are otherwise static, which put the dot on Taxi shift) */
+:is(#pause, #welcome #menu-garage)[data-news=true] { position: relative; }
 :is(#pause, #menu-garage)[data-news=true]::after { content: ''; position: absolute; top: 2px; right: 2px; width: 12px; height: 12px; border: 1px solid var(--city-accent-edge); border-radius: 50%; background: var(--city-accent-fill); box-shadow: 0 1px 3px #000000b3; }
 /* View and pause are round buttons of their own on a phone. Reset comes up
    under them once the car has sat still for a few seconds (data-stuck,

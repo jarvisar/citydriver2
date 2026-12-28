@@ -1,18 +1,11 @@
 import assert from 'node:assert/strict';
-import { chromium } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { launch, openGame, serve } from './browser.mjs';
 
 await mkdir('.artifacts/night-lighting', { recursive: true });
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe',
-  headless: true, args: ['--enable-webgl', '--ignore-gpu-blocklist', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
+const server = await serve(), browser = await launch(), errors = [];
 try {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-  await page.addInitScript(() => localStorage.setItem('citydriver.graphics', JSON.stringify({ mode: 'basic' })));
-  await page.goto(`${process.env.TEST_URL ?? 'http://127.0.0.1:5173'}/?seed=4817`, { waitUntil: 'networkidle' });
-  await page.waitForFunction(() => window.__citydriver && document.querySelector('#loading.loaded'), null, { timeout: 90000 });
+  const page = await openGame(browser, server.url, { errors, storage: { 'citydriver.graphics': { mode: 'basic', effects: 0 } } });
   await page.evaluate(() => window.__citydriver.beginFree());
   await page.waitForFunction(() => !window.__citydriver.changingJourney);
   await page.evaluate(() => {
@@ -30,8 +23,9 @@ try {
     const lights = scene.getObjectByName('night-lighting'), records = [];
     for (let view = 0; view < 3; view++) {
       a.rendering.setView(view); a.rendering.update(a.vehicle.car, 1, a.world.origin);
-      // (twice: whatever is in the scene for the first time is drawn unculled once, see CitydriverWorld.cull)
-      a.rendering.render(); a.rendering.render();
+      // (settled first: whatever is new to the scene is drawn unculled once, see CitydriverWorld.cull, and a
+      // new view's shadows fill in over the frames after it, see ShadowCache)
+      for (let i = 0; i < 40; i++) a.rendering.render();
       if (!lights.children.some(mesh => mesh.visible && mesh.geometry.instanceCount !== 0 && mesh.count !== 0)) throw new Error('Street lamps missing');
       const enabled = { calls: r.info.render.calls, triangles: r.info.render.triangles, textures: r.info.memory.textures };
       lights.visible = false;
@@ -55,4 +49,4 @@ try {
   assert.deepEqual(errors, []);
   await writeFile('.artifacts/night-lighting/report.json', JSON.stringify(report, null, 2));
   console.log(JSON.stringify(report));
-} finally { await browser.close(); }
+} finally { await browser.close(); await server.close(); }

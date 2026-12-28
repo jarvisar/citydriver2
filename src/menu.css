@@ -40,7 +40,7 @@ body { --action: #263f4b; --action-hover: #3d5f6b; --ink: #253e49; --cream: #f4f
 #welcome .menu-actions::before { width: min(560px, 100vw); top: -56px; bottom: -48px; }
 #welcome .brand-mark { display: block; width: clamp(68px, 8.5svh, 96px); height: auto; filter: drop-shadow(0 2px 3px #10272060) drop-shadow(0 6px 16px #10272030); }
 #welcome .wordmark {
-  margin: 3px 0 18px; font-family: 'Arial Rounded MT Bold', 'Trebuchet MS', 'Segoe UI', sans-serif;
+  margin: 3px 0 0; font-family: 'Arial Rounded MT Bold', 'Trebuchet MS', 'Segoe UI', sans-serif;
   font-size: clamp(48px, 6.2vw, 80px); font-weight: 750; line-height: 1; letter-spacing: -.055em; white-space: nowrap;
 }
 /* The name is lettered like a logo of the time: a glossy fill over a hard
@@ -52,8 +52,6 @@ body { --action: #263f4b; --action-hover: #3d5f6b; --ink: #253e49; --cream: #f4f
   filter: drop-shadow(0 2px 0 #10302a) drop-shadow(0 3px 1px #0b1f1ccc) drop-shadow(0 8px 14px #00000073);
 }
 @media (forced-colors: active) { #welcome .wordmark { color: CanvasText; background: none; filter: none; } }
-#welcome .eyebrow { display: flex; justify-content: center; gap: 15px; font-family: var(--city-display); font-size: clamp(12px, 1.1vw, 14px); font-weight: 500; letter-spacing: .34em; line-height: 1.5; }
-#welcome .eyebrow::before, #welcome .eyebrow::after { content: ''; width: 23px; height: 1px; background: currentColor; opacity: .8; flex-shrink: 0; }
 .menu-actions { display: flex; flex-direction: column; align-items: center; margin-top: 32px; max-width: 100%; }
 .start-button {
   justify-content: center; gap: 12px; min-height: 48px; padding: 12px 26px;
@@ -104,8 +102,6 @@ button svg:not(.chooser-art) { stroke-linecap: round; stroke-linejoin: round; }
 .chooser-card-title > svg { width: 18px; height: 18px; flex-shrink: 0; opacity: .65; }
 .chooser-current { letter-spacing: 1.5px; }
 .chooser-heading .icon-button { border-color: var(--ui-line); background: color-mix(in srgb, var(--ink) 5%, transparent); }
-.pause-overlay > .start-button { margin-bottom: 24px; min-width: 220px; }
-.pause-overlay > h2 { margin-top: clamp(8px, calc((100svh - 760px) / 2), 96px); }
 .pause-panel, .graphics-panel, #enter-vr-pause { width: 360px; }
 .panel-button, .panel-toggle, .graphics-levels button { border-radius: 12px; border-color: var(--ui-line); min-height: 44px; }
 .graphics-levels button { padding-inline: 10px; }
@@ -116,13 +112,11 @@ button svg:not(.chooser-art) { stroke-linecap: round; stroke-linejoin: round; }
 
 @media (max-width: 760px) {
   #welcome { top: max(calc(var(--ui-top) + 66px), 15%); bottom: max(calc(var(--ui-bottom) + 28px), 23%); }
-  #welcome .wordmark { font-size: clamp(46px, 10.8vw, 64px); margin-bottom: 15px; }
+  #welcome .wordmark { font-size: clamp(46px, 10.8vw, 64px); }
   #welcome .start-button { min-height: 76px; }
-  #welcome .eyebrow { font-size: 11px; gap: 12px; letter-spacing: .28em; }
 }
 @media (max-width: 760px), (max-height: 560px) {
   .pause-overlay .location { margin: 0 0 18px; }
-  .pause-overlay > h2 { margin-top: 0; }
 }
 /* Three full-size modes need a little less height each on shorter screens */
 @media (max-height: 700px) {
@@ -132,8 +126,7 @@ button svg:not(.chooser-art) { stroke-linecap: round; stroke-linejoin: round; }
 @media (max-height: 560px) {
   #welcome { top: calc(var(--ui-top) + 54px); bottom: calc(var(--ui-bottom) + 12px); }
   #welcome .brand-mark { width: 56px; }
-  #welcome .wordmark { font-size: 44px; margin: 2px 0 12px; }
-  #welcome .eyebrow { font-size: 11px; }
+  #welcome .wordmark { font-size: 44px; margin-top: 2px; }
   #welcome .start-button { min-height: 60px; padding: 12px 26px; font-size: 22px; width: 242px; }
   #welcome .wheel-icon { width: 32px; height: 32px; }
   #welcome .start-button.menu-secondary { width: 146px; margin-top: 9px; padding: 6px 14px; font-size: 13px; }
@@ -141,14 +134,11 @@ button svg:not(.chooser-art) { stroke-linecap: round; stroke-linejoin: round; }
   #welcome .menu-extras .start-button.menu-secondary { min-height: 46px; font-size: 15px; }
   #welcome .menu-secondary svg { width: 18px; height: 18px; }
   .menu-actions { margin-top: 22px; }
-  .pause-overlay > .start-button { margin-bottom: 18px; }
 }
 @media (max-height: 380px) and (orientation: landscape) {
   #welcome { top: calc(var(--ui-top) + 56px); bottom: calc(var(--ui-bottom) + 8px); }
   #welcome .brand-mark { width: 48px; }
   #welcome .wordmark { font-size: 40px; }
-  #welcome .eyebrow { gap: 8px; font-size: 11px; }
-  #welcome .eyebrow::before, #welcome .eyebrow::after { width: 14px; }
   .menu-actions { margin-top: 12px; }
   #welcome .start-button { min-height: 54px; font-size: 20px; }
   #welcome .start-button.menu-secondary { margin-top: 7px; padding-block: 6px; font-size: 13px; }

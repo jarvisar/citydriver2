@@ -3,17 +3,13 @@ import { createServer } from 'node:http';
 import { mkdtemp, readFile } from 'node:fs/promises';
 import path from 'node:path';
 import { chromium, expect } from '@playwright/test';
-import { build, createServer as createViteServer } from 'vite';
+import { build } from 'vite';
+import { LIMIT, launch, launchOptions, openPage, serve, standInPointerLock } from './browser.mjs';
 
-const launchOptions = {
-  ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH }
-    : process.platform === 'win32' ? { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' } : {}),
-  args: ['--enable-webgl', '--ignore-gpu-blocklist', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-};
 const mime = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css',
-  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.svg': 'image/svg+xml' };
+  '.webmanifest': 'application/manifest+json', '.png': 'image/png', '.jpg': 'image/jpeg', '.webp': 'image/webp', '.svg': 'image/svg+xml' };
 // This Playwright build treats an async waitForFunction predicate as truthy.
-const waitForPage = (page, predicate) => expect.poll(() => page.evaluate(predicate), { timeout: 60_000 }).toBe(true);
+const waitForPage = (page, predicate) => expect.poll(() => page.evaluate(predicate), { timeout: LIMIT }).toBe(true);
 
 async function waitForAutomaticActivation(context, page, scriptURL) {
   // An uncontrolled observer waits while all app clients are closed. Reopening
@@ -26,10 +22,10 @@ async function waitForAutomaticActivation(context, page, scriptURL) {
   try {
     await session.send('ServiceWorker.enable');
     const installed = () => [...versions.values()].find(version => version.scriptURL === scriptURL && version.status === 'installed');
-    await expect.poll(() => Boolean(installed()), { timeout: 60_000 }).toBe(true);
+    await expect.poll(() => Boolean(installed()), { timeout: LIMIT }).toBe(true);
     const candidate = installed();
     await page.close();
-    await expect.poll(() => versions.get(candidate.versionId)?.status, { timeout: 60_000 }).toBe('activated');
+    await expect.poll(() => versions.get(candidate.versionId)?.status, { timeout: LIMIT }).toBe('activated');
   } finally {
     await session.detach();
     await observer.close();
@@ -60,9 +56,10 @@ async function checkProduction(base) {
   await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
   const url = `http://127.0.0.1:${server.address().port}${base}`;
   const profile = await mkdtemp(path.resolve('.artifacts/pwa-browser-'));
-  const context = await chromium.launchPersistentContext(profile, launchOptions);
+  const context = await chromium.launchPersistentContext(profile, launchOptions());
   // Installation and cache lifecycle checks use the lightest rendering preset.
   // Detailed graphics are exercised separately by the city browser check.
+  await context.addInitScript(standInPointerLock);
   await context.addInitScript(() => {
     try { localStorage.setItem('citydriver.graphics', JSON.stringify({ mode: 'basic' })); } catch { /* about:blank has no storage */ }
     window.testWorkerVersion = worker => !worker ? Promise.resolve(null) : new Promise(resolve => {
@@ -73,8 +70,7 @@ async function checkProduction(base) {
       worker.postMessage('test-version', [channel.port2]);
     });
   });
-  context.setDefaultNavigationTimeout(60_000);
-  context.setDefaultTimeout(60_000);
+  context.setDefaultTimeout(LIMIT);
   for (const page of context.pages()) await page.close();
   const errors = [];
   context.on('page', page => page.on('pageerror', error => errors.push(error.message)));
@@ -131,7 +127,7 @@ async function checkProduction(base) {
     await page.waitForFunction(() => document.querySelector('#loading.loaded') && document.querySelector('#error').hidden);
     await page.locator('#start').click();
     await page.keyboard.down('ArrowUp');
-    await page.waitForFunction(() => document.querySelector('#distance').textContent !== '0.0', null, { timeout: 20_000 });
+    await page.waitForFunction(() => document.querySelector('#distance').textContent !== '0.0');
     await page.keyboard.up('ArrowUp');
 
     await context.setOffline(false);
@@ -225,19 +221,18 @@ if (!process.argv.includes('--dev-only')) {
   await checkProduction('/');
   await checkProduction('/citydriver/');
 }
-const dev = await createViteServer({ cacheDir: '.scratch/vite-pwa-test', server: { port: 0, host: '127.0.0.1' } });
+const dev = await serve();
 try {
-  await dev.listen();
-  const html = await (await fetch(`http://127.0.0.1:${dev.httpServer.address().port}/`)).text();
+  const html = await (await fetch(dev.url)).text();
   assert.ok(html.includes('manifest.webmanifest'));
   assert.ok(html.includes('pwa-install.js'), 'Development includes the install setting');
   assert.ok(html.includes('pwa-install.css'), 'Development includes installation styling');
   assert.ok(!html.includes('pwa-register.js'), 'Development never registers an offline worker');
-  const browser = await chromium.launch(launchOptions);
+  const browser = await launch();
   try {
-    const page = await browser.newPage({ viewport: { width: 393, height: 851 }, hasTouch: true, isMobile: true });
-    const url = `http://127.0.0.1:${dev.httpServer.address().port}/`;
-    await page.goto(url, { waitUntil: 'domcontentloaded' });
+    const page = await openPage(browser, { width: 393, height: 851, touch: true });
+    await page.goto(dev.url);
+    // (after a build in the same process the dev server counts as production, and leaves out the hook that loaded() waits for)
     await page.waitForFunction(() => document.querySelector('#loading.loaded'));
     assert.equal(await page.locator('#pwa-install-invitation').isVisible(), false);
     await page.keyboard.press('KeyP');

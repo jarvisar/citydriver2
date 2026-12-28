@@ -26,7 +26,7 @@ function leaving(nav, edge, node) {
   const direction = edge.a === node.id ? 1 : -1, along = Math.min(LOOK, edge.length * .4);
   const p = nav.pose(edge, along, direction);
   const dx = p.u - node.x, dy = p.s - node.y, length = Math.hypot(dx, dy) || 1;
-  return { x: dx / length, y: dy / length, direction };
+  return { x: dx / length, y: dy / length };
 }
 
 export function junctionGeometry(nav) {
@@ -37,7 +37,7 @@ export function junctionGeometry(nav) {
     if (edges.length < 3) continue;
     const arms = edges.map(edge => {
       const t = leaving(nav, edge, node);
-      return { edge, tx: t.x, ty: t.y, angle: Math.atan2(t.y, t.x), halfWidth: edge.profile.halfWidth, leaveDirection: t.direction };
+      return { edge, tx: t.x, ty: t.y, angle: Math.atan2(t.y, t.x), halfWidth: edge.profile.halfWidth };
     }).sort((a, b) => a.angle - b.angle);
     const n = arms.length;
     for (let i = 0; i < n; i++) {

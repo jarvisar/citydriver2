@@ -1,5 +1,6 @@
-// The city's business signs, painted on one sheet (sign-sheet.png, 4096 px
-// square, transparent between the designs). Each entry is one design: its
+// The city's business signs, painted on one sheet (sign-sheet.webp, 4096 px
+// square, transparent between the designs; the original is docs/source/sign-sheet.png,
+// with how to convert it beside it). Each entry is one design: its
 // name, its rectangle on the sheet (x, y, width, height in pixels) and what
 // it can stand for. The buildings choose from these by use (city-building-signs.js):
 //   shop      a shopfront's business, on its fascia. A squarish one also
@@ -15,7 +16,7 @@
 // see-through (black lettering on it would vanish against a dark fascia).
 // Left out: the strip of overprinted opening hours under EET.24, too garbled
 // to read as anything.
-export const SIGN_SHEET_URL = new URL('./sign-sheet.png', import.meta.url).href;
+export const SIGN_SHEET_URL = new URL('./sign-sheet.webp', import.meta.url).href;
 export const SIGN_SHEET_SIZE = 4096;
 
 const sign = (name, x, y, width, height, uses, options = {}) => ({ name, rect: [x, y, width, height], uses: uses.split(' '), ...options });
@@ -143,3 +144,15 @@ export const SHEET_SIGNS = [
   sign('Lemon Sunrise', 0, 3895, 906, 200, 'shop'),
   sign('Jobcentre', 910, 3895, 667, 197, 'shop firm'),
 ];
+// Each design's mean color, in the same order: a board is drawn plain in it
+// where the signs themselves are not drawn, far off. (A design added needs one.)
+const MEANS = [
+  '81738e 766d77 8d8ed2 7e7ed1 814b94 573839 d0cabe 787372 ac7e69 916e82 ff8b8f ff986d bbb4ae 8e8a8a e397a8 937800 dcc900 c9bdb9 522c2d cf8ac9',
+  '9f707d 9fbea9 c2a3ae bfb870 f5cccd 7a8166 6e8577 f6a18d e9eaf9 8d847a f37171 2758de baceeb 7ebddf edf3ed cfd498 d0aa87 7d625b 55495f e9e9e9',
+  '8785ce 5f5f5f d8aa3c f1dadb 7f80c3 f5f5f5 d5b36f 523c00 49459f 5699b3 d9dae2 9ae488 799697 7ac0fd d2b973 f19590 494845 7e6499 d2b89c e79563',
+  'e3b374 535158 89795b 9daaae 7ebad3 7a80b8 c9c969 f3f3f3 96665a ea9dde a79fa1 dedfed f2f1f0 4896ad 84c984 897844 bd9600 ebe8e7 7c5c5a 6d6b69',
+  '9f9f9f 6cac73 f4f4f4 6a6c73 f1f3f0 dab97f ceb995 8d6d6e b6b5b3 a35c58 3e3428 7c7378 4d543d 8f94a6 acd49e a5b8d1 d9c089 b9725d bcb5bb ff7c7c',
+  '9a9490 a0bca5 9fa6b6 83a9b9 c3d2a7 85868f cccbb7 ededf1 6c7a87 4e5c2d b9c4a6 483856 5c5e2a cd9497 61666e a88965 bba788 b57fb4 572f4f 7c8df3',
+  '80c5d4 aeda81',
+].join(' ').split(' ');
+SHEET_SIGNS.forEach((sign, i) => { sign.mean = `#${MEANS[i]}`; });

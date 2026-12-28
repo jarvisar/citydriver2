@@ -1,29 +1,23 @@
 // The complete sign catalog, as the atlas holds it, grouped by use (the
 // sheet's business signs) and by place (the discovery boards), for a visual
-// review: node scripts/sign-review.mjs [outDir] [--street seed] [--shops]
+// review: npm run review:signs [-- outDir --street seed --shops]
 // Every face is cut from the game's own atlas, so this is exactly what the
 // buildings show. --street adds eye-height front and angled samples of each
 // group in the generated city; --shops keeps to the business signs.
 import { mkdir, writeFile } from 'node:fs/promises';
-import { chromium } from '@playwright/test';
-import { createServer } from 'vite';
+import { launch, loaded, openPage, serve } from './browser.mjs';
 
 const args = process.argv.slice(2), street = args.indexOf('--street');
 const shopsOnly = args.includes('--shops');
 const out = args[0] && !args[0].startsWith('--') ? args[0] : '.artifacts/signs';
 await mkdir(out, { recursive: true });
-const server = await createServer({ server: { port: 0, host: '127.0.0.1', hmr: false }, logLevel: 'error' });
-await server.listen();
-const browser = await chromium.launch();
-const errors = [];
+const server = await serve(), browser = await launch(), errors = [];
 const png = data => Buffer.from(data.split(',')[1], 'base64');
 try {
-  const page = await browser.newPage({ viewport: { width: 1200, height: 900 }, deviceScaleFactor: 1 });
-  page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  const page = await openPage(browser, { width: 1200, height: 900, errors });
   // A blank same-origin page avoids booting the city just to inspect its atlas.
   await page.route('**/sign-review', route => route.fulfill({ contentType: 'text/html', body: '<html><body></body></html>' }));
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/sign-review`);
+  await page.goto(`${server.url}sign-review`);
   const groups = await page.evaluate(async shopsOnly => {
     const { SIGN_CATALOG, createSignMaterial, signSheet } = await import('/src/world/city-signs.js');
     const material = createSignMaterial();
@@ -67,9 +61,8 @@ try {
   if (street >= 0) {
     const seed = args[street + 1] ?? '4817';
     await page.setViewportSize({ width: 1200, height: 760 });
-    page.setDefaultTimeout(180000);
-    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?seed=${seed}`);
-    await page.waitForFunction(() => document.querySelector('#loading.loaded') && window.__citydriver);
+    await page.goto(`${server.url}?seed=${seed}`);
+    await loaded(page);
     await page.click('#free-drive');
     const spots = await page.evaluate(async () => {
       const g = window.__citydriver;

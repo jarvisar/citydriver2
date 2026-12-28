@@ -2,9 +2,8 @@ import * as THREE from 'three';
 import { clamp } from './world/route.js';
 import { collisionImpulse, leadingPoint, rock, rockFrom, SCENERY_SURFACE } from './impact.js';
 import { passesUnder, roofUnder, sceneryContacts } from './collision.js';
-import { propTop } from './loose-props.js';
 import { PLANE_SHAPE } from './plane-model.js';
-import { keepUnder, landward, meetPiers, slidesOff } from './helicopter.js';
+import { fliesOver, keepUnder, landward, meetPiers } from './helicopter.js';
 
 // How the plane flies: an arcade toy, as the helicopter is. Hands off in the
 // air it levels its wings and cruises at CRUISE, holding its height; forward
@@ -149,17 +148,9 @@ export class Plane {
     if (scenery) floor = Math.max(floor, roofUnder(scenery.values(), feet, below, true));
     return floor === -Infinity ? centre : floor;
   }
-  // Whether its wheels and fuselage clear a standing thing (see
-  // collideScenery): over a building's roof or the top of a piece of
-  // furniture, or anything else once it is well off the street. Anything
-  // standing on a bridge it is under is over its head. (Its wings meet only
-  // buildings: see `wings`.)
-  passes(solid, contact) {
-    if (solid.top !== undefined) return this.y >= (solid.ridge ?? solid.top) - STEP || passesUnder(solid, this.y + TOP) || slidesOff(this, solid, contact, STEP);
-    if ((solid.base ?? this.vehicle.route.height(-solid.z, solid.x)) > this.y + TOP) return true;
-    if (solid.prop) return this.y >= propTop(solid);
-    return this.vehicle.airborne;
-  }
+  // Whether its wheels and fuselage clear a standing thing (its wings meet
+  // only buildings: see `wings`)
+  passes(solid, contact) { return fliesOver(this, solid, contact, TOP); }
   // A double tap of `key` (see TAP): `value` how far it is pressed now
   tapped(key, value) {
     const tap = this.taps[key];

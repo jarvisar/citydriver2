@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { DrivingController } from '../src/vehicle.js';
+import { CARS, GARAGE_IDS } from '../src/cars.js';
 import { RISE, FALL, HARD_LANDING } from '../src/car-air.js';
 import { collideScenery, shapeHeight, shapeSlope } from '../src/collision.js';
 import { CityTraffic } from '../src/city-traffic.js';
@@ -427,4 +428,73 @@ test('a jump\'s time in the air is the time nothing holds the car up, and one th
     assert.ok(Math.abs(jump.air - free) < .03, `${jump.air.toFixed(2)} s counted, ${free.toFixed(2)} s clear of the ground`);
     assert.equal(jump.roof, false);
   } finally { c.disposeModel(); }
+});
+
+test('a car picked with the last one\'s nose at a wall stands in the street behind it, not on the roof', () => {
+  // (a building 20 m wide and 30 deep across the road, 12 m high)
+  const wall = at => ({ corners: [{ x: -10, z: -at }, { x: 10, z: -at }, { x: 10, z: -at - 30 }, { x: -10, z: -at - 30 }], x: 0, z: -at - 15, reach: Math.hypot(10, 15), top: GROUND + 12 });
+  for (const id of GARAGE_IDS.filter(id => !CARS[id].flies)) {
+    const c = car(road(), null, 'coast'), nose = c.spec.length / 2 + .1;
+    try {
+      c.scenery = chunks(wall(nose)); c.update(0, {});
+      c.setCar(id); collideScenery(c, c.scenery, 0);
+      assert.ok(Math.abs(c.y - GROUND) < .01 && Math.abs(c.pitch) < .01, `${id} ${(c.y - GROUND).toFixed(1)} m up`);
+      assert.ok(c.s + c.spec.length / 2 < nose + .01, `${id}'s nose is no further on than the last car's`);
+    } finally { c.disposeModel(); }
+  }
+  // (on a ramp or a mound it sits on that, however high, and on a roof it stays up there)
+  for (const [solid, height] of [[mound({ at: 0 }), 1.8], [{ corners: [{ x: -9, z: 9 }, { x: 9, z: 9 }, { x: 9, z: -9 }, { x: -9, z: -9 }], x: 0, z: 0, reach: 13, top: GROUND + 9 }, 9]]) {
+    const c = car(road(), chunks(solid), 'coast');
+    try {
+      c.y = GROUND + height; c.update(0, {}); c.setCar('bus');
+      assert.ok(c.y > GROUND + height * .5 && c.y <= GROUND + height, `${(c.y - GROUND).toFixed(2)} m up on what is ${height} m high`);
+    } finally { c.disposeModel(); }
+  }
+});
+
+test('a car clears a hedge it jumps over, slides off one it comes down on, and is stopped by one it drives into', () => {
+  const hedge = at => ({ corners: [{ x: -8, z: -at + .3 }, { x: 8, z: -at + .3 }, { x: 8, z: -at - .3 }, { x: -8, z: -at - .3 }], x: 0, z: -at, halfWidth: 8, halfLength: .3, heading: 0, reach: Math.hypot(8, .3), tall: 1.1 });
+  // (let down across it)
+  const c = car(road(), chunks(hedge(.8)), 'coast');
+  try {
+    c.y = GROUND + 2; let most = 0;
+    for (let i = 0; i < 240; i++) {
+      c.update(1 / 120, {}); const { x, z } = c.groundedPosition;
+      collideScenery(c, c.scenery, 1 / 120); most = Math.max(most, Math.hypot(c.groundedPosition.x - x, c.groundedPosition.z - z));
+    }
+    assert.ok(most < .25, `put out ${most.toFixed(2)} m in a step`);
+    assert.ok(Math.abs(c.y - GROUND) < .01 && c.s < -c.spec.length / 2 + .8, 'down beside it');
+  } finally { c.disposeModel(); }
+  // (at speed, a hand's breadth off the ground on a drift's hop, from wherever its steps happen to meet it)
+  for (const speed of [12, 32]) for (let start = 20; start < 20.27; start += .03) {
+    const d = car(road(), chunks(hedge(42)), 'coast');
+    try {
+      let nose = 0, hopped = false;
+      d.s = start; d.speed = speed; d.update(0, {});
+      for (let i = 0; i < 160; i++) {
+        if (!hopped && d.s + d.spec.length / 2 > 41.7 - speed * .06) hopped = d.carAir.hop(4.6);
+        d.update(1 / 120, { forward: 1 }); collideScenery(d, d.scenery, 1 / 120); nose = Math.max(nose, d.s + d.spec.length / 2 - 41.7);
+      }
+      assert.ok(hopped);
+      assert.ok(nose < .1, `${nose.toFixed(2)} m into it at ${speed} m/s`);
+    } finally { d.disposeModel(); }
+  }
+});
+
+test('a run ended or a car changed out over the river leaves a car that sinks, never one that drives on the water', () => {
+  const river = road(s => s > 20 ? WATER : GROUND, s => s > 20);
+  for (const sinking of [false, true]) for (const swap of [false, true]) {
+    const c = car(river, null, 'coast');
+    try {
+      c.s = 40; c.y = GROUND + 3; c.speed = 8;
+      for (let i = 0; i < 400 && !(sinking ? c.sinking?.time > .3 : i > 5); i++) c.update(1 / 120, {});
+      assert.equal(Boolean(c.sinking), sinking); c.drain();
+      if (swap) c.setCar('sedan'); else { c.speed = 0; c.update(0, {}); }
+      assert.ok(c.sinking, 'put down on the water it goes on sinking');
+      const from = c.s, events = [];
+      for (let i = 0; i < 240; i++) { c.update(1 / 120, { forward: 1 }); events.push(...c.drain()); }
+      assert.ok(Math.abs(c.s - from) < 6 && c.y < WATER, `${(c.s - from).toFixed(0)} m on, ${(c.y - WATER).toFixed(1)} m over the water`);
+      assert.equal(events.filter(e => e.kind === 'sunk').length, 1, 'and is fished out');
+    } finally { c.disposeModel(); }
+  }
 });

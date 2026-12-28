@@ -72,7 +72,6 @@ function stream(seed) {
   let state = seed >>> 0;
   return () => { state = (Math.imul(state ^ (state >>> 15), 1 | state) + 0x9e3779b9) >>> 0; return state / 4294967296; };
 }
-const glsl = value => Number(value).toFixed(5);
 
 const GLSL_COMMON = /* glsl */`
   uniform vec3 hazeHorizon; uniform vec3 hazeAway; uniform vec3 hazeZenith; uniform vec3 hazeGlow; uniform vec3 hazeSun;

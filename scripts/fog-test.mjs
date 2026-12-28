@@ -1,22 +1,12 @@
 // Pixels at fixed world points must keep their haze through zoom and orbit.
 import assert from 'node:assert/strict';
-import { chromium } from '@playwright/test';
-import { createServer } from 'vite';
+import { launch, openPage, serve } from './browser.mjs';
 
-const server = await createServer({ server: { port: 0, host: '127.0.0.1', watch: null, hmr: false }, logLevel: 'error' });
-await server.listen();
-let browser;
+const server = await serve(), browser = await launch({ software: true }), errors = [];
 try {
-  browser = await chromium.launch({
-    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH }
-      : process.platform === 'win32' ? { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' } : {}),
-    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
-  });
-  const page = await browser.newPage(), errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
+  const page = await openPage(browser, { errors });
   await page.route('**/fog-fixture.html', route => route.fulfill({ contentType: 'text/html', body: '<canvas></canvas>' }));
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/fog-fixture.html`);
+  await page.goto(`${server.url}fog-fixture.html`);
   const result = await page.evaluate(async () => {
     const source = await fetch('/src/player-fog.js').then(response => response.text());
     const THREE = await import(source.match(/import \* as THREE from ["']([^"']+)["']/)[1]);
@@ -62,5 +52,5 @@ try {
   assert.deepEqual(errors, []);
   console.log(`${result.length * 4} pixel checks passed: mesh/instances, zoom, orbit, elevation and origin shifts.`);
 } finally {
-  await browser?.close(); await server.close();
+  await browser.close(); await server.close();
 }

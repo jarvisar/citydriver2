@@ -5,7 +5,7 @@ import { PAINT_SURFACE } from './surface/shading.js';
 import { clamp } from './world/route.js';
 import { collisionImpulse, leadingPoint, rock, rockFrom, SCENERY_SURFACE } from './impact.js';
 import { footprintContact, lidOver, passesUnder, roofUnder } from './collision.js';
-import { propTop } from './loose-props.js';
+import { solidTop } from './loose-props.js';
 
 // The garage's one machine that leaves the road: a small bubble-canopy
 // helicopter, flown on the driving controls plus climb and descend. It is an
@@ -284,17 +284,33 @@ export function keepUnder(pilot, tall) {
   const p = v.route.position(v.s, v.u, 0), lid = lidOver(v.scenery.values(), { x: p.x, z: p.z, heading: v.heading, halfWidth: v.spec.width / 2, halfLength: v.spec.length / 2 }, pilot.fromY + tall);
   if (pilot.y + tall > lid) { pilot.y = Math.max(pilot.fromY, lid - tall - .001); pilot.vy = Math.min(0, pilot.vy); }
 }
-// Come down on what cannot hold it, a chimney or the edge of a roof, a machine
-// rests on it and slides off the nearest side, SLIDE m a step. (Met as a wall
-// it was put out the whole way at once: up to 13 m.) Whether it was so met.
+// Come down on what cannot hold it, a chimney, the edge of a roof or a hedge,
+// a machine rests on it and slides off the nearest side, SLIDE m a step. (Met
+// as a wall it was put out the whole way at once: up to 13 m.) Between two it
+// goes on the way it was going. Whether it was so met.
 const SLIDE = .045;
-export function slidesOff(pilot, solid, contact, step) {
-  const rest = (solid.ridge ?? solid.top) - step, v = pilot.vehicle;
+function slidesOff(pilot, solid, contact, step) {
+  const rest = solidTop(solid) - step, v = pilot.vehicle, slid = pilot.slid ??= { x: 0, z: 0, at: -Infinity };
   if (!(contact?.depth > SLIDE * 2) || pilot.vy > 0 || pilot.fromY < rest || rest - pilot.y > .5) return false;
   pilot.y = rest; pilot.vy = 0;
-  v.shift(contact.x * SLIDE, contact.z * SLIDE);
+  const back = pilot.time - slid.at < .5 && contact.x * slid.x + contact.z * slid.z < -.3;
+  if (!back) { slid.x = contact.x; slid.z = contact.z; }
+  slid.at = pilot.time;
+  v.shift(slid.x * SLIDE, slid.z * SLIDE);
   pilot.pose();
   return true;
+}
+// Whether a flying machine, `tall` m high, clears a standing thing (see
+// collideScenery): over a building's roof or the top of a piece of furniture,
+// a hedge or a parked car (a tree it breaks, like the truck, however high in
+// the crown it meets it), or, for anything else, high enough over the street.
+// Anything standing on a bridge it is under is over its head (going in, its
+// nose meets the railing along the deck's edge before its middle is under the deck).
+export function fliesOver(pilot, solid, contact, tall) {
+  const v = pilot.vehicle, roof = solid.top !== undefined, low = Boolean(solid.parked) || solid.tall !== undefined;
+  if (roof ? passesUnder(solid, pilot.y + tall) : (solid.base ?? v.route.height(-solid.z, solid.x)) > pilot.y + tall) return true;
+  if (roof ? pilot.y >= (solid.ridge ?? solid.top) - STEP : solid.prop || low ? pilot.y >= solidTop(solid) : v.airborne) return true;
+  return (roof || low) && slidesOff(pilot, solid, contact, roof ? STEP : 0);
 }
 // Setting down by itself under a bridge, it first flies out from under the
 // deck, the shortest way to open water (the way ashore climbs to clear the
@@ -377,18 +393,7 @@ export class Helicopter {
     // (standing inside the ground, as only a teleport leaves it, it comes up)
     return floor === -Infinity ? centre : floor;
   }
-  // Whether it clears a standing thing (see collideScenery): over a
-  // building's roof or the top of a piece of furniture (a tree it breaks,
-  // like the truck, however high in the crown it meets it), or, for
-  // anything else, high enough over the street. Anything standing on a
-  // bridge it is under is over its head (going in, its nose meets the
-  // railing along the deck's edge before its middle is under the deck).
-  passes(solid, contact) {
-    if (solid.top !== undefined) return this.y >= (solid.ridge ?? solid.top) - STEP || passesUnder(solid, this.y + TOP) || slidesOff(this, solid, contact, STEP);
-    if ((solid.base ?? this.vehicle.route.height(-solid.z, solid.x)) > this.y + TOP) return true;
-    if (solid.prop) return this.y >= propTop(solid);
-    return this.vehicle.airborne;
-  }
+  passes(solid, contact) { return fliesOver(this, solid, contact, TOP); }
   update(dt, input) {
     const v = this.vehicle, stats = v.stats, telemetry = v.audioTelemetry;
     v.copyPose(v.previousPose, v.currentPose);

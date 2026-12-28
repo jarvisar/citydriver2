@@ -3,21 +3,29 @@ import { PAINTS, DEFAULT_PAINT, DEFAULT_PAINT_NAME, PAINT_PRICE, RAINBOW_PAINT, 
 import { LIVERIES, DRIVER_RANKS, rankIndex, liveryById } from './taxi-career.js';
 
 export const fleetMoney = amount => `$${amount.toLocaleString('en-US')}`;
+const isCab = id => Boolean(carEntry(id).taxi);
 const GROUP_NAMES = Object.fromEntries(GARAGE_GROUPS);
 // Said wherever the player is short of money, so every mode reads as a way to the next car
-export const EARN_TEXT = 'Taxi shifts, demolition runs, stunt chains and new places all pay into your balance.';
+export const EARN_TEXT = 'Taxi shifts, demolition runs, stunt chains, and new places add to the balance.';
 
 // What the player is saving for: the car (or gear) they chose to save for,
-// else the cheapest one they can't buy yet. Null once the garage is full.
+// else the cheapest one they can't buy yet, else the dearest of those they
+// can. Null only once the garage is full.
 export function savingFor(fleet) {
-  const unowned = SHOP_IDS.filter(id => !fleet.owned.has(id) && carPrice(id) !== null);
-  const id = fleet.goal && unowned.includes(fleet.goal) ? fleet.goal
-    : unowned.filter(id => carPrice(id) > fleet.balance).sort((a, b) => carPrice(a) - carPrice(b))[0];
-  if (!id) return null;
+  const unowned = SHOP_IDS.filter(id => !fleet.owned.has(id) && carPrice(id) !== null).sort((a, b) => carPrice(a) - carPrice(b));
+  if (!unowned.length) return null;
+  const id = unowned.includes(fleet.goal) ? fleet.goal : unowned.find(id => carPrice(id) > fleet.balance) ?? unowned.at(-1);
   const price = carPrice(id), short = Math.max(0, price - fleet.balance), label = shopName(id);
   return { id, label, price, short, chosen: id === fleet.goal, fraction: Math.min(1, fleet.balance / price),
     text: short ? `${label} in ${fleetMoney(short)}` : `${label} · ready to buy` };
 }
+
+// What a car out of the garage wears, wherever it is driven: a cab the livery,
+// the demolition truck its own orange, and any other car the garage's paint.
+// Null is the finish it came in.
+export const wornPaint = (id, fleet, paint = fleet.paint) => isCab(id) ? fleet.liveryColor : carEntry(id).job ? null : paint;
+// The same as one color, for a portrait (the rainbow runs through them all from the car's own)
+export const shownPaint = (id, fleet, paint, ownPaint) => { const worn = wornPaint(id, fleet, paint); return worn && worn !== RAINBOW_PAINT ? worn : ownPaint(id); };
 
 // What the balance covers now, cars and gear
 export const readyToBuy = fleet => SHOP_IDS.filter(id => !fleet.owned.has(id) && carPrice(id) !== null && carPrice(id) <= fleet.balance);
@@ -37,7 +45,7 @@ export function garageModel({ carId, paint, ownPaint, fleet, offer = null, caree
   const cars = GARAGE_IDS.filter(id => !shift || isCab(id)).map(id => {
     const owned = fleet.owned.has(id), price = carPrice(id), shiftCab = isCab(id) && fleet.selected === id;
     return { id, label: carEntry(id).name, plain: carEntry(id).plain, meters: carMeters(id),
-      paint: paint && paint !== RAINBOW_PAINT ? paint : ownPaint(id), group: GROUP_NAMES[garageGroup(id)], current: shift ? shiftCab : id === carId, owned, price, shiftCab,
+      paint: shownPaint(id, fleet, paint, ownPaint), group: GROUP_NAMES[garageGroup(id)], current: shift ? shiftCab : id === carId, owned, price, shiftCab,
       affordable: !owned && fleet.balance >= price, goal: fleet.goal === id,
       value: owned ? shiftCab && !shift ? 'Shift cab' : '' : fleetMoney(price), activate: () => !owned ? openOffer(id) : shift ? chooseCab(id) : chooseCar(id) };
   });
@@ -63,7 +71,6 @@ export function garageModel({ carId, paint, ownPaint, fleet, offer = null, caree
       ? offerModel(offer, fleet, actions, items.find(item => item.id === offer), shift) : null,
   };
 }
-const isCab = id => Boolean(carEntry(id).taxi);
 
 // The cabs' liveries, earned by rank rather than bought. Each paints every cab
 // at once, mid-shift too.
@@ -77,7 +84,7 @@ function liveryModel(fleet, career, { chooseLivery }) {
         current: fleet.livery === livery.id, disabled: !unlocked, swatch: livery.color ?? CARS.taxi.paint,
         value: unlocked ? '' : required, group: 'Cab livery', activate: () => chooseLivery(livery.id) };
     }),
-    liveryName: [`${liveryById(fleet.livery).name} livery`, next ? `${next.name} at ${DRIVER_RANKS[rankIndex(next.rank)].name}` : 'Every livery unlocked'].join(' · '),
+    liveryName: [liveryById(fleet.livery).name, next ? `Next: ${next.name} at ${DRIVER_RANKS[rankIndex(next.rank)].name} rank` : 'All liveries unlocked'].join(' · '),
     career: [rank.name, `${fleetMoney(career.earnings)} career`, `${career.fares} fare${career.fares === 1 ? '' : 's'}`,
       rank.next ? `${fleetMoney(rank.next.earnings - career.earnings)} to ${rank.next.name}` : 'Top rank'].join(' · '),
   };
@@ -90,14 +97,14 @@ function offerModel(id, fleet, { buyCar, testDrive, saveFor, closeOffer }, car, 
   const minutes = TEST_DRIVE_SECONDS / 60, testShort = shift ? 0 : Math.max(0, cost - fleet.balance);
   const test = shift ? 'Free drive only' : cost === 0 ? 'Free' : fleetMoney(cost), trying = car.gear ? 'Try it' : 'Test drive';
   return { ...car, price: fleetMoney(price), short, fraction: Math.min(1, fleet.balance / price),
-    progress: short ? `${fleetMoney(fleet.balance)} of ${fleetMoney(price)} · ${fleetMoney(short)} to go` : `Leaves ${fleetMoney(fleet.balance - price)} in your balance`,
+    progress: short ? `${fleetMoney(fleet.balance)} of ${fleetMoney(price)} · ${fleetMoney(short)} to go` : `Leaves a balance of ${fleetMoney(fleet.balance - price)}`,
     // (the headset's line under the name: the rows say what is still to go)
-    summary: `${fleetMoney(price)} · ${short ? `you have ${fleetMoney(fleet.balance)}` : `leaves ${fleetMoney(fleet.balance - price)}`}`,
+    summary: `${fleetMoney(price)} · ${short ? `balance ${fleetMoney(fleet.balance)}` : `leaves ${fleetMoney(fleet.balance - price)}`}`,
     canBuy: !short, buy: `Buy · ${fleetMoney(price)}`, test, trying, canTest: !shift && !testShort, goal, canSave: Boolean(short || goal),
-    note: shift ? 'Bought now, it drives your next shift. Test drives are in free drive.' : car.gear ? cost === 0 ? `Your first try is free: ${minutes} minutes of it, counted only while you're on foot.`
-      : `You've had your free try. Another is ${fleetMoney(cost)} for ${minutes} minutes on foot.`
-      : cost === 0 ? `Your first test drive of each car is free. It lasts ${minutes} minutes, and stunts pay as usual.`
-        : `You've had your free test drive. Another is ${fleetMoney(cost)} for ${minutes} minutes.`,
+    note: shift ? 'A cab bought now is used from the next shift. Test drives are only in Free drive.' : car.gear ? cost === 0 ? `The first try is free. It lasts ${minutes} minutes, counted only on foot.`
+      : `Free try used. Another costs ${fleetMoney(cost)} for ${minutes} minutes on foot.`
+      : cost === 0 ? `The first test drive of each car is free and lasts ${minutes} minutes. Stunts pay as usual.`
+        : `Free test drive used. Another costs ${fleetMoney(cost)} for ${minutes} minutes.`,
     earn: short ? EARN_TEXT : '',
     items: [
       { id: 'offer-buy', label: 'Buy', value: short ? `${fleetMoney(short)} to go` : fleetMoney(price), disabled: Boolean(short), primary: !short, activate: () => buyCar(id) },

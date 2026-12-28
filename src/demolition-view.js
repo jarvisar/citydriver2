@@ -3,7 +3,7 @@ import { demolitionResultModel } from './result-model.js';
 import { demolitionHudModel } from './run-hud-model.js';
 import { renderRunHud } from './run-hud-dom.js';
 import { FloatingLabels } from './floating-labels.js';
-import { $, text, compactCash, clock, OnceHints } from './hud-dom.js';
+import { $, hide, text, compactCash, clock, OnceHints } from './hud-dom.js';
 
 const compact = value => value >= 1000 ? compactCash.format(value) : money(value);
 const day = date => { const parsed = new Date(`${date}T12:00:00`); return Number.isNaN(parsed.getTime()) ? '' : parsed.toLocaleDateString('en-US', { month: 'short', day: 'numeric' }); };
@@ -61,7 +61,7 @@ export class DemolitionView {
   }
   // The table as a list: place, damage, rating and day, `current` marked
   scoreList(scores, current = -1) {
-    if (!scores.length) return '<li class="demolition-score-empty">No runs yet. Every smash counts.</li>';
+    if (!scores.length) return '<li class="demolition-score-empty">No runs yet</li>';
     return scores.map((entry, index) => `<li data-current="${index === current}"><span>${index + 1}</span><strong>${money(entry.score)}</strong>`
       + `<span class="demolition-score-rank">${demolitionRank(entry.score).badge}</span><small>${day(entry.date)}</small></li>`).join('');
   }
@@ -76,10 +76,10 @@ export class DemolitionView {
   scores(run) {
     const records = run.records;
     $('demolition-scores').innerHTML = this.scoreList(records.scores);
-    text('scores-summary', records.runs ? `${records.runs} run${records.runs === 1 ? '' : 's'} · ${money(records.lifetime)} of damage in all` : '');
+    text('scores-summary', records.runs ? `${records.runs} run${records.runs === 1 ? '' : 's'} · ${money(records.lifetime)} total damage` : '');
   }
-  results(run) {
-    const model = demolitionResultModel(run), { rank } = model, summary = run.summary, records = run.records;
+  results(run, found = []) {
+    const model = demolitionResultModel(run, found), { rank } = model, summary = run.summary, records = run.records;
     $('demolition-result-title').firstChild.textContent = model.heading;
     $('demolition-result-time').textContent = clock(Math.round(run.elapsed));
     $('demolition-result-score').textContent = model.cash;
@@ -90,16 +90,18 @@ export class DemolitionView {
     // (contracts as a tile: listed, they made the card taller than a
     // laptop's screen once the high score table was full)
     const tiles = [['smashed', 'Smashed', run.smashed + run.wrecked], ['takedowns', 'Takedowns', run.takedowns],
-      ['chain', 'Chain', run.bestMultiplier > 1 ? `×${run.bestMultiplier}` : run.bestChain || '–'], ['bank', 'Best bank', run.bestBank ? compact(run.bestBank) : '–'],
+      ['chain', 'Chain', run.bestMultiplier > 1 ? `×${run.bestMultiplier}` : run.bestChain || '-'], ['bank', 'Best bank', run.bestBank ? compact(run.bestBank) : '-'],
       ['contracts', 'Contracts', `${run.contractsDone}/${run.contracts?.length ?? 0}`], ['fines', 'Fines', run.fineCount]];
     $('demolition-result-stats').innerHTML = tiles.map(([id, label, value]) =>
       `<li data-stat="${id}" data-bad="${id === 'fines' && run.fineCount > 0}"><strong>${value}</strong><span>${label}</span></li>`).join('');
     const placement = summary?.placement ?? -1;
     $('demolition-result-scores').innerHTML = `<div class="taxi-result-heading"><span>High scores</span><span>${placement >= 0 ? `#${placement + 1} of ${records.scores.length}` : `Best ${money(records.best)}`}</span></div>`
       + `<ol class="demolition-score-list">${this.scoreList(records.scores, placement)}</ol>`;
-    $('demolition-result-best').textContent = `${records.runs} run${records.runs === 1 ? '' : 's'} · ${compact(records.lifetime)} of damage in all`;
-    // (the contractor's cut, paid into the fleet balance as each chain banked)
-    $('demolition-result-total').textContent = run.paid ? `+${money(run.paid)} to your balance` : '';
+    $('demolition-result-best').textContent = `${records.runs} run${records.runs === 1 ? '' : 's'} · ${compact(records.lifetime)} total damage`;
+    $('demolition-result-total').textContent = [model.paid, model.found].filter(Boolean).join(' · ');
+    // (a rank reached in the run, in the career line's look: see TaxiView.results)
+    const promoted = $('demolition-result-career'); hide(promoted, !model.promotion);
+    promoted.textContent = model.promotion;
     $('demolition-results').hidden = false;
   }
   dispose() {

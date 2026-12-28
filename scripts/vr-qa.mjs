@@ -1,8 +1,7 @@
 // Interruptions, input, flight and stereo coverage beyond vr-review's menu tour.
-// node scripts/vr-qa.mjs [out]   SEED=2 SOFTWARE=1 for the second renderer path.
+// npm run test:vr [-- out]   SEED=2 SOFTWARE=1 for the second renderer path.
 import { mkdir, writeFile } from 'node:fs/promises';
-import { chromium } from '@playwright/test';
-import { createServer } from 'vite';
+import { launch, openGame, serve } from './browser.mjs';
 
 const out = process.argv[2] ?? '.artifacts/vr-qa';
 const seed = Number(process.env.SEED ?? 4817);
@@ -12,25 +11,13 @@ const check = (name, ok, detail) => {
   checks.push({ name, ok: Boolean(ok), detail });
   console.log(`${ok ? 'PASS' : 'FAIL'} ${name}${detail === undefined ? '' : ` ${JSON.stringify(detail)}`}`);
 };
-const server = await createServer({ server: { port: 0, host: '127.0.0.1', watch: null, hmr: false }, logLevel: 'error' });
-await server.listen();
-let browser;
+const server = await serve(), browser = await launch();
 try {
-  browser = await chromium.launch({
-    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH }
-      : process.platform === 'win32' ? { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' } : {}),
-    args: process.env.SOFTWARE || process.platform !== 'win32'
-      ? ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] : ['--use-angle=d3d11', '--ignore-gpu-blocklist'],
-  });
-  const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
-  page.setDefaultTimeout(20000);
-  page.on('pageerror', error => errors.push(error.stack));
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-  await page.addInitScript(() => {
-    localStorage.setItem('citydriver.graphics', JSON.stringify({ mode: 'basic', ambientOcclusion: false, frameCap: 30 }));
-    localStorage.setItem('citydriver-sky', JSON.stringify({ weather: 'clear', dayLength: 0, hour: 12.6 }));
-    localStorage.setItem('citydriver.camera', JSON.stringify({ version: 3, profiles: { driving: { view: 2, zoom: 2 }, walking: { view: 2, zoom: .8 } } }));
-  });
+  const page = await openGame(browser, server.url, { seed, query: '&ao=0&xr=stereo', width: 1600, height: 900, errors, storage: {
+    'citydriver.graphics': { mode: 'basic', frameCap: 30 },
+    'citydriver-sky': { weather: 'clear', dayLength: 0, hour: 12.6 },
+    'citydriver.camera': { version: 3, profiles: { driving: { view: 2, zoom: 2 }, walking: { view: 2, zoom: .8 } } },
+  } });
   const wait = ms => page.waitForTimeout(ms);
   // Software rendering can take longer than a whole short button press.
   // Both edges need a sampled frame, including the neutral frame between them.
@@ -115,9 +102,6 @@ try {
   const scenario = async (name, run) => {
     try { await run(); } catch (error) { check(`${name} completes`, false, error.stack); }
   };
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?seed=${seed}&ao=0&xr=stereo`);
-  await page.waitForFunction(() => window.__citydriver && document.querySelector('#loading.loaded') && !window.__citydriver.changingJourney,
-    null, { timeout: 120000 });
   await page.waitForFunction(() => !document.querySelector('#enter-vr').hidden);
   await page.click('#enter-vr'); await page.waitForFunction(() => window.__citydriver.vr.active); await wait(600);
 
@@ -228,8 +212,10 @@ try {
     await page.evaluate(() => window.__citydriver.graphics.setMode('basic'));
     await pick('Weather'); check('weather setting responds', await page.evaluate(() => window.__citydriver.weather.mode !== 'clear'));
     const mix = await page.evaluate(() => window.__citydriver.audio.preset);
-    await pick('Sound mix'); check('sound mix responds', await page.evaluate(before => window.__citydriver.audio.preset !== before, mix));
-    await pick('Recenter view'); check('menu recenter leaves VR active', (await get()).active);
+    await pick('Audio settings'); check('sound mix responds', await page.evaluate(before => window.__citydriver.audio.preset !== before, mix));
+    const units = () => page.evaluate(() => window.__citydriver.currentMenuModel().items.find(e => e.id === 'units').value);
+    const shown = await units(); await pick('Units'); check('units change', shown === 'Imperial' && await units() === 'Metric'); await pick('Units');
+    await pick('Recenter camera'); check('menu recenter leaves VR active', (await get()).active);
     await shot('05-stereo-pause'); await resume();
   });
 
@@ -393,7 +379,7 @@ try {
   check('no browser errors', errors.length === 0, errors);
 } catch (error) { errors.push(error.stack); }
 finally {
-  await browser?.close(); await server.close();
+  await browser.close(); await server.close();
   await writeFile(`${out}/results.json`, JSON.stringify({ seed, software: Boolean(process.env.SOFTWARE), checks, errors, observations }, null, 2));
   console.log(`${checks.filter(c => c.ok).length}/${checks.length} passed. ${errors.length} browser errors.`);
   if (errors.length || checks.some(c => !c.ok)) process.exitCode = 1;

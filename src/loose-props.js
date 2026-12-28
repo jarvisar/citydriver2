@@ -1475,14 +1475,15 @@ export class LooseProps {
   // too heavy to shove aside (bins and chairs are), and everyone knocked
   // down, as the spread of its points over the ground: records { u, s,
   // reach, discs (u, s pairs), count, person, mass }, kept from call to call
+  // and filled again each time: `lies` is the body itself
   lying() {
     const list = this.inTheWay ??= [], pool = this.inTheWayPool ??= [];
     list.length = 0;
     for (const body of this.bodies) {
       if (body.sunk || (body.kind.mass < SHOVED && !body.piece.person)) continue;
-      const record = pool[list.length] ??= { u: 0, s: 0, reach: 0, discs: new Float32Array(2 + SPREAD * 2), count: 0, person: false, mass: 0 };
+      const record = pool[list.length] ??= { u: 0, s: 0, reach: 0, discs: new Float32Array(2 + SPREAD * 2), count: 0, person: false, mass: 0, lies: null };
       const points = body.shape.points, count = Math.min(SPREAD, points.length / 3), discs = record.discs;
-      record.u = discs[0] = body.p.x; record.s = discs[1] = -body.p.z; record.reach = body.shape.radius; record.person = Boolean(body.piece.person); record.mass = body.kind.mass; record.count = count + 1;
+      record.u = discs[0] = body.p.x; record.s = discs[1] = -body.p.z; record.reach = body.shape.radius; record.person = Boolean(body.piece.person); record.mass = body.kind.mass; record.count = count + 1; record.lies = body;
       // (the first of a shape's points are the most spread: see shapeOf)
       for (let i = 0; i < count; i++) {
         t1.set(points[i * 3], points[i * 3 + 1], points[i * 3 + 2]).applyQuaternion(body.q);

@@ -1,21 +1,13 @@
-// Rain and snow in the overhead view, over black: node scripts/snowfall-test.mjs (a dev server at TEST_URL)
+// Rain and snow in the overhead view, over black: npm run test:snowfall
 // They fill the whole picture at every zoom and shape, stand still while the
 // clock does, and stay where they are when the world's origin is moved.
 import assert from 'node:assert/strict';
-import { chromium } from '@playwright/test';
 import { mkdir } from 'node:fs/promises';
+import { launch, openGame, serve } from './browser.mjs';
 
-const browser = await chromium.launch({
-  ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}),
-  args: ['--enable-webgl', '--ignore-gpu-blocklist', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-});
-const errors = [];
+const server = await serve(), browser = await launch({ software: true }), errors = [];
 try {
-  const page = await browser.newPage({ viewport: { width: 1600, height: 800 }, deviceScaleFactor: 1 });
-  page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-  await page.goto(`${process.env.TEST_URL ?? 'http://127.0.0.1:5173'}/?seed=4817&ao=0`);
-  await page.waitForFunction(() => window.__citydriver && document.querySelector('#loading').classList.contains('loaded'), null, { timeout: 120000 });
+  const page = await openGame(browser, server.url, { width: 1600, errors });
   const results = await page.evaluate(async () => {
     const THREE = await import('/node_modules/three/build/three.module.js');
     const a = window.__citydriver, { precipitation } = a.weather, { renderer } = a.rendering, scene = new THREE.Scene();
@@ -61,5 +53,5 @@ try {
   assert.deepEqual(errors, []);
   console.log(`Rain and snow cover all 16 screen regions at ${results.length / 2} zoom/aspect combinations each; pause and origin rebases leave them where they are.`);
 } finally {
-  await browser.close();
+  await browser.close(); await server.close();
 }

@@ -33,6 +33,8 @@
 .pause-tabs button { flex: 1 1 0; min-width: 0; min-height: 44px; padding: 0 4px; font-size: 15px; white-space: nowrap; }
 .pause-tabs .pad-hint { display: none; width: auto; margin: 0 4px; padding: 2px 5px; font-size: 10px; }
 body[data-controller=true] .pause-tabs .pad-hint { display: inline-block; }
+/* (an upright phone has no room for them beside four tabs: the Controls page has them too) */
+@media (max-width: 480px) { body[data-controller=true] .pause-tabs .pad-hint { display: none; } }
 /* From the title it is the settings alone: no drive to go back to yet */
 .pause-overlay[data-title=true] :is(.pause-tabs, .location) { display: none; }
 /* (the title has a camera of its own: a drive's is set from the drive) */
@@ -96,13 +98,13 @@ body[data-controller=true] .pause-tabs .pad-hint { display: inline-block; }
 .graphics-toggle small { display: block; font-size: 12px; line-height: 1.4; font-weight: 400; margin-top: 3px; }
 .graphics-toggle .settings-chevron { width: 18px; height: 18px; margin-left: auto; opacity: .7; transition: transform .18s ease; }
 .graphics-toggle[aria-expanded=true] .settings-chevron { transform: rotate(180deg); }
-.graphics-settings { margin-top: -1px; padding: 16px; }
+.graphics-settings { display: grid; grid-template-columns: minmax(0, 1fr); gap: 8px; margin-top: -1px; padding: 16px; }
 .graphics-settings[hidden] { display: none; }
+.graphics-settings :is(.pixel-density-control, .weather-setting, .weather-note, .graphics-status, .panel-toggle) { margin: 0; }
 .graphics-settings + .panel-button { margin-top: 6px; }
 .graphics-settings .graphics-levels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 6px; }
 .graphics-settings .graphics-levels button { padding-inline: 4px; }
 .graphics-settings .pixel-density-control label { flex-wrap: wrap; gap: 4px 12px; }
-.graphics-settings .graphics-status { margin: 10px 0 0; }
 @media (prefers-reduced-motion: reduce) { .graphics-toggle .settings-chevron { transition: none; } }
 
 /* A run (taxi or demolition) has no autodrive and always has traffic, so neither switch shows. */
@@ -143,8 +145,11 @@ body:not([data-mode=free]) .pause-modes { order: 2; }
 /* Which thumb steers and how big the buttons are, where there is a touch screen */
 .touch-options { display: none; }
 @media (any-pointer: coarse) { .touch-options { display: grid; gap: 6px; } }
-.button-size { display: grid; gap: 8px; padding: 10px 12px 12px; font-size: 14px; font-weight: 550; }
+.button-size { display: grid; gap: 8px; padding: 8px 0 6px; font-size: 14px; font-weight: 550; }
+.button-size > span { padding-left: 12px; }
 .button-size .graphics-levels { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); }
+.units-choice { grid-template-columns: minmax(0, 1fr) minmax(0, 1.4fr); align-items: center; margin: 6px 0; padding: 0; }
+.units-choice .graphics-levels { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 
 /* The last row, under every page: Install City Driver (web only) and Buy me a
    coffee, the link sized like the install button, then the city's seed */

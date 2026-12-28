@@ -14,7 +14,7 @@ import { Surface, setColor } from '../src/world/surface.js';
 import { CITY } from '../src/world/city.js';
 import { wallHasOutlook } from '../src/world/city-buildings.js';
 import { navGraph } from '../src/world/nav-graph.js';
-import { boundInstances } from '../src/world/citydriver-world.js';
+import { boundInstances } from '../src/world/chunk-batches.js';
 import { turnPath, turnPathSteps, bendSpeed, isLink } from '../src/world/lane-paths.js';
 
 // The city is built through a few shortcuts: indexes, caches and early

@@ -58,9 +58,9 @@ Street furniture is paid for when it comes loose:
 | Bus shelter | $9,000 |
 | Signal gantry | $18,000 |
 
-A cafe's table and four chairs come loose together and are paid for together. Trees and bus shelters only give way to the truck. A fire hydrant sprays water for a few seconds after it's knocked off.
+A cafe's table and four chairs come loose together and are paid for together. Trees and bus shelters give way to any car, not only the truck. A fire hydrant sprays water for a few seconds after it's knocked off.
 
-Cars are worth the most: a hatchback $14,000, a sedan $19,000, an estate $21,000, a pickup $26,000, a van $29,000 and the bus, if one comes by, $45,000. Parked cars pay half. Each hit pays part of the car's price, based on how fast the two were closing. A hit at 16 m/s (36 mph) or faster wrecks the car at once. Slower hits pay by the square of the speed, so a hit at half that speed pays a quarter. Hits under 2.5 m/s don't count, and a car can only take one hit every 0.35 seconds, so pushing a car earns nothing. A car stops paying once it has been paid in full.
+Cars are worth the most: a hatchback $14,000, a sedan $19,000, an estate $21,000, a pickup $26,000, a van $29,000, a cab $19,000, an ambulance $34,000, a fire engine $42,000, and the bus, if one comes by, $45,000. Parked cars pay half. Each hit pays part of the car's price, based on how fast the two were closing. A hit at 16 m/s (36 mph) or faster wrecks the car at once. Slower hits pay by the square of the speed, so a hit at half that speed pays a quarter. Hits under 2.5 m/s don't count, and a car can only take one hit every 0.35 seconds, so pushing a car earns nothing. A car stops paying once it has been paid in full.
 
 Everything the truck knocks into something else counts too. A car sent into a parked car, a wall or a lamp post pays for the damage it does.
 
@@ -70,7 +70,7 @@ Each hit starts or continues a chain. Every fourth hit raises the chain's multip
 
 A chain at ×1 waits 2.5 seconds for the next hit, and each step of the multiplier takes 0.2 seconds off that, so at ×5 the next hit has to come within 1.7 seconds. During a chain the task card shows the multiplier, the chain's total and a bar for the wait. To bank a chain on purpose, stop hitting things until it runs out.
 
-The wait stops while the truck is in the air, and a jump landed starts it again, like a stunt in Burnout Paradise's Stunt Run. So a ramp in the Warehouse district is a way to carry a chain down the street. Spinning out on landing doesn't keep the chain. Landing on a car hits it as hard as a crash at 1.6 times the speed the truck came down at, so a big jump onto a car wrecks it.
+The wait stops while the truck is in the air, and a jump landed starts it again, like a stunt in Burnout Paradise's Stunt Run. So a ramp is a way to carry a chain down the street. There are ramps in every district with street parking. Spinning out on landing doesn't keep the chain. Landing on a car hits it as hard as a crash at 1.6 times the speed the truck came down at, so a big jump onto a car wrecks it.
 
 Every hit also tops up the boost meter, and a wrecked car tops it up more.
 

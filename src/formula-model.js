@@ -3,6 +3,9 @@ import { mergeGeometries } from 'three/addons/utils/BufferGeometryUtils.js';
 import { stableShadowDepth } from './world/shadow-depth.js';
 import { PAINT_SURFACE } from './surface/shading.js';
 import { SLEEK_SCALE } from './vehicle-scale.js';
+import { wheelMaterial } from './traffic-models.js';
+import { drivenWheel } from './wheels.js';
+import { signFaces } from './car-models.js';
 
 // An open-wheel racer: a narrow carbon tub slung between four exposed slicks,
 // with a front wing, sidepods, an airbox and a rear wing. Like the coupe it is
@@ -16,7 +19,7 @@ export const FORMULA_SHAPE = {
   eye: [0, .88, -.76],
 };
 
-export const FORMULA_WHEEL = { radius: .38, width: .34, rearWidth: .42, hubRadius: .17, x: .74 };
+export const FORMULA_WHEEL = { radius: .38, width: .34, rearWidth: .42, hubRadius: .195, x: .74 };
 
 const CARBON = '#2e3538', DARK = '#161b1d', SUIT = '#e7e3d5';
 
@@ -94,9 +97,10 @@ export function createFormulaCar(entry) {
     for (const side of [-1, 1]) for (let i = 0; i < 8; i++) {
       box([.018, .1, .13], [side * .628, .4 + (i % 2) * .1, -.5 + i * .14], 'details', DARK);
     }
-    // The roof sign stands on a plinth, so it sits level on the sloping airbox.
+    // The roof sign stands on a plinth, so it sits level on the sloping airbox,
+    // and lights up with the lamps as the other cabs' do.
     box([.24, .16, .22], [0, .9, .845]);
-    box([.68, .2, .25], [0, 1.05, .845]);
+    box([.68, .2, .25], [0, 1.05, .845], 'headlights');
   }
   // Halo: a pillar on the scuttle and a hoop round the driver's head that
   // drops to the cockpit rim behind it.
@@ -139,61 +143,56 @@ export function createFormulaCar(entry) {
   const trim = mat('#ffffff', { vertexColors: true });
   const rear = mat('#8e3328', { emissive: '#e02a12', emissiveIntensity: .15 });
   const front = entry.taxi ? mat('#fff0b6', { emissive: '#ffe997', emissiveIntensity: .3 }) : null;
-  const tireMaterial = mat('#23282b', { roughness: .9 }), hubMaterial = mat('#c8ccbe', { metalness: .25 });
+  const rolling = { value: new THREE.Vector2() }, wheelPaint = wheelMaterial(rolling);
+  // (its one lamp at the back brightens as it brakes, over what the hour has it at)
+  let lit = 0, braking = 0;
+  const glow = () => { rear.emissiveIntensity = lit + braking * 1.6; };
+  const rain = { set emissiveIntensity(level) { lit = level; glow(); } }, brakeLamp = { get value() { return braking; }, set value(level) { braking = level; glow(); } };
   const shells = Object.entries(parts).map(([key, geometries]) => [key, mergeGeometries(geometries)]);
   for (const geometries of Object.values(parts)) for (const geometry of geometries) geometry.dispose();
 
   const car = new THREE.Group(); car.name = `car-${entry.shape.name}`;
   car.userData.seats = entry.taxi ? 2 : 1;
   const body = new THREE.Group(); car.add(body);
-  const signResources = [];
+  let faces = null;
   if (entry.taxi && globalThis.document) {
     const canvas = document.createElement('canvas'); canvas.width = 128; canvas.height = 40;
     const ctx = canvas.getContext('2d');
     ctx.fillStyle = '#fff0b6'; ctx.fillRect(0, 0, 128, 40);
     ctx.fillStyle = '#172229'; ctx.font = 'bold 32px sans-serif'; ctx.textAlign = 'center'; ctx.fillText('TAXI', 64, 32);
-    const texture = new THREE.CanvasTexture(canvas); texture.colorSpace = THREE.SRGBColorSpace;
-    const material = new THREE.MeshBasicMaterial({ map: texture });
-    const geometry = new THREE.PlaneGeometry(.66, .19);
-    signResources.push(texture, material, geometry);
-    for (const side of [-1, 1]) {
-      const sign = new THREE.Mesh(geometry, material); sign.name = 'taxi-sign';
-      sign.position.set(0, 1.05, .845 + side * .13); sign.rotation.y = side < 0 ? Math.PI : 0; body.add(sign);
-    }
+    const planes = [-1, 1].map(side => {
+      const face = new THREE.PlaneGeometry(.66, .19);
+      if (side < 0) face.rotateY(Math.PI);
+      return face.translate(0, 1.05, .845 + side * .13);
+    });
+    faces = signFaces(canvas, mergeGeometries(planes)); planes.forEach(g => g.dispose()); body.add(faces.mesh);
   }
   for (const [key, geometry] of shells) {
     const mesh = new THREE.Mesh(geometry, { paint, details: trim, taillights: rear, headlights: front }[key]);
     mesh.castShadow = true; mesh.receiveShadow = true; body.add(mesh);
   }
   const { radius, width, rearWidth, hubRadius, x } = FORMULA_WHEEL;
-  const frontTire = new THREE.CylinderGeometry(radius, radius, width, 12);
-  const rearTire = new THREE.CylinderGeometry(radius, radius, rearWidth, 12);
-  // Each hub just proud of its own tire: a rear-width hub stood out of the
-  // narrower fronts' inner faces.
-  const frontHub = new THREE.CylinderGeometry(hubRadius, hubRadius, width + .02, 10);
-  const rearHub = new THREE.CylinderGeometry(hubRadius, hubRadius, rearWidth + .02, 10);
+  const [frontWheel, rearWheel] = [width, rearWidth].map(width => drivenWheel({ radius, width, hubRadius }, { tire: '#23282b' }));
   const wheels = [];
   for (const side of [-1, 1]) for (const z of [-FORMULA_SHAPE.wheelZ, FORMULA_SHAPE.wheelZ]) {
     const steered = z < 0;
     const pivot = new THREE.Group(); pivot.position.set(side * x, radius, z); car.add(pivot);
-    const wheel = new THREE.Mesh(steered ? frontTire : rearTire, tireMaterial);
+    const wheel = new THREE.Mesh(steered ? frontWheel : rearWheel, wheelPaint);
     wheel.rotation.z = Math.PI / 2; wheel.castShadow = true; pivot.add(wheel);
-    const hub = new THREE.Mesh(steered ? frontHub : rearHub, hubMaterial); hub.rotation.z = Math.PI / 2; pivot.add(hub);
-    wheels.push({ pivot, wheel, hub, front: steered });
+    wheels.push({ pivot, wheel, front: steered, spinRatio: .48 / radius });
   }
   car.traverse(stableShadowDepth);
   return {
-    car, body, wheels,
-    nightLights: [{ material: rear, day: .15, night: 2.6 }, ...(front ? [{ material: front, day: .3, night: 2.2 }] : [])],
+    car, body, wheels, brakeLamp, rolling,
+    nightLights: [{ material: rain, day: .15, night: 2.6 }, ...(front ? [{ material: front, day: .3, night: 2.2 }] : []), ...(faces ? [faces.light] : [])],
     // A chosen car keeps its own paint and kit.
     applyTrim() {},
     paintCar(color) { paint.color.set(color || entry.paint); },
     disposeModel() {
       for (const [, geometry] of shells) geometry.dispose();
-      for (const geometry of [frontTire, rearTire, frontHub, rearHub]) geometry.dispose();
-      for (const material of [paint, trim, rear, tireMaterial, hubMaterial]) material.dispose();
-      front?.dispose();
-      for (const resource of signResources) resource.dispose();
+      for (const geometry of [frontWheel, rearWheel]) geometry.dispose();
+      for (const material of [paint, trim, rear, wheelPaint]) material.dispose();
+      front?.dispose(); faces?.dispose();
     },
   };
 }

@@ -46,6 +46,32 @@ test('each venue has what the notebook says it has, near and from afar alike', (
   }
 });
 
+test("a depot's tracks run out to a buffer inside the lot, none stopping in the open", () => {
+  const depots = cityPlaces().filter(place => place.footprint && place.type === 'depot');
+  for (const place of depots) {
+    const c = recorder(), rails = [], buffers = [], box = c.box;
+    buildLandmark({ ...c, box(x, y, s, w, h, d, colour, ...more) { if (colour === '#5d6061') rails.push({ x, s, long: Math.max(w, d) }); if (colour === '#8a3b32') buffers.push({ x, s }); return box.call(c, x, y, s, w, h, d, colour, ...more); } }, { polygon: place.polygon, seed: 123 }, place);
+    assert.ok(rails.length >= 2, `${place.name}: rails`);
+    for (const rail of rails) assert.ok(buffers.some(buffer => Math.abs(Math.hypot(buffer.x - rail.x, buffer.s - rail.s) - rail.long / 2) < 1.2), `${place.name}: a rail ends in nothing`);
+    for (const buffer of buffers) assert.ok(insidePolygon({ x: buffer.x, y: buffer.s }, place.polygon), `${place.name}: a buffer off the lot`);
+  }
+});
+
+test('each kind of venue has walls of its own color, the same from afar, and the hospital a lit cross', () => {
+  const walls = new Map();
+  for (const place of cityPlaces().filter(place => place.footprint && ['cityhall', 'museum', 'library', 'postoffice', 'bathhouse', 'hospital', 'station', 'depot', 'observatory'].includes(place.type))) {
+    const seen = [false, true].map(distant => {
+      const c = recorder(distant), lit = [];
+      buildLandmark({ ...c, box(x, y, s, w, h, d, colour, kind, ...more) { if (kind === 'lit') lit.push(colour); return c.box(x, y, s, w, h, d, colour, kind, ...more); }, item(key, geometry, material, at, size, colour) { if (key === 'distant-lit') lit.push(colour); return {}; } }, { polygon: place.polygon, seed: 123 }, place);
+      return { wall: c.features.buildings[0].wall, lit };
+    });
+    assert.equal(seen[0].wall, seen[1].wall, place.name);
+    walls.set(place.type, seen[0].wall);
+    if (place.type === 'hospital') for (const { lit } of seen) assert.ok(lit.includes('#ff4a3c'), `${place.name}: its cross is dark`);
+  }
+  assert.equal(new Set(walls.values()).size, walls.size, [...walls].join(' '));
+});
+
 test('a club is solid only where its clubhouse stands: its courts are open ground', () => {
   const clubs = cityPlaces().filter(place => place.footprint && place.type === 'sports');
   for (const place of clubs) {

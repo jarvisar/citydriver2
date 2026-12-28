@@ -6,7 +6,7 @@
 // small money next to a taxi shift: the point is that the stunts count for
 // something outside a run too.
 
-import { CALLOUTS, CHAIN_STEP, MULTIPLIER_MAX, chainMultiplier, chainSeconds, PRICES, PIECE_NAMES, CAR_PRICES, PARKED_SHARE, carDamage, DENT_SPEED, DENT_GAP } from './demolition-run.js';
+import { CHAIN_STEP, MULTIPLIER_MAX, chainMultiplier, chainSeconds, PRICES, PIECE_NAMES, CAR_PRICES, PARKED_SHARE, carDamage, DENT_SPEED, DENT_GAP } from './demolition-run.js';
 
 // Dollars per stunt, before the multiplier
 export const STUNTS = {
@@ -79,7 +79,7 @@ export class StuntChain {
     this.chainTime = chainSeconds(multiplier); this.pot += earned;
     this.last = { label, value: earned };
     this.events.push({ kind, label, value: earned, chain: this.chain, multiplier, x: at?.x ?? 0, y: at?.y ?? 0, z: at?.z ?? 0 });
-    if (multiplier > before) this.events.push({ kind: 'multiplier', multiplier, text: `${CALLOUTS[multiplier]}! ×${multiplier}` });
+    if (multiplier > before) this.events.push({ kind: 'multiplier', multiplier });
     return earned;
   }
   // The same, for a stunt worth saying by name in the card (see freeHudModel)

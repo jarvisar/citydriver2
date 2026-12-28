@@ -3,7 +3,7 @@
 // with skill: a first shift lands around Class E, a strong one in Class A,
 // and only a shift that keeps its clock alive for many minutes reaches the top.
 export const TAXI_LICENSES = [
-  { id: 'none', badge: '–', name: 'No license', min: 0 },
+  { id: 'none', badge: '-', name: 'No license', min: 0 },
   { id: 'e', badge: 'E', name: 'Class E', min: 250 },
   { id: 'd', badge: 'D', name: 'Class D', min: 500 },
   { id: 'c', badge: 'C', name: 'Class C', min: 1000 },

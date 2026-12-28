@@ -30,8 +30,8 @@ test('perspective joystick follows all screen directions through the city and af
   for (const route of [citydriverRoute]) {
     for (const aspect of [390 / 844, 844 / 390]) for (const s of [24, 148, 420, 20025]) {
       for (const [x, y] of directions) {
-        // In a lane near there, clear of curbs and quays
-        const lane = nearestLanePose(s, 0), car = new DrivingController(route, { s: lane.s, u: lane.u });
+        // In a lane near there, clear of curbs and quays (the last far out past the city, on dry land for this)
+        const lane = nearestLanePose(s, 0), car = new DrivingController({ ...route, water: null }, { s: lane.s, u: lane.u });
         const origin = Math.floor(s / 1024) * 1024;
         car.render(0, origin);
         const rig = new ThirdPersonCamera(); rig.resize(aspect); rig.update(car.car, 0);
@@ -48,6 +48,40 @@ test('perspective joystick follows all screen directions through the city and af
       }
     }
   }
+});
+
+test('looking up beside the water keeps the lens over the quay, and beside a drop off a roof over the roof', () => {
+  // (the street ends 4 m east of the car, and the water is 6 m down)
+  for (const kind of ['car', 'walker']) {
+    const rig = new ThirdPersonCamera(), subject = new THREE.Object3D();
+    rig.resize(16 / 9); rig.ground = x => x > 4 ? -6 : 0;
+    if (kind === 'walker') Object.assign(subject.userData, { leash: true, velocity: { x: 0, z: 0 }, chaseScale: .36 });
+    rig.update(subject, 0); rig.look(-Math.PI / 2, 0); rig.update(subject, 1 / 60);
+    let last = rig.camera.position.y, lowest = Infinity, step = 0;
+    for (let i = 0; i < 80; i++) {
+      rig.look(0, -1 / 60); rig.update(subject, 1 / 60);
+      const y = rig.camera.position.y;
+      step = Math.max(step, Math.abs(y - last)); lowest = Math.min(lowest, y); last = y;
+    }
+    assert.ok(lowest > .3 && step < .4, `${kind}: the lens ${lowest.toFixed(1)} m over the street, ${step.toFixed(1)} m at most in a frame`);
+  }
+  // (what flies keeps to what is under the lens)
+  const rig = new ThirdPersonCamera(), plane = new THREE.Object3D();
+  plane.position.y = -3; plane.userData.flies = true; rig.ground = x => x > 4 ? -6 : 0;
+  rig.update(plane, 0); assert.equal(rig.footing, -Infinity);
+});
+
+test('zoomed far out the chase view tilts down over the roofs, with the car where it was in the frame', () => {
+  const seen = zoom => {
+    const rig = new ThirdPersonCamera(), car = new THREE.Object3D();
+    rig.resize(16 / 9); rig.ground = () => 0; rig.setZoom(zoom); rig.zoom = zoom; rig.update(car, 0);
+    const at = rig.camera.position, pivot = new THREE.Vector3(0, 1.8, 0).project(rig.camera);
+    return { up: Math.atan2(at.y - 1.8, Math.hypot(at.x, at.z)), y: at.y, frame: pivot.y };
+  };
+  const usual = seen(1), near = seen(1.8), far = seen(6);
+  assert.ok(Math.abs(near.up - usual.up) < 1e-6, 'as it was up close');
+  assert.ok(far.up > usual.up + .4 && far.y > 40, `${far.y.toFixed(0)} m up from 86 m off`);
+  assert.ok(Math.abs(far.frame - usual.frame) < .02);
 });
 
 test('third-person joystick steers gradually while the camera follows, and release stops', () => {

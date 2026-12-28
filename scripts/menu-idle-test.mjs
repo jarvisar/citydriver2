@@ -1,35 +1,19 @@
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
-import { chromium } from '@playwright/test';
-import { createServer } from 'vite';
+import { launch, openGame, serve } from './browser.mjs';
 
-const out = '.scratch/menu-idle';
+const out = '.artifacts/menu-idle';
 await mkdir(out, { recursive: true });
-const server = await createServer({ cacheDir: '.scratch/vite-menu-idle-test', server: { port: 0, host: '127.0.0.1', watch: null, hmr: false }, logLevel: 'error' });
-await server.listen();
-let browser;
+const server = await serve(), browser = await launch();
 try {
-  browser = await chromium.launch({
-    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH }
-      : process.platform === 'win32' ? { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' } : {}),
-    args: ['--ignore-gpu-blocklist'],
-  });
   for (const mobile of [false, true]) {
-    const page = await browser.newPage({ viewport: mobile ? { width: 390, height: 844 } : { width: 1280, height: 800 }, isMobile: mobile, hasTouch: mobile });
-    page.setDefaultTimeout(90000);
-    const errors = [];
-    page.on('pageerror', error => errors.push(error.message));
-    await page.addInitScript(() => {
-      localStorage.setItem('citydriver.graphics', JSON.stringify({ mode: 'basic', ambientOcclusion: false }));
-      localStorage.setItem('citydriver.camera', JSON.stringify({ version: 3, profiles: { driving: { view: 2, zoom: 2.5 } } }));
-    });
-    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?seed=4817&ao=0`);
-    await page.waitForFunction(() => window.__citydriver && document.querySelector('#loading.loaded'));
-    // Advance wall time without rendering thousands of intervening city frames.
+    const errors = [], page = await openGame(browser, server.url, { ...(mobile ? { width: 390, height: 844, touch: true } : {}), errors, level: 'basic',
+      storage: { 'citydriver.camera': { version: 3, profiles: { driving: { view: 2, zoom: 2.5 } } } } });
+    // The clock stands still between steps, however long this machine takes over a frame
     await page.evaluate(() => {
-      const now = performance.now.bind(performance);
+      const start = performance.now();
       window.idleTestElapsed = 0;
-      performance.now = () => now() + window.idleTestElapsed;
+      performance.now = () => start + window.idleTestElapsed;
     });
     const advance = async ms => {
       await page.evaluate(ms => { window.idleTestElapsed += ms; }, ms);
@@ -119,4 +103,4 @@ try {
     console.log(`${mobile ? 'Phone' : 'Desktop'}: idle timing, fades, both cameras, wake input, controller, garage and driving passed.`);
     await page.close();
   }
-} finally { await browser?.close(); await server.close(); }
+} finally { await browser.close(); await server.close(); }

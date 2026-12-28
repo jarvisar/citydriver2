@@ -20,14 +20,16 @@ import { cityItemMatrix, cityRigidFrame, itemFrame } from './city-layout-render.
 import { addSurfacePolygon, faceSlabEdges } from './city-surfaces.js';
 import { buildGrassFringeSteps, grassGeometry, MAX_LAWN_TUFTS } from './city-grass.js';
 import { createWaterMaterial } from './city-water.js';
-import { createGlassMaterial, mastLamp, roomLit, roomShare, shopsOpen } from './city-glass.js';
+import { cityRing, createGlassMaterial, DAY_WINDOW, mastLamp, roomShare, shopDaylight, shopsOpen } from './city-glass.js';
+import { waterWatch } from '../surface/mirrored.js';
 import { ROAD_SURFACE } from '../surface/shading.js';
 import { streetMap } from '../surface/street-map.js';
 import { CROSSWALK, junctionGeometry } from './junction-geometry.js';
-import { Surface, setColor, boundGeometry } from './surface.js';
-import { cityWalker, walkerFloat, WALKER_COLORS, createWalkerMaterial, createWalkerAlert, addWalkerAlert, walkerAppearance, setWalkerAppearance, setWalkerTurn, pairWalkers, offsetWalkerPose, pairLag } from './city-life.js';
+import { Surface } from './surface.js';
+import { cityWalker, walkerFloat, WALKER_COLORS, createWalkerMaterial, createWalkerAlert, addWalkerAlert, walkerAppearance, setWalkerTurn, pairWalkers, offsetWalkerPose, pairLag } from './city-life.js';
+import { Bodies, applyShadowDetail, batchName, bodiesMesh, geometryBox, hideItem, mergedMaterial, renderBatchSteps } from './chunk-batches.js';
 import { walkedAt, paceAt, standing, rejoinWalk, stopWalkers, regroupWalkers, lookYaw, lean, glance, walkPose } from './pedestrian-reactions.js';
-import { stableShadowDepth, StaticShadows, shadowChanged } from './shadow-depth.js';
+import { stableShadowDepth, StaticShadows } from './shadow-depth.js';
 import { navGraph } from './nav-graph.js';
 import { cityGreen } from '../city-junctions.js';
 import { signalLens, round, createClockMaterial, setClocks } from './city-detail-assets.js';
@@ -36,7 +38,8 @@ import { buildYardPiece } from './city-yard-models.js';
 import { YARD_LEVEL } from './city-yards.js';
 import { cityPlaces } from '../city-exploration.js';
 import { basinRim, basinWater } from './city-public-space-geometry.js';
-import { buildStreetSurfaces, placeStreetFurniture, findBridges, bridgePiers, PARAPET, KERBSIDE } from './city-streets.js';
+import { buildStreetSurfaces, findBridges, bridgePiers, PARAPET } from './city-streets.js';
+import { placeStreetFurniture, KERBSIDE } from './street-furniture.js';
 import { buildJump } from './city-jump-models.js';
 import { cityParks } from './city-parks.js';
 import { WalkSpace, SHELTER_BOX } from './city-walks.js';
@@ -55,13 +58,8 @@ const WALKERS_STRAY = 40;
 // and how far they reach from where they stand, whichever way up
 const RESIDENT = 2.6, walkBox = new THREE.Box3();
 const tint = new THREE.Color();
-// A structure's batch key, made once for each (a key made afresh for every
-// window of every building is hashed afresh by every lookup)
-const structureKeys = new Map();
-const structureKey = key => { let made = structureKeys.get(key); if (made === undefined) structureKeys.set(key, made = `structure-${key}`); return made; };
-// A lit room seen by day is only a warmer pane among the dark ones; the
-// window's own cream shows as the light fails (see city-weather.js)
-const dayWindow = new THREE.Color().setRGB(.023, .032, .057), nightWindow = new THREE.Color(1, 1, 1);
+// (a lit room in its own color, as it shows by night: see DAY_WINDOW)
+const NIGHT_WINDOW = new THREE.Color(1, 1, 1);
 const GREENS = ['#63924d', '#80a85c', '#4f8054', '#93ab65'];
 const SIGNAL_GREEN = new THREE.Color('#62d996'), SIGNAL_AMBER = new THREE.Color('#ffd571'), SIGNAL_RED = new THREE.Color('#ed654b'), SIGNAL_OFF = new THREE.Color('#293538');
 
@@ -105,383 +103,14 @@ function chunkBox(chunk) {
   for (const mesh of chunk.group.children) if (mesh !== chunk.peopleMesh) box.union(mesh.userData.box = (mesh.boundingBox ?? geometryBox(mesh.geometry)).clone().translate(chunk.group.position));
   return box;
 }
-function geometryBox(geometry) {
-  // (the residents' model takes many shapes: three knows how far they reach)
-  if (geometry.morphAttributes.position) { geometry.computeBoundingBox(); return geometry.boundingBox; }
-  const p = geometry.attributes.position.array, box = new THREE.Box3(), { min, max } = box;
-  for (let i = 0; i < p.length; i += 3) {
-    const x = p[i], y = p[i + 1], z = p[i + 2];
-    if (x < min.x) min.x = x; if (x > max.x) max.x = x; if (y < min.y) min.y = y; if (y > max.y) max.y = y; if (z < min.z) min.z = z; if (z > max.z) max.z = z;
-  }
-  return box;
-}
-// An instanced mesh's box, and its sphere: round the middle of the box, out to
-// the furthest corner of the instances' own. (Three's joins their spheres one
-// at a time, slower and for a bigger one.)
-export function boundInstances(mesh) {
-  const model = mesh.geometry.boundingBox ??= geometryBox(mesh.geometry), m = mesh.instanceMatrix.array, n = mesh.count * 16;
-  const cx = (model.min.x + model.max.x) / 2, cy = (model.min.y + model.max.y) / 2, cz = (model.min.z + model.max.z) / 2, hx = model.max.x - cx, hy = model.max.y - cy, hz = model.max.z - cz;
-  const middle = (o, k) => m[o + k] * cx + m[o + 4 + k] * cy + m[o + 8 + k] * cz + m[o + 12 + k];
-  const half = (o, k) => Math.abs(m[o + k]) * hx + Math.abs(m[o + 4 + k]) * hy + Math.abs(m[o + 8 + k]) * hz;
-  const box = mesh.boundingBox = new THREE.Box3(), { min, max } = box;
-  for (let o = 0; o < n; o += 16) {
-    const x = middle(o, 0), y = middle(o, 1), z = middle(o, 2), a = half(o, 0), b = half(o, 1), c = half(o, 2);
-    min.set(Math.min(min.x, x - a), Math.min(min.y, y - b), Math.min(min.z, z - c)); max.set(Math.max(max.x, x + a), Math.max(max.y, y + b), Math.max(max.z, z + c));
-  }
-  const { center, radius } = box.getBoundingSphere(mesh.boundingSphere = new THREE.Sphere());
-  let most = 0;
-  for (let o = 0; o < n; o += 16) most = Math.max(most, Math.hypot(Math.abs(middle(o, 0) - center.x) + half(o, 0), Math.abs(middle(o, 1) - center.y) + half(o, 1), Math.abs(middle(o, 2) - center.z) + half(o, 2)));
-  mesh.boundingSphere.radius = Math.min(radius, most);
-}
-
 // How much of its own color a sign gives off at full night
 const SIGN_GLOW = .66;
 // and a lit shop window (see city-glass.js)
 const SHOP_GLOW = .8;
-// Window panes never cast, they lie flat on their walls. In a skyline chunk only
-// buildings cast. It's at least a cell from the car, and a tree's shadow (30 m at
-// the lowest sun) can't reach the area the sun's map covers (140 m at most),
-// while a tower's evening shadow can.
-function batchFlags(key, material, distant = false) {
-  const flags = {
-    castShadow: !key.startsWith('surface-') && !key.startsWith('public-water') && !['road', 'water', 'lit', 'signal-lens', 'detail-clock', 'glass', 'grass-fringe', 'distant-glass', 'distant-lit'].includes(key)
-      && !(distant && (key.startsWith('tree-') || key.startsWith('boat'))),
-    receiveShadow: !['lit', 'signal-lens', 'detail-clock'].includes(key), ambientOcclusion: true,
-  };
-  // (signs take the shade of what stands round them, but cast none, and
-  // keep out of the AO prepass, which would see their whole rectangles)
-  if (material.userData.signAtlas) flags.castShadow = flags.ambientOcclusion = false;
-  if (key === 'water' || key === 'grass-fringe') flags.ambientOcclusion = false;
-  return flags;
-}
-// At low shadow detail (see QUALITY_LEVELS' shadowDetail) only buildings,
-// trees, vehicles and tall posts cast (a street lamp's or a signal mast's
-// evening shadow crosses the road). People and short street furniture keep
-// out of the shadow pass, and so does facade trim: frames, sills, ledges,
-// pilasters and courses, nine in ten of a building's boxes and most of the
-// pass's triangles, for shadows a texel or two wide. A box casts if it is
-// 30 cm or more every way (a cornice, a chimney, a column) or a slab 60 cm
-// deep (a balcony). A mesh keeps what always casts first and the pass draws
-// only that much of it (`shadowFrom`: its instances, or a merged mesh's
-// indices), so no split costs another draw; one with nothing before that
-// point stops casting.
-const SMALL_CASTERS = new Set(['residents', 'lantern', 'bin', 'bollard', 'railing', 'signal', 'signal-head', 'stop', 'yield', 'parking-sign', 'mooring-line',
-  'hydrant', 'post-box', 'cabinet', 'news-boxes', 'bike-rack', 'cone']);
-const smallCaster = key => SMALL_CASTERS.has(key) || key.startsWith('square-flowers-');
-const facadeTrim = ({ scale }) => Math.min(scale[0], scale[1], scale[2]) < .3 && Math.min(scale[0], scale[2]) < .6;
 // A curbside fitting's collider: a post's radius, or a box across and along the curb
 const FITTINGS = { hydrant: [.2], 'post-box': [.28], cabinet: [.5, .9], 'news-boxes': [.5, 1.65], 'bike-rack': [.8, 1.3],
   // (and a jump's markers, see placeStreetFurniture: a barrier stands across the way)
   cone: [.17], barrier: [2.2, .5] };
-function castFirst() {
-  if (!this.userData.lowShadow) return;
-  if (this.isInstancedMesh) { this.userData.drawn = this.count; this.count = Math.min(this.count, this.userData.shadowFrom); }
-  else { this.userData.drawn = this.geometry.drawRange.count; this.geometry.drawRange.count = this.userData.shadowFrom; }
-}
-function castAll() {
-  if (this.userData.drawn === undefined) return;
-  if (this.isInstancedMesh) this.count = this.userData.drawn; else this.geometry.drawRange.count = this.userData.drawn;
-  this.userData.drawn = undefined;
-}
-function castFrom(mesh, from) {
-  if (from === undefined) return;
-  mesh.userData.shadowFrom = from;
-  if (from > 0) { mesh.onBeforeShadow = castFirst; mesh.onAfterShadow = castAll; }
-}
-function applyShadowDetail(group, full) {
-  for (const mesh of group.children) {
-    const from = mesh.userData.shadowFrom;
-    if (from === 0) mesh.castShadow = full;
-    else if (from !== undefined) mesh.userData.lowShadow = !full;
-  }
-}
-// A cell's bodies as Surface.build makes them, but welded, and read straight
-// from the columns they were written to
-function bodiesGeometry(bodies) {
-  if (bodies.flows) return bodies.build();
-  const geometry = new THREE.BufferGeometry();
-  ['position', 'normal', 'color'].forEach((name, i) => geometry.setAttribute(name, new THREE.BufferAttribute(bodies.columns[i].subarray(0, bodies.size), 3)));
-  boundGeometry(weld(geometry));
-  return geometry;
-}
-// A cell's building bodies: a Surface whose faces go straight into the
-// single-precision columns its mesh is drawn from, the same numbers to the
-// bit. (A Surface keeps them in full precision, for the static streets that
-// read them back, in blocks it joins and rounds at the end: a cell's bodies
-// are a million faces a load, and that was a tenth of building them.)
-const OVER = 1 + 4e-15, UNDER = 1 - 4e-15;
-// The last cell's columns, up to KEEP floats each, are the next cell's to
-// fill: made afresh for every cell and doubled as they filled, they were
-// zeroed and copied several times over
-const KEEP = 9 * 2 ** 14;
-let spareColumns = null;
-class Bodies extends Surface {
-  constructor() {
-    super();
-    this.columns = spareColumns ?? [new Float32Array(9 * 1024), new Float32Array(9 * 1024), new Float32Array(9 * 1024)];
-    spareColumns = null; this.painted = null;
-  }
-  // Its faces are read out: nothing more is added
-  release() { if (this.columns[0].length <= KEEP) spareColumns = this.columns; this.columns = null; }
-  face(ax, ay, az, bx, by, bz, cx, cy, cz, color, flow = null) {
-    const ux = bx - ax, uy = by - ay, uz = bz - az, vx = cx - ax, vy = cy - ay, vz = cz - az;
-    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
-    // The normal by a square root, which is within a few parts in 1e16 of
-    // Math.hypot (many times slower): hypot is asked only where a component
-    // is so near halfway between two single-precision numbers that its last
-    // bit could round it the other way
-    const square = nx * nx + ny * ny + nz * nz, root = Math.sqrt(square), f = Math.fround;
-    let x = nx / root, y = ny / root, z = nz / root;
-    if (!(square > 1e-200 && square < 1e200) || f(x * OVER) !== f(x * UNDER) || f(y * OVER) !== f(y * UNDER) || f(z * OVER) !== f(z * UNDER)) {
-      const length = Math.hypot(nx, ny, nz) || 1;
-      x = nx / length; y = ny / length; z = nz / length;
-    }
-    const o = this.size;
-    if (o + 9 > this.columns[0].length) this.columns = this.columns.map(column => { const next = new Float32Array(column.length * 2); next.set(column); return next; });
-    const p = this.columns[0], n = this.columns[1], c = this.columns[2];
-    p[o] = ax; p[o + 1] = ay; p[o + 2] = az; p[o + 3] = bx; p[o + 4] = by; p[o + 5] = bz; p[o + 6] = cx; p[o + 7] = cy; p[o + 8] = cz;
-    // (a color named as the face before's is the one already read; a Color itself may have changed)
-    if (color !== this.painted || typeof color !== 'string') { setColor(this.color, color); this.painted = color; }
-    const { r, g, b } = this.color;
-    for (let k = o; k < o + 9; k += 3) { n[k] = x; n[k + 1] = y; n[k + 2] = z; c[k] = r; c[k + 1] = g; c[k + 2] = b; }
-    this.size = o + 9;
-    if (flow) { this.flows ??= []; for (let i = 0; i < 3; i++) this.flows.push(flow[0], flow[1]); }
-  }
-  joined(name, Type = Float32Array) {
-    const column = this.columns[name === 'positions' ? 0 : name === 'normals' ? 1 : 2];
-    return Type === Float32Array ? column.slice(0, this.size) : new Type(column.subarray(0, this.size));
-  }
-}
-// Where one flat thing lies on another a few centimeters under it, the depth
-// buffer can't tell them apart from far off, and the tie goes to whichever
-// is drawn later. So what lies on top is drawn after what it lies on: panes
-// after their walls, and a lot's slabs after the ground under them (the
-// streets' layers the same way: see buildStatic). Buildings still all draw
-// before the residents' mask at -1 (see createWalkerAlert).
-const PANES = /glass|(^|-)lit$/;
-function drawOrder(key, structure) {
-  const pane = PANES.test(key);
-  // (and a building's boxes, its frames, sills and trim, after the walls they stand out from)
-  return structure ? (pane ? -1.5 : key === 'solid' ? -1.75 : -2) : key.startsWith('surface-') ? 1 : pane ? .5 : 0;
-}
-function finishBatchMesh(mesh, { castShadow, receiveShadow, ambientOcclusion }, structure, key = '') {
-  mesh.renderOrder = drawOrder(key, structure);
-  mesh.castShadow = castShadow; mesh.receiveShadow = receiveShadow;
-  if (!ambientOcclusion) mesh.userData.ambientOcclusion = false;
-  stableShadowDepth(mesh);
-  mesh.updateMatrix();
-  mesh.matrixAutoUpdate = false;
-  if (mesh.isInstancedMesh) boundInstances(mesh);
-  // (a surface's geometry comes with its sphere)
-  else if (!mesh.geometry.boundingSphere) boundGeometry(mesh.geometry);
-  return mesh;
-}
-
-// Small batches that share a material draw as one merged mesh per chunk,
-// with each instance's transform and color baked into the vertices; big
-// batches stay instanced. A chunk bakes at most this many vertices in all:
-// the cheapest groups merge first, so the draws saved come cheap and a busy
-// street corner stays instanced. (At 21000 a cell drew 17 meshes, and at
-// 42000 it draws 14 for .3 MB more, which its bodies gave up when they were
-// welded: see weld.)
-const MERGE_INSTANCE_LIMIT = 32, MERGE_VERTEX_LIMIT = 6000, MERGE_CHUNK_VERTICES = 42000;
-const LIVE_BATCHES = new Set(['residents', 'signal-lens', 'water']);
-const mergedMaterials = new WeakMap(), unitColors = new WeakMap();
-function inUnitRange(color) {
-  if (!unitColors.has(color)) unitColors.set(color, color.array.every(value => value >= 0 && value <= 1));
-  return unitColors.get(color);
-}
-function mergeable(key, { geometry, material, items }) {
-  const { position, normal, color } = geometry.attributes;
-  return mergedMaterials.has(material) && !LIVE_BATCHES.has(key) && Boolean(normal)
-    && (!color || (color.itemSize === 3 && inUnitRange(color))) && Object.keys(geometry.morphAttributes).length === 0
-    && items.length <= MERGE_INSTANCE_LIMIT && items.length * position.count <= MERGE_VERTEX_LIMIT
-    && items.every(item => item.signTile === undefined);
-}
-function vectors(attribute) {
-  if (!attribute) return null;
-  if (!attribute.isInterleavedBufferAttribute && !attribute.normalized && attribute.itemSize === 3) return attribute.array;
-  const values = new Float32Array(attribute.count * 3);
-  for (let i = 0; i < attribute.count; i++) {
-    values[i * 3] = attribute.getX(i); values[i * 3 + 1] = attribute.getY(i); values[i * 3 + 2] = attribute.getZ(i);
-  }
-  return values;
-}
-// A model's corners (positions p, normals n and colors c, if it has them)
-// turned by an item's matrix and tinted its color, into a merged mesh's
-// columns from `at`
-function bake(m, tint, p, n, c, count, position, normal, color, at) {
-  const f = Math.fround;
-  const e0 = f(m[0]), e1 = f(m[1]), e2 = f(m[2]), e4 = f(m[4]), e5 = f(m[5]), e6 = f(m[6]), e8 = f(m[8]), e9 = f(m[9]), e10 = f(m[10]), e12 = f(m[12]), e13 = f(m[13]), e14 = f(m[14]);
-  const sx = e0 * e0 + e1 * e1 + e2 * e2, sy = e4 * e4 + e5 * e5 + e6 * e6, sz = e8 * e8 + e9 * e9 + e10 * e10;
-  const r = f(tint.r), g = f(tint.g), b = f(tint.b);
-  // (a corner's normal and color are most often those of the corner before: each is worked out once a run)
-  let ax = NaN, ay = NaN, az = NaN, n0 = 0, n1 = 0, n2 = 0, cr = NaN, cg = NaN, cb = NaN, c0 = 0, c1 = 0, c2 = 0;
-  for (let j = 0, o = at, end = count * 3; j < end; j += 3, o += 3) {
-    const x = p[j], y = p[j + 1], z = p[j + 2];
-    position[o] = e0 * x + e4 * y + e8 * z + e12;
-    position[o + 1] = e1 * x + e5 * y + e9 * z + e13;
-    position[o + 2] = e2 * x + e6 * y + e10 * z + e14;
-    if (n[j] !== ax || n[j + 1] !== ay || n[j + 2] !== az) {
-      ax = n[j]; ay = n[j + 1]; az = n[j + 2];
-      const nx = ax / sx, ny = ay / sy, nz = az / sz;
-      const wx = e0 * nx + e4 * ny + e8 * nz, wy = e1 * nx + e5 * ny + e9 * nz, wz = e2 * nx + e6 * ny + e10 * nz;
-      // Math.hypot is slow, and a square root is within a few parts in 1e16
-      // of it: that can round a component another way only from a hair off
-      // halfway between two numbers, and there hypot is asked
-      const square = wx * wx + wy * wy + wz * wz;
-      let unit = 32767 / Math.sqrt(square);
-      n0 = Math.round(wx * unit); n1 = Math.round(wy * unit); n2 = Math.round(wz * unit);
-      if (!(square > 1e-200 && square < 1e200) || Math.abs(wx * unit - n0) > .499999 || Math.abs(wy * unit - n1) > .499999 || Math.abs(wz * unit - n2) > .499999) {
-        unit = 32767 / (Math.hypot(wx, wy, wz) || 1);
-        n0 = Math.round(wx * unit); n1 = Math.round(wy * unit); n2 = Math.round(wz * unit);
-      }
-    }
-    normal[o] = n0; normal[o + 1] = n1; normal[o + 2] = n2;
-    const vr = c ? c[j] : 1, vg = c ? c[j + 1] : 1, vb = c ? c[j + 2] : 1;
-    if (vr !== cr || vg !== cg || vb !== cb) {
-      cr = vr; cg = vg; cb = vb;
-      c0 = Math.round(vr * r * 65535); c1 = Math.round(vg * g * 65535); c2 = Math.round(vb * b * 65535);
-    }
-    color[o] = c0; color[o + 1] = c1; color[o + 2] = c2;
-  }
-}
-function* mergeBatchSteps(entries, east, start, small = () => false) {
-  // (what casts at low shadow detail first: see smallCaster)
-  entries = [...entries.filter(([key]) => !small(key)), ...entries.filter(([key]) => small(key))];
-  const batches = entries.map(([, batch]) => batch);
-  let vertexCount = 0, indexCount = 0;
-  for (const { geometry, items } of batches) {
-    vertexCount += geometry.attributes.position.count * items.length;
-    indexCount += (geometry.index ?? geometry.attributes.position).count * items.length;
-  }
-  const position = new Float32Array(vertexCount * 3), normal = new Int16Array(vertexCount * 3), color = new Uint16Array(vertexCount * 3);
-  const index = vertexCount > 65535 ? new Uint32Array(indexCount) : new Uint16Array(indexCount);
-  let vertex = 0, next = 0;
-  // (and where each batch lies in it: its first corner and index, and how many of each an item has)
-  const record = {}, ranges = {}, wakeable = [];
-  let shadowFrom;
-  for (const [batchKey, { geometry, items }] of entries) {
-    if (shadowFrom === undefined && small(batchKey)) shadowFrom = next;
-    const matrices = record[batchKey] = new Float32Array(items.length * 16);
-    const count = geometry.attributes.position.count, source = geometry.index?.array;
-    ranges[batchKey] = { vertex, each: count, index: next, eachIndex: source ? source.length : count };
-    const p = vectors(geometry.attributes.position), n = vectors(geometry.attributes.normal), c = vectors(geometry.attributes.color);
-    for (let k = 0; k < items.length; k++) {
-      const item = items[k], matrix = cityItemMatrix(item, east, start, transform.matrix);
-      matrix.toArray(matrices, k * 16);
-      bake(matrix.elements, setColor(tint, item.color), p, n, c, count, position, normal, color, vertex * 3);
-      if (source) for (let i = 0; i < source.length; i++) index[next++] = vertex + source[i];
-      else for (let i = 0; i < count; i++) index[next++] = vertex + i;
-      if (item.wakeable) wakeable.push(item.render = { start: vertex, count });
-      vertex += count;
-    }
-    yield;
-  }
-  const geometry = new THREE.BufferGeometry();
-  geometry.setAttribute('position', new THREE.BufferAttribute(position, 3));
-  geometry.setAttribute('normal', new THREE.BufferAttribute(normal, 3, true));
-  geometry.setAttribute('color', new THREE.BufferAttribute(color, 3, true));
-  geometry.setIndex(new THREE.BufferAttribute(index, 1));
-  const mesh = new THREE.Mesh(geometry, mergedMaterials.get(batches[0].material));
-  mesh.name = 'citydriver-merged'; mesh.userData.batches = record; mesh.userData.ranges = ranges;
-  castFrom(mesh, shadowFrom);
-  for (const render of wakeable) render.mesh = mesh;
-  mesh.dispose = mergedDisposal(mesh);
-  return mesh;
-}
-// (Made out here, so that it holds the mesh and nothing else. Made inside the
-// merge, it held the merge's `small` too, and through that everything the
-// chunk's render steps had in hand: every item of every batch of every
-// detailed chunk stayed in memory as long as its merged mesh did.)
-const mergedDisposal = mesh => () => { mesh.geometry.dispose(); mesh.dispatchEvent({ type: 'dispose' }); };
-// Whether a batch, by its key, is one of the small casters (see smallCaster)
-const smallBatch = batchKey => smallCaster(batchKey.startsWith('structure-') ? batchKey.slice('structure-'.length) : batchKey);
-export function* blockBatches(group) {
-  for (const mesh of group.children) {
-    if (mesh.isInstancedMesh) yield { name: mesh.name.slice('citydriver-'.length), mesh, count: mesh.count, matrixAt: (i, target) => mesh.getMatrixAt(i, target) };
-    else for (const [name, matrices] of Object.entries(mesh.userData.batches ?? {})) {
-      yield { name, mesh, count: matrices.length / 16, matrixAt: (i, target) => target.fromArray(matrices, i * 16) };
-    }
-  }
-}
-// A cell's lit rooms draw with its windows, after them from `rooms` on
-function joinRooms(batches, glass, lit) {
-  const panes = batches.get(glass), rooms = batches.get(lit);
-  if (!panes?.items.length || !rooms?.items.length || !sameModel(panes.geometry, rooms.geometry)) return;
-  panes.rooms = panes.items.length;
-  for (const item of rooms.items) { item.color = roomLit(item.color); panes.items.push(item); }
-  batches.delete(lit);
-}
-const sameModel = (a, b) => a === b || (a.attributes.position.count === b.attributes.position.count && a.attributes.position.array.every((v, i) => v === b.attributes.position.array[i]));
-function* renderBatchSteps(group, batches, east = 0, start = 0, distant = false) {
-  if (distant) joinRooms(batches, 'structure-distant-glass', 'structure-distant-lit'); else joinRooms(batches, 'structure-glass', 'structure-lit');
-  const groups = new Map();
-  for (const [batchKey, batch] of batches) {
-    const key = batch.structure ? batchKey.slice('structure-'.length) : batchKey;
-    if (!batch.items.length || !mergeable(key, batch)) continue;
-    const flags = batchFlags(key, batch.material, distant);
-    const id = [batch.material.uuid, batch.structure, flags.castShadow, flags.receiveShadow, flags.ambientOcclusion].join();
-    if (!groups.has(id)) groups.set(id, { flags, structure: batch.structure, keys: [], sizes: new Map(), vertices: 0 });
-    const group = groups.get(id), vertices = batch.items.length * batch.geometry.attributes.position.count;
-    group.keys.push(batchKey); group.sizes.set(batchKey, vertices); group.vertices += vertices;
-  }
-  // Only two or more batches together save a draw. Cheapest groups first; a
-  // group too big for what is left merges its cheapest batches.
-  const merges = new Map();
-  let budget = MERGE_CHUNK_VERTICES;
-  for (const [id, group] of [...groups].filter(([, group]) => group.keys.length > 1).sort((a, b) => a[1].vertices - b[1].vertices)) {
-    const keys = [];
-    let spent = 0;
-    for (const key of group.keys.slice().sort((a, b) => group.sizes.get(a) - group.sizes.get(b))) {
-      if (spent + group.sizes.get(key) > budget) break;
-      keys.push(key); spent += group.sizes.get(key);
-    }
-    if (keys.length < 2) continue;
-    budget -= spent; merges.set(id, { ...group, keys });
-  }
-  const merged = new Set([...merges.values()].flatMap(merge => merge.keys));
-  for (const [batchKey, { geometry, material, items: built, structure, rooms }] of batches) {
-    const key = structure ? batchKey.slice('structure-'.length) : batchKey;
-    if (!built.length || merged.has(batchKey)) continue;
-    // (a building's trim last, from `trimFrom`: see facadeTrim)
-    let items = built, trimFrom = -1;
-    if (batchKey === 'structure-solid') {
-      const trim = [];
-      items = [];
-      for (const item of built) (facadeTrim(item) ? trim : items).push(item);
-      if (trim.length) trimFrom = items.length;
-      for (const item of trim) items.push(item);
-    }
-    const mesh = new THREE.InstancedMesh(geometry, material, items.length); mesh.name = `citydriver-${batchKey}`;
-    if (rooms) mesh.userData.rooms = rooms;
-    // (`painted`: the color `tint` holds, most often the next item's too)
-    let painted = null;
-    for (let i = 0; i < items.length; i++) {
-      // (a big batch, such as a block's window frames, spans several steps)
-      if (i && i % 500 === 0) { yield; painted = null; }
-      const item = items[i];
-      const matrix = cityItemMatrix(item, east, start, transform.matrix);
-      if (item.color !== painted || typeof painted !== 'string') { setColor(tint, item.color); painted = item.color; }
-      mesh.setMatrixAt(i, matrix); mesh.setColorAt(i, tint);
-      if (item.wakeable) item.render = { mesh, index: i };
-      if (item.signTile !== undefined) { mesh.setColorAt(i, tint.setRGB(...item.signTile)); painted = null; }
-      if (key === 'residents') setWalkerAppearance(mesh, i, item.appearance);
-    }
-    const flags = batchFlags(key, material, distant);
-    finishBatchMesh(mesh, flags, structure, key);
-    if (flags.castShadow) castFrom(mesh, smallCaster(key) ? 0 : trimFrom === -1 ? undefined : trimFrom);
-    group.add(mesh);
-    yield;
-  }
-  for (const { keys, flags, structure } of merges.values()) {
-    const mesh = yield* mergeBatchSteps(keys.map(key => [key, batches.get(key)]), east, start, flags.castShadow ? smallBatch : undefined);
-    // (batches merge only with others that cast as they do, so a lot's slabs with each other)
-    group.add(finishBatchMesh(mesh, flags, structure, keys.every(key => key.startsWith('surface-')) ? keys[0] : ''));
-    yield;
-  }
-}
-
 // How tall a parked car stands along its length (see carProfile), for a car
 // jumping over it or coming down on its roof (see CarAir)
 const parkedProfiles = new Map();
@@ -495,27 +124,6 @@ function parkedProfile(model) {
 }
 // A bridge's parapet carries its truss (see TRUSS_TOP)
 const TRUSS_HEIGHT = 6.9;
-// A parked car knocked loose leaves its bay empty: its instance, or its stretch
-// of a merged mesh, is folded to a point until it is put back.
-const folded = new THREE.Matrix4().makeScale(0, 0, 0);
-function hideItem(item, hidden) {
-  const render = item.render;
-  if (!render || Boolean(render.hidden) === hidden) return;
-  render.hidden = hidden;
-  if (render.mesh.isInstancedMesh) {
-    render.saved ??= render.mesh.getMatrixAt(render.index, new THREE.Matrix4());
-    render.mesh.setMatrixAt(render.index, hidden ? folded : render.saved);
-    render.mesh.instanceMatrix.needsUpdate = true;
-    shadowChanged(render.mesh);
-    return;
-  }
-  const position = render.mesh.geometry.attributes.position, from = render.start * 3, to = (render.start + render.count) * 3;
-  render.saved ??= position.array.slice(from, to);
-  if (hidden) for (let i = from; i < to; i += 3) position.array.set(render.saved.subarray(0, 3), i);
-  else position.array.set(render.saved, from);
-  position.addUpdateRange(from, to - from); position.needsUpdate = true;
-  shadowChanged(render.mesh);
-}
 
 function resources() {
   const nav = navGraph(), junctions = junctionGeometry(nav);
@@ -538,12 +146,7 @@ function resources() {
     // Ground, curbs, lawns, quays and markings share one vertex-colored material.
     ground: standard({ color: '#ffffff', vertexColors: true, roughness: .92, side: THREE.DoubleSide, surface: { snow: [0, .4, .92], wet: .55 } }),
   };
-  for (const name of ['solid', 'props', 'bark', 'leaves']) {
-    const merged = result[name].clone();
-    merged.vertexColors = true;
-    mergedMaterials.set(result[name], merged);
-    result[`merged-${name}`] = merged;
-  }
+  for (const name of ['solid', 'props', 'bark', 'leaves']) result[`merged-${name}`] = mergedMaterial(result[name]);
   ({ signs: result.signs, edges: result.signEdges } = createSignMaterials());
   return result;
 }
@@ -558,7 +161,10 @@ export class CityChunk {
     this.plan = { seed: Math.floor(randomAt(ix, iz + 7102, CITY.seed) * 0xffffffff) >>> 0, kind: 'blocks', ix, iz };
     this.group = new THREE.Group(); this.group.name = `citydriver-block-${this.index}`; this.group.updateMatrixWorld = settledMatrixWorld;
     this.features = { colliders: [], bridges: [], buildings: [], discoveries: [], medians: [], junctions: [], signals: [], lamps: [], shopLights: [] };
-    this.batches = new Map(); this.bodies = new Bodies(); this.laid = []; this.frames = [];
+    this.batches = new Map(); this.bodies = new Bodies();
+    // (a skyline block's frames, sills and parapets' insides, flat, which come last: the far city leaves them out)
+    if (distant) this.bodies.trims = new Bodies();
+    this.laid = []; this.frames = [];
     this.key0 = this.key1 = this.batch0 = this.batch1 = null; this.structure0 = this.structure1 = false;
     this.lots = world.lotsByChunk.get(this.index) ?? [];
     this.furniture = world.furnitureByChunk.get(this.index) ?? [];
@@ -592,7 +198,7 @@ export class CityChunk {
     if (!batch) {
       if (key === this.key1 && structure === this.structure1) batch = this.batch1;
       else {
-        const name = structure ? structureKey(key) : key;
+        const name = batchName(key, structure);
         batch = this.batches.get(name);
         if (!batch) this.batches.set(name, batch = { geometry, material, items: [], structure });
       }
@@ -651,6 +257,9 @@ export class CityChunk {
     this.item(key, windowGeometry, this.materials.signs, [x, y, -s], [width, height, 1], '#ffffff', yaw).signTile = sign.tint;
     if (back !== null) this.item('sign-edge', windowGeometry, this.materials.signEdges, [x - nx * back, y, -(s - ns * back)], [width + 2 * border, height + 2 * border, 1], '#ffffff', yaw).signTile = sign.tint;
   }
+  // One of the big ones up on the roofs and walls as a skyline block has it: `f`
+  // the wall's facade, `p` its middle. Its board is drawn plain, and the glow is a point's (see CityLights)
+  farSign(f, p, width, height, colour) { (this.features.signs ??= []).push({ x: this.east + p[0], y: p[1], z: p[2] - this.start, nx: f.normal.x, nz: -f.normal.y, width, height, colour }); }
   // A board painted on both faces, `gap` meters either side of its middle,
   // the dark silhouette between them: the first face looks along the yaw
   doubleSign(key, sign, x, y, s, yaw, width, height, gap = .045, border = .09) {
@@ -730,7 +339,7 @@ export class CityChunk {
     if (this.distant) return null;
     const shape = parkedCars[model], spec = parkedSpec(model), items = [
       // (never a structure, even on a venue's grounds: see addWalkerAlert)
-      this.item(`parked-paint-${model}`, shape.paint, this.materials.solid, [x, base, -s], [1, 1, 1], colour, yaw, 0, false),
+      this.item(`parked-paint-${model}`, shape.paint, this.materials.props, [x, base, -s], [1, 1, 1], colour, yaw, 0, false),
       this.item(`parked-trim-${model}`, shape.trim, this.materials.props, [x, base, -s], [1, 1, 1], '#ffffff', yaw, 0, false),
     ];
     const solid = this.rigid(x, s, () => this.solid(x, s, spec.width, spec.length), frame);
@@ -813,7 +422,13 @@ export class CityChunk {
       if (piece.kind === 'yard') { buildYardPiece(this, piece); continue; }
       if (buildMonument(this, piece, x, s)) continue;
       // A ramp or a mound to jump (see city-jumps.js)
-      if (piece.kind === 'jump') { buildJump(this, piece.site, piece.part); continue; }
+      if (piece.kind === 'jump') {
+        const from = this.bodies.size / 3;
+        buildJump(this, piece.site, piece.part);
+        // (a river jump's chevrons and bars say what it is from far off too, thin as they are)
+        if (this.distant && piece.site.kind === 'river') (this.bodies.whole ??= []).push([from, this.bodies.size / 3]);
+        continue;
+      }
       // Posts, signs, bins, benches and mast signals can be knocked loose,
       // trees and shelters only by a car that breaks them (see LooseProps).
       // Railings stand firm
@@ -947,7 +562,7 @@ export class CityChunk {
         this.knockable([item], [{ kind: 'ball', geometry: beachBall() }]);
       }
       else if (piece.kind === 'rim') this.post(x, s, piece.radius);
-      // A public lawn's fringe (see placeLawnFringe), up to a budget a cell
+      // A public lawn's fringe (see lawnFringe in street-furniture.js), up to a budget a cell
       else if (piece.kind === 'grass' && !this.distant && Math.floor(++tufts * keep) > Math.floor((tufts - 1) * keep)) {
         tint.set(piece.colour).multiplyScalar(piece.tint);
         this.item('grass-fringe', grassGeometry, this.materials.props, [x, piece.level, -s], [piece.width, piece.height, piece.width], `#${tint.getHexString()}`, piece.yaw);
@@ -1071,12 +686,9 @@ export class CityChunk {
     this.features.lamps = [...lights('lamp', LAMP_HEAD, LAMP_HEAD.y), ...lights('lantern', new THREE.Vector3(0, LANTERN_HEIGHT, 0), LANTERN_HEIGHT)];
     // The cell's building bodies are one flat-shaded mesh, with the edges of its thin paving
     faceSlabEdges(this); yield;
-    if (!this.bodies.empty) {
-      const mesh = new THREE.Mesh(bodiesGeometry(this.bodies), this.materials['merged-solid']);
-      mesh.name = 'citydriver-bodies'; mesh.userData.bodies = true; mesh.dispose = () => mesh.geometry.dispose();
-      this.group.add(finishBatchMesh(mesh, { castShadow: true, receiveShadow: true, ambientOcclusion: true }, true));
-    }
-    this.bodies.release?.(); this.bodies = null;
+    const bodies = bodiesMesh(this.bodies, this.materials['merged-solid']);
+    if (bodies) this.group.add(bodies);
+    this.bodies = null;
     yield;
     yield* renderBatchSteps(this.group, this.batches, this.east, this.start, this.distant);
     this.signalMesh = this.group.getObjectByName('citydriver-signal-lens');
@@ -1177,6 +789,8 @@ export class CitydriverWorld {
     this.scene = scene; this.chunks = new Map(); this.origin = 0; this.center = null; this.radius = 0;
     // Counts lamps knocked down or put back, for the night lighting to notice
     this.lampRevision = 0;
+    // How many cells out the lit windows are the panes' own (see cityRing)
+    this.lit = 0;
     this.pending = []; this.building = null; this.materials = resources(); this.nav = navGraph();
     // Demolition's red residents, off until setPeopleAlert
     this.peopleAlert = createWalkerAlert();
@@ -1299,7 +913,7 @@ export class CitydriverWorld {
     }
   }
   // Lamps, trees, signs and signals, railings and the parks' trees and
-  // benches: placed once (see city-streets.js) and handed to whichever chunk
+  // benches: placed once (see street-furniture.js) and handed to whichever chunk
   // they fall in.
   placeFurniture() {
     this.furnitureByChunk = new Map(); this.shelters = [];
@@ -1341,26 +955,26 @@ export class CitydriverWorld {
     const ground = new Surface(), roads = new Surface(), paths = new Surface(), water = new Surface(), walls = new Surface();
     // The big surfaces are tiled (see STATIC_TILE); paths and water are small
     // (`order`: the roads and the paths lie on the land and the lawns, and
-    // draw after them: see drawOrder. The paths can't go in the ground's
-    // tiles: a big lawn is a mesh of its own, and from the air hid them)
+    // draw after them: see drawOrder in chunk-batches.js. The paths can't go in
+    // the ground's tiles: a big lawn is a mesh of its own, and from the air hid them)
     const add = (surface, material, { castShadow = false, receiveShadow = true, ambientOcclusion = true, name = 'static', tiled = false, order = 0 } = {}) => {
-      if (surface.empty) return null;
-      const meshes = (tiled ? surface.tiles(STATIC_TILE) : [surface.build()]).map(geometry => {
+      if (surface.empty) return;
+      for (const geometry of tiled ? surface.tiles(STATIC_TILE) : [surface.build()]) {
         // (but the water, a few big triangles with their flow)
         const mesh = new THREE.Mesh(geometry.attributes.flowDirection ? geometry : weld(geometry), material);
         mesh.name = `citydriver-${name}`; mesh.castShadow = castShadow; mesh.receiveShadow = receiveShadow; mesh.renderOrder = order;
         if (!ambientOcclusion) mesh.userData.ambientOcclusion = false;
+        if (surface === water) waterWatch.watch(mesh);
         stableShadowDepth(mesh); mesh.matrixAutoUpdate = false; mesh.updateMatrix();
         this.staticGroup.add(mesh); this.shadows.hold(mesh);
-        return mesh;
-      });
-      return meshes[0];
+      }
     };
     buildStreetSurfaces({ ground, roads, paths, water, walls }, this.nav, this.bridges);
     add(ground, this.materials.ground, { name: 'ground', tiled: true });
     add(roads, this.materials.road, { name: 'roads', tiled: true, order: 1 });
     add(paths, this.materials.ground, { name: 'paths', order: 1 });
-    this.waterMesh = add(water, this.materials.water, { name: 'water', ambientOcclusion: false });
+    // (after the ground and the far city, which hide most of it: it is dear to shade, and see WaterWatch)
+    add(water, this.materials.water, { name: 'water', ambientOcclusion: false, order: .75 });
     add(walls, this.materials.ground, { name: 'walls', castShadow: true, tiled: true });
   }
   // (`skyline: false` leaves the skyline for a later call, so the loading
@@ -1369,12 +983,14 @@ export class CitydriverWorld {
   // calls with a budget: only the far city is made from those, and it is
   // built by the frames in any case. The loading screen asks for that: all
   // 320 at once were a sixth of its time.)
+  // Whether any of the city round here, out to the horizon, is still to be built or shown
+  get unfinished() { return Boolean(this.pending.length || this.distantPending.length || this.distantBuilding) || !this.far.finished; }
   update(s, u, { budgetMs = Infinity, skyline = true } = {}) {
     const deadline = performance.now() + budgetMs;
     // (in a frame's budget one chunk or far tile is drawn for the first time, at most: see skylineShown)
     this.reveals = Number.isFinite(budgetMs) ? 1 : Infinity;
-    const cell = cityCell(s, u), window = residentWindow();
-    const radius = window.ahead >= 5 ? 3 : window.ahead >= 4 ? 2 : 1;
+    if (this.reveals === Infinity) this.lights.settle();
+    const cell = cityCell(s, u), window = residentWindow(), radius = window.cells;
     // (skyline blocks are drawn this many cells out, and the far city beyond)
     const near = radius + window.skyline;
     this.track(s, u);
@@ -1383,6 +999,7 @@ export class CitydriverWorld {
       // collision neighborhood is built before the car moves
       const last = this.centerCell;
       this.jumped = !last || Math.max(Math.abs(last.ix - cell.ix), Math.abs(last.iz - cell.iz)) > 1;
+      if (this.jumped) this.lit = radius;
       this.center = cell.key; this.centerCell = cell; this.radius = radius; this.near = near;
       for (const [key, chunk] of this.chunks) {
         if (Math.abs(chunk.ix - cell.ix) > radius || Math.abs(chunk.iz - cell.iz) > radius) {
@@ -1465,6 +1082,10 @@ export class CitydriverWorld {
     }
     this.revealSkyline();
     this.far.update(cell, near, deadline);
+    // (the windows are left to their panes only as far out as there are blocks
+    // to have any: after a jump, or as the ring grows, they come over a while)
+    if (this.lit > near || (this.lit < near && this.ringDrawn(cell, near))) this.lit = near;
+    cityRing.value.set(u, -s, this.lit * CITY_CELL, radius * CITY_CELL);
     if (this.farRevision !== this.far.revision) { this.farRevision = this.far.revision; this.streamSkyline(cell, near); }
   }
   // The skyline chunks waiting to be built, nearest first, until `deadline`
@@ -1484,6 +1105,14 @@ export class CitydriverWorld {
       this.showDistant(chunk, this.skylineShown(chunk, false));
     }
   }
+  // Whether every cell so many out has its block in the scene
+  ringDrawn({ ix, iz }, near) {
+    for (let x = ix - near; x <= ix + near; x++) for (let z = iz - near; z <= iz + near; z++) {
+      const key = `${x},${z}`;
+      if (this.inCity(x, z) && !this.chunks.has(key) && !this.distant.get(key)?.group.parent) return false;
+    }
+    return true;
+  }
   // How far a point is from a cell's square
   gap(ix, iz, s, u) {
     const du = Math.max(ix * CITY_CELL - u, 0, u - (ix + 1) * CITY_CELL), ds = Math.max(iz * CITY_CELL - s, 0, s - (iz + 1) * CITY_CELL);
@@ -1493,7 +1122,7 @@ export class CitydriverWorld {
   place(chunk) {
     chunk.group.position.set(chunk.east, 0, -chunk.start); chunk.group.updateMatrix();
     chunk.group.visible = true; applyShadowDetail(chunk.group, this.shadowDetail);
-    this.chunks.set(chunk.index, chunk); this.scene.add(chunk.group); this.castersMoved(chunk);
+    this.chunks.set(chunk.index, chunk); this.scene.add(chunk.group); this.castersMoved(chunk); this.lights.show(chunk.index);
     // (its buffers go to the graphics card in its first render, wherever the lens points: see cull)
     if (!chunk.drawn) { chunk.drawn = true; chunk.fresh = 1; }
     const distant = this.distant.get(chunk.index); if (distant) this.showDistant(distant, false);
@@ -1564,7 +1193,7 @@ export class CitydriverWorld {
   // so the renderer does not walk its meshes every frame
   showDistant(chunk, shown) {
     chunk.group.visible = shown;
-    if (shown && !chunk.group.parent) { this.distantGroup.add(chunk.group); this.castersMoved(chunk); }
+    if (shown && !chunk.group.parent) { this.distantGroup.add(chunk.group); this.castersMoved(chunk); this.lights.show(chunk.index); }
     else if (!shown && chunk.group.parent) { chunk.group.removeFromParent(); this.castersMoved(chunk); }
   }
   // A chunk's casters came into the scene or left it, everything but its
@@ -1690,7 +1319,7 @@ export class CitydriverWorld {
     for (const chunk of this.chunks.values()) if (!fresh(chunk)) chunk.group.visible = seen(chunk);
     for (const chunk of this.distant.values()) if (chunk.group.parent && !fresh(chunk)) chunk.group.visible = seen(chunk);
     this.far.cull(view, fog);
-    if (view) this.harbour.cull(view);
+    if (view) { this.harbour.cull(view); this.lights.cull(view); }
   }
   // How brightly the lit rooms show against the light outside, and how many
   // of them are lit (see cityState), a lamp on a mast blinking by the clock
@@ -1701,9 +1330,9 @@ export class CitydriverWorld {
     this.materials.signs.userData.glow.value = glow * glow * SIGN_GLOW * (.45 + .55 * shopsOpen(state.hour ?? 21));
     if (glow === this.windowGlow) return;
     this.windowGlow = glow;
-    this.materials.lit.color.copy(dayWindow).lerp(nightWindow, glow * glow);
-    // (and the shop windows)
-    this.materials.glass.userData.shopGlow.value = glow * glow * SHOP_GLOW;
+    this.materials.lit.color.copy(DAY_WINDOW).lerp(NIGHT_WINDOW, glow * glow);
+    // (and the shop windows, from the daylight in them to their lamps)
+    this.materials.glass.userData.shopGlow.value = glow * glow * SHOP_GLOW; this.materials.glass.userData.shopDay.value = shopDaylight(glow);
     this.fountainJets?.setGlow(glow * glow);
   }
   // A demolition run warns of the residents, whose every knock is a fine:
@@ -1713,7 +1342,7 @@ export class CitydriverWorld {
     this.materials.residents.userData.alert.value = on ? 1 : 0;
     this.peopleAlert.mask.visible = this.peopleAlert.ghost.visible = on && ghosts;
   }
-  // Whether people, short street furniture and facade trim cast (see SMALL_CASTERS)
+  // Whether people, short street furniture and facade trim cast (see SMALL_CASTERS in chunk-batches.js)
   setShadowDetail(full) {
     if (full === this.shadowDetail) return;
     this.shadowDetail = full;

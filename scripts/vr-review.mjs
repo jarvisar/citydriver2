@@ -3,30 +3,18 @@
 // menu, the city map, the garage in a shift, the results, free drive (and out of the car on foot), the garage, and
 // checks the game's state at each step. Saves the headset's view, a close-up
 // at about a Quest 3's sharpness and each panel's own canvas.
-// node scripts/vr-review.mjs [output directory]   (STEREO=1 draws both eyes)
+// npm run review:vr [-- output directory]   (STEREO=1 draws both eyes)
 import { mkdir, writeFile } from 'node:fs/promises';
-import { chromium } from '@playwright/test';
-import { createServer } from 'vite';
+import { launch, openGame, serve } from './browser.mjs';
 
 const out = process.argv[2] ?? '.artifacts/vr-review';
 await mkdir(out, { recursive: true });
-const server = await createServer({ server: { port: 0, host: '127.0.0.1', watch: null, hmr: false }, logLevel: 'error' });
-await server.listen();
-const browser = await chromium.launch({
-  ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH }
-    : process.platform === 'win32' ? { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' } : {}),
-  args: process.platform === 'win32' ? ['--use-angle=d3d11', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-});
-const errors = [], checks = [];
+const server = await serve(), browser = await launch(), errors = [], checks = [];
 const check = (name, ok, detail = '') => checks.push(`${ok ? 'ok  ' : 'FAIL'} ${name}${detail ? ` (${detail})` : ''}`);
-const page = await browser.newPage({ viewport: { width: 1600, height: 900 } });
-page.setDefaultTimeout(120000);
-page.on('pageerror', error => errors.push(error.message));
-page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-await page.addInitScript(() => {
-  localStorage.setItem('citydriver.graphics', JSON.stringify({ mode: 'balanced' })); localStorage.setItem('citydriver-sky', JSON.stringify({ weather: 'clear', dayLength: 0, hour: 12.6 }));
-  localStorage.setItem('citydriver.camera', JSON.stringify({ version: 3, profiles: { driving: { view: 0, zoom: 2, height: .5 }, walking: { view: 2, zoom: .8 } } }));
-});
+const page = await openGame(browser, server.url, { query: process.env.STEREO ? '&xr=stereo' : '&xr', width: 1600, height: 900, errors, level: 'balanced', storage: {
+  'citydriver-sky': { weather: 'clear', dayLength: 0, hour: 12.6 },
+  'citydriver.camera': { version: 3, profiles: { driving: { view: 0, zoom: 2, height: .5 }, walking: { view: 2, zoom: .8 } } },
+} });
 const wait = ms => page.waitForTimeout(ms);
 // Controls, as a hand would work them: a press lasts a few headset frames.
 const set = (hand, id, value) => page.evaluate(([hand, id, value]) => window.__xr.controllers[hand].updateButtonValue(id, value), [hand, id, value]);
@@ -69,8 +57,11 @@ async function shot(name, { close = false } = {}) {
       const canvas = document.createElement('canvas'); canvas.width = panel.width; canvas.height = panel.height;
       canvas.getContext('2d').drawImage(panel.canvas, 0, 0); return canvas.toDataURL();
     };
-    return { menu: grab(status.menu), hud: grab(status.hudPanel) };
+    const over = [status.menu, status.hudPanel].filter(panel => panel?.mesh.visible && panel.height > panel.canvas.height).map(panel => `${panel.height} of ${panel.canvas.height} px`);
+    return { menu: grab(status.menu), hud: grab(status.hudPanel), over };
   });
+  if (panels.over.length) check(`${name} fits its canvas`, false, panels.over.join(', '));
+  delete panels.over;
   for (const [kind, data] of Object.entries(panels)) if (data) await writeFile(`${out}/${name}-${kind}.png`, Buffer.from(data.split(',')[1], 'base64'));
   if (close) {
     // The middle of the view at 25 pixels a degree
@@ -81,8 +72,6 @@ async function shot(name, { close = false } = {}) {
   return state();
 }
 try {
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?seed=4817&xr${process.env.STEREO ? '=stereo' : ''}`);
-  await page.waitForFunction(() => window.__citydriver && document.querySelector('#loading.loaded') && !window.__citydriver.changingJourney);
   await page.waitForFunction(() => !document.querySelector('#enter-vr').hidden);
   await page.evaluate(() => window.__citydriver.traffic.setEnabled(false, window.__citydriver.vehicle));
   check('a headset\'s browser puts Enter VR first', await page.evaluate(() => document.querySelector('.menu-actions').firstElementChild.id === 'enter-vr'));

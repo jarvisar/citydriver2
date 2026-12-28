@@ -48,6 +48,9 @@ body[data-mode=demolition] .taxi-hud[data-overtime=true] .taxi-clock-box > span 
 }
 .taxi-result-stats li[data-bad=true] strong { color: #ff8a7a; }
 
+/* A rank reached in the run, as the taxi's results say it */
+.demolition-result-career { margin: 14px 0 0; font-size: 13px; font-weight: 700; line-height: 1.4; text-align: left; color: var(--city-accent); }
+
 /* The high score table, on the results card and the pause screen */
 .demolition-result-scores { margin: 16px 0 0; text-align: left; }
 .demolition-score-list { margin: 6px 0 0; padding: 0; list-style: none; display: grid; font-variant-numeric: tabular-nums; }
@@ -72,6 +75,8 @@ body[data-mode=demolition] .taxi-hud[data-overtime=true] .taxi-clock-box > span 
 @media (max-height: 600px) {
   .demolition-result-scores li:nth-child(n+4):not([data-current=true]),
   .demolition-result-scores .demolition-score-list:has(li:nth-child(n+4)[data-current=true]) li:nth-child(3) { display: none; }
+  /* (a promotion takes two of the rows' place) */
+  .demolition-result-scores:has(+ .demolition-result-career:not([hidden])) li:nth-child(n+2):not([data-current=true]) { display: none; }
 }
 @media (orientation: landscape) and (max-height: 400px) {
   .demolition-score-list li { padding-block: 2px; }

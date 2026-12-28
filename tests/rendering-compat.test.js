@@ -5,7 +5,7 @@ import * as THREE from 'three';
 import { N8AOPass } from 'n8ao';
 import n8aoPackage from 'n8ao/package.json' with { type: 'json' };
 import { RENDERING_COMPAT, RenderingCompatibilityError, patchShadowShader, stabilizeShadowFiltering,
-  rendererPrograms, createN8AOIntegration, precompileShadowPrograms, patchPlayerFogShader, installPlayerFog } from '../src/rendering-compat.js';
+  rendererPrograms, createN8AOIntegration, createFrameCopy, precompileShadowPrograms, patchPlayerFogShader, installPlayerFog } from '../src/rendering-compat.js';
 import { PlayerFog } from '../src/player-fog.js';
 import { AmbientOcclusion } from '../src/ambient-occlusion.js';
 import { AmbientOcclusion as Effect } from '../src/ambient-occlusion-pass.js';
@@ -31,10 +31,10 @@ test('player fog composes with material hooks, follows the drawing scene and bin
   renderer.renderBufferDirect(null, scene, null, material);
   assert.equal(draws, 1); assert.equal(compiled.uniforms.existing.value, 3);
   assert.equal(compiled.uniforms.playerFog.value, true);
-  assert.deepEqual(compiled.uniforms.playerFogOrigin.value, fog.origin);
+  assert.deepEqual(compiled.uniforms.hazeOrigin.value, fog.origin);
   assert.match(material.customProgramCacheKey(), /^existing-custom-material:/);
   fog.origin.set(50, 70, 90); renderer.renderBufferDirect(null, scene, null, material);
-  assert.deepEqual(compiled.uniforms.playerFogOrigin.value, fog.origin);
+  assert.deepEqual(compiled.uniforms.hazeOrigin.value, fog.origin);
   scene.fog = new THREE.Fog('white'); renderer.renderBufferDirect(null, scene, null, material);
   assert.equal(compiled.uniforms.playerFog.value, false, 'ordinary fog on a shared material still works');
   const clone = material.clone(); compiled = null; scene.fog = fog;
@@ -259,6 +259,56 @@ test('AO render failures restore the caller target, scene, overlays and renderer
   } finally { effect.dispose(); overlay.geometry.dispose(); overlay.material.dispose(); }
 });
 
+// A canvas whose blits are written down
+function canvas({ error = 0, stencil = true } = {}) {
+  const blits = [], gl = { NO_ERROR: 0, READ_FRAMEBUFFER: 1, DRAW_FRAMEBUFFER: 2, COLOR_BUFFER_BIT: 0x4000, DEPTH_BUFFER_BIT: 0x100, NEAREST: 0x2600, isContextLost: () => gl.lost ?? false,
+    getContextAttributes: () => ({ alpha: true, depth: true, stencil }), getError: () => { const now = blits.length ? error : 0; return now; }, blitFramebuffer: (...args) => blits.push([args[6], args[7], args[8]]) };
+  const bound = {}, renderer = { size: [640, 360], getContext: () => gl, getDrawingBufferSize(out) { return out.set(...this.size); }, initRenderTarget() {}, properties: { get: () => ({ __webglFramebuffer: 'copy' }) }, state: { bindFramebuffer(which, buffer) { bound[which] = buffer; } } };
+  gl.bindFramebuffer = (which, buffer) => { bound[which] = buffer; };
+  return { renderer, gl, blits, bound };
+}
+test('the finished picture is copied once however many ask for it, and again for the next', () => {
+  const { renderer, gl, blits, bound } = canvas(), frame = createFrameCopy(renderer);
+  assert.equal(frame.target, null, 'nothing is made before it is wanted');
+  assert.equal(frame.depth(), true); assert.equal(frame.depth(), true); assert.equal(frame.color(), true);
+  assert.deepEqual(blits, [[640, 360, gl.DEPTH_BUFFER_BIT], [640, 360, gl.COLOR_BUFFER_BIT]]);
+  assert.deepEqual([bound[1], bound[2]], [null, null], 'the canvas is bound again');
+  assert.equal(frame.target.depthTexture.format, THREE.DepthStencilFormat, 'as the canvas has it, or the blit is refused');
+  frame.renew(); renderer.size = [800, 600]; frame.depth(); assert.deepEqual(blits.at(-1).slice(0, 2), [800, 600]); assert.equal(frame.target.width, 800);
+  gl.lost = true; frame.renew(); assert.equal(frame.depth(), false); gl.lost = false; assert.equal(frame.depth(), true, 'a lost context is no failure of it');
+  frame.release(); assert.equal(frame.target.width, 2); frame.dispose();
+  // Behind the loading screen, whether it can be done is found out once
+  const other = canvas(), early = createFrameCopy(other.renderer); early.prove(); early.prove(); assert.equal(other.blits.length, 2);
+  early.depth(); assert.equal(other.blits.length, 3, 'and the first picture is copied as any other');
+});
+test('a canvas that cannot be copied is asked once, with one warning', () => {
+  const warnings = [], warn = text => warnings.push(text);
+  for (const [options, version] of [[{ error: 1282 }], [{ stencil: false }], [{}, '999']]) {
+    const { renderer, blits } = canvas(options), frame = createFrameCopy(renderer, { warn, revision: version });
+    assert.equal(frame.depth(), false); const asked = blits.length; frame.renew();
+    assert.equal(frame.depth(), false); assert.equal(frame.color(), false); assert.equal(blits.length, asked); assert.equal(frame.failed, true);
+  }
+  assert.equal(warnings.length, 1);
+});
+
+test('soft shading reads the scene\'s own depth where it can, never frees it, and draws the scene again only without it', () => {
+  const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(), depthTexture = new THREE.DepthTexture(320, 240);
+  depthTexture.addEventListener('dispose', () => assert.fail('the depth belongs to the frame'));
+  let draws = 0, shrunk = 0, ratio = 1, copied = true;
+  const renderer = { info: { autoReset: true, reset() {} }, autoClear: true, shadowMap: { autoUpdate: true }, xr: { enabled: false }, compile() {}, render(what) { if (what === scene) draws++; else if (what.material?.name === 'SmallerDepth') { shrunk++; assert.equal(what.material.uniforms.depth.value, depthTexture); } }, getRenderTarget: () => null, setRenderTarget() {},
+    getDrawingBufferSize: size => size.set(320 * ratio, 240 * ratio), getPixelRatio: () => ratio };
+  const effect = new Effect(renderer, scene, camera, { target: { depthTexture }, depth: () => copied }), beauty = effect.pass.depthTarget, own = beauty.depthTexture;
+  effect.pass.render = () => {};
+  try {
+    effect.render(camera); assert.equal(draws, 1); assert.equal(beauty.depthTexture, depthTexture);
+    effect.maxPixelRatio = 1.5; ratio = 1.25; effect.render(camera); assert.equal(draws, 2); assert.equal(beauty.depthTexture, depthTexture, 'resized with the depth in use');
+    assert.equal(shrunk, 0);
+    ratio = 3; effect.render(camera); assert.equal(draws, 3); assert.equal(shrunk, 1, 'a denser screen has it made smaller'); assert.equal(beauty.depthTexture, own);
+    ratio = 1; copied = false; effect.render(camera); assert.equal(draws, 5); assert.equal(beauty.depthTexture, own);
+    copied = true; effect.render(camera);
+  } finally { effect.dispose(); }
+});
+
 test('lazy AO falls back after setup failure, releases the effect, and retries only after a toggle', async t => {
   const warnings = []; t.mock.method(console, 'warn', (...args) => warnings.push(args));
   let loads = 0, disposed = 0, renders = 0, failures = 0;
@@ -323,4 +373,12 @@ test('shadow warm-up matches custom depth sides and restores the render target o
     assert.throws(() => precompileShadowPrograms(renderer, scene, [scene], camera), error => error === failure);
     assert.equal(renderer.target, previous); assert.equal(disposed, true);
   } finally { caster.material.dispose(); caster.customDepthMaterial.dispose(); caster.geometry.dispose(); }
+});
+
+test('what casts no shadow at a low level has its depth program ready for a higher one', () => {
+  const caster = shadowFrom => { const mesh = new THREE.Mesh(new THREE.BoxGeometry(), new THREE.MeshStandardMaterial()); mesh.customDepthMaterial = new THREE.MeshDepthMaterial(); mesh.castShadow = false; if (shadowFrom !== undefined) mesh.userData.shadowFrom = shadowFrom; return mesh; };
+  const scene = new THREE.Scene(), small = caster(0), never = caster(); scene.add(small, never);
+  const compiled = [], renderer = { getRenderTarget: () => null, setRenderTarget() {}, compile: casters => compiled.push(...casters.children.map(mesh => mesh.material)) };
+  precompileShadowPrograms(renderer, scene, [scene], new THREE.PerspectiveCamera());
+  assert.deepEqual(compiled, [small.customDepthMaterial]);
 });

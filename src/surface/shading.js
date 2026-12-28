@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { GROUND_WEATHER, groundWeather } from './ground-weather.js';
 import { SKY_MIRROR } from './sky-mirror.js';
+import { MIRRORED, mirrored, mirroredUniforms } from './mirrored.js';
 import { LIGHT_MAP, PLAIN_LIGHT, lightMap } from './light-map.js';
 import { CLOUD_SHADE, cloudShade } from './cloud-shade.js';
 import { PLAIN_GROUND, PLAIN_MIRROR, PLAIN_SHADE } from './plain.js';
@@ -37,7 +38,7 @@ const road = [...ROAD_SURFACE.snow, ROAD_SURFACE.wet].map(value => value.toFixed
 // antialiasing it goes by the level it starts on, since another shader would
 // mean every program again in the middle of a drive.
 let full = true;
-export const setSurfaceDetail = detail => { full = Boolean(detail); };
+export const setSurfaceDetail = detail => { full = mirrored.drawn = Boolean(detail); };
 // (plainly, a wall that mirrors nothing is spared the sum: one program more, made with the rest)
 const mirrors = material => { const { mirror, wet } = { ...DEFAULTS, ...material?.userData.surface }; return mirror[1] > 0 || wet > .3; };
 export const surfaceKey = material => full ? '' : mirrors(material) ? ':plain' : ':plainest';
@@ -52,17 +53,18 @@ const vec4 ROAD_TAKES = vec4( ${road.join(', ')} );
 ${full ? GROUND_WEATHER : PLAIN_GROUND}
 ${full ? CLOUD_SHADE : PLAIN_SHADE}
 ${full ? LIGHT_MAP : PLAIN_LIGHT}
-${full ? SKY_MIRROR : PLAIN_MIRROR}
+${full ? MIRRORED + SKY_MIRROR : PLAIN_MIRROR}
 `;
 const albedo = () => /* glsl */`
 	surfaceNormal = normal * mat3( viewMatrix );
-	vec3 surfacePlace = vPlayerFogOffset + playerFogOrigin;
+	vec3 surfacePlace = vPlayerFogOffset + hazeOrigin;
 	groundWeather( diffuseColor.rgb, roughnessFactor, metalnessFactor, surfacePlace );
 ${full ? '	if ( surfaceSnowed > 0.0 ) normal = normalize( mat3( viewMatrix ) * surfaceNormal );' : ''}
 	surfaceSunShade = cloudShade( surfacePlace );
 `;
-const LIGHT = /* glsl */`
+const light = () => /* glsl */`
 	reflectedLight.directSpecular *= sunGlint;
+${full ? '	if ( surfaceWet > 0.0 && mirroredAt.z > 0.0 && abs( surfacePlace.y - streetFrame.z ) < 0.4 ) reflectedLight.directSpecular *= 1.0 - mirroredOver();' : ''}
 	reflectedLight.directDiffuse += lampLight( surfacePlace, surfaceNormal ) * surfaceMirror.z * BRDF_Lambert( material.diffuseColor );
 `;
 const FINISH = /* glsl */`
@@ -77,13 +79,13 @@ export function patchSurfaceShader(shader, chunks = THREE.ShaderChunk, material 
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <lights_physical_fragment>', `#ifdef USE_FOG\n${albedo()}\n#endif\n#include <lights_physical_fragment>`)
     .replace('#include <lights_fragment_begin>', chunks.lights_fragment_begin.replace(SUN, `${SUN}\n#ifdef USE_FOG\n\t\tdirectLight.color *= surfaceSunShade;\n#endif`))
-    .replace('#include <aomap_fragment>', `#ifdef USE_FOG\n${LIGHT}\n#endif\n#include <aomap_fragment>`)
+    .replace('#include <aomap_fragment>', `#ifdef USE_FOG\n${light()}\n#endif\n#include <aomap_fragment>`)
     .replace('#include <fog_fragment>', full || mirrors(material) ? `#ifdef USE_FOG\n${FINISH}\n#endif\n#include <fog_fragment>` : '#include <fog_fragment>');
 }
 
 // The uniforms every surface shares (each part's own objects), and those of one material
 export const sunGlint = { value: 1 };
-export const sharedSurfaceUniforms = { sunGlint, ...groundWeather.uniforms, ...cloudShade.uniforms, ...lightMap.uniforms };
+export const sharedSurfaceUniforms = { sunGlint, ...groundWeather.uniforms, ...cloudShade.uniforms, ...lightMap.uniforms, ...mirroredUniforms };
 export function surfaceUniforms(material) {
   const { snow, wet, mirror, lamps, still } = { ...DEFAULTS, ...material.userData.surface };
   return { surfaceSnow: { value: new THREE.Vector4(...snow, wet) }, surfaceMirror: { value: new THREE.Vector4(...mirror, lamps, still ? 1 : 0) } };

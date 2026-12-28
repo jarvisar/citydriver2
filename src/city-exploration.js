@@ -380,6 +380,10 @@ export function passing(place, s, u, reach = place.lot !== undefined ? FIND_REAC
   const p = { x: u, y: s };
   return insidePolygon(p, shape.ring) || distanceToPolyline(p, shape.loop) <= reach;
 }
+// What a place found pays into the fleet balance, the first of its kind more
+export const PLACE_PAY = 50, KIND_PAY = 100;
+export const placePay = found => found.reduce((sum, { first }) => sum + (first ? KIND_PAY : PLACE_PAY), 0);
+
 export class CityExploration {
   // The discoveries last for the visit: through every taxi run and free
   // drive, but not a reload. `found` holds the kinds of place (the notebook's

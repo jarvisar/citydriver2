@@ -113,11 +113,12 @@ function cafe(colour) {
   return { whole, table, chair, seats };
 }
 
-// A low flowering clump: green flanks and a softly domed patch of color.
-// Eighteen faces, with no individual petals or stems.
+// A low flowering clump: a green mound with five faceted heads of two tones of
+// the bed's color on it, at different heights. Thirty-three faces.
+const HEADS = [[0, 0, .36, .18], [.2, .05, .29, .155], [-.06, .21, .3, .16], [-.2, -.04, .27, .15], [.07, -.2, .31, .155]];
 function flowers(colour) {
-  const positions = [], colours = [], normal = new THREE.Color(colour), pale = normal.clone().lerp(new THREE.Color('#f1e6cc'), .18);
-  const green = new THREE.Color('#59724b');
+  const positions = [], colours = [], normal = new THREE.Color(colour), pale = normal.clone().lerp(new THREE.Color('#f7ecd4'), .38);
+  const green = new THREE.Color('#59724b'), leaf = new THREE.Color('#5f7f4c');
   const face = (a, b, c, tint) => {
     positions.push(...a, ...b, ...c);
     for (let i = 0; i < 3; i++) colours.push(tint.r, tint.g, tint.b);
@@ -125,10 +126,15 @@ function flowers(colour) {
   for (let i = 0; i < 6; i++) {
     const point = (k, r, y) => [Math.cos(k * Math.PI / 3) * r, y, Math.sin(k * Math.PI / 3) * r];
     // (the flanks start just in the soil rather than hovering over it)
-    const a = point(i, .38, -.01), b = point(i + 1, .38, -.01), c = point(i, .31, .21), d = point(i + 1, .31, .21);
+    const a = point(i, .38, -.01), b = point(i + 1, .38, -.01), c = point(i, .31, .18), d = point(i + 1, .31, .18);
     face(a, c, d, green); face(a, d, b, green);
-    face(c, [.035, .3, -.02], d, i % 3 ? normal : pale);
+    face(c, [0, .25, 0], d, leaf);
   }
+  // (a head's three faces run down into the mound)
+  HEADS.forEach(([x, z, y, r], k) => {
+    const corner = i => [x + Math.cos(i * Math.PI * 2 / 3 + k) * r, y - .11, z + Math.sin(i * Math.PI * 2 / 3 + k) * r];
+    for (let i = 0; i < 3; i++) face(corner(i), [x, y, z], corner(i + 1), k % 2 ? pale : normal);
+  });
   const g = new THREE.BufferGeometry();
   g.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
   g.setAttribute('color', new THREE.Float32BufferAttribute(colours, 3));
@@ -227,18 +233,38 @@ export function buildMonument(c, piece, x, s) {
     if (!c.distant) {
       // A lantern along the ridge; the wall bars align with the roof ribs.
       c.box(x, G + 1 + H + rise + .2, s, w - 2, .5, 1.6, '#eef0e8', 'solid', yaw);
-      // and palms and ferns inside
-      for (let along = -w / 2 + 3; along < w / 2 - 2; along += 5) {
-        const [px, ps] = at(along, 0);
-        c.tree(px, ps, 4.5 + (Math.abs(along) % 3));
+      // The ends' bars, up through the wall and on to the arch, and a transom
+      // round all four walls level with the doors' heads
+      const a = d / 2 - .35, bar = '#e1e5d7';
+      for (const end of [-1, 1]) {
+        for (const k of [-.3, -.1, .1, .3]) {
+          const high = H + .2 + (rise - .1) * Math.sqrt(1 - ((Math.abs(k * d) + .07) / a) ** 2) - .04, [bx, bs] = at(end * (w / 2 - .24), k * d);
+          c.box(bx, G + 1 + high / 2, bs, .14, high, .14, bar, 'solid', yaw);
+        }
+        const [tx, ts] = at(end * (w / 2 - .24), 0), [lx, ls] = at(0, end * (d / 2 - .22));
+        c.box(tx, G + 3.3, ts, .12, .12, d - .5, bar, 'solid', yaw);
+        c.box(lx, G + 3.3, ls, w - .5, .12, .12, bar, 'solid', yaw);
+      }
+      // and vents by the ridge, every other bay each side, open a hand's breadth
+      const bays = Math.min(8, Math.max(2, Math.round((w - .5) / 3.5))), half = d / 2 - .25, on = t => [Math.cos(t) * half, Math.sin(t) * rise];
+      const [low, top] = [on(Math.PI / 3), on(Math.PI * 5 / 12)], length = Math.hypot(low[0] - top[0], top[1] - low[1]) * .8, tilt = Math.atan2(top[1] - low[1], low[0] - top[0]) - .13;
+      for (let k = 0; k < bays; k++) {
+        const side = k % 2 ? 1 : -1, [vx, vs] = at(((k + .5) / bays - .5) * (w - .66), side * (top[0] + Math.cos(tilt) * length / 2));
+        c.box(vx, G + 1 + H + .23 + top[1] - Math.sin(tilt) * length / 2, vs, length, .15, 1.7, bar, 'solid', yaw + Math.PI / 2, -side * tilt);
       }
     }
     solid(w, d);
     return true;
   }
+  // (stone boxes drawn with the buildings', which every cell has: on their own
+  // they were a draw more for each cell with a planter or a bed in it)
+  const masonry = (y, w, h, d, colour) => {
+    const kept = c.buildingStructure;
+    c.buildingStructure = true; c.box(x, y, s, w, h, d, colour, 'solid', yaw); c.buildingStructure = kept;
+  };
   if (piece.kind === 'planter') {
-    c.box(x, G + .35, s, 2.4, .7, 2.4, STONE, 'solid', yaw);
-    c.box(x, G + .72, s, 2.1, .06, 2.1, '#5b4a3a', 'solid', yaw);
+    masonry(G + .35, 2.4, .7, 2.4, STONE);
+    masonry(G + .72, 2.1, .06, 2.1, '#5b4a3a');
     // (the stone box stands firm round its tree, a ledge to sit or stand on)
     solid(2.4, 2.4, G + .75);
     c.tree(x, s, 6);
@@ -277,12 +303,12 @@ export function buildMonument(c, piece, x, s) {
   }
   if (piece.kind === 'bed') {
     // A raised bed with staggered clumps, green at the sides and color above.
-    c.box(x, G + .2, s, piece.w, .4, piece.d, '#cfc5ad', 'solid', yaw);
-    c.box(x, G + .43, s, piece.w - .35, .1, piece.d - .35, '#5b4a3a', 'solid', yaw);
-    for (let along = -piece.w / 2 + .7; along < piece.w / 2 - .5; along += .9) for (const side of [-1, 1]) {
+    masonry(G + .2, piece.w, .4, piece.d, '#cfc5ad');
+    masonry(G + .43, piece.w - .35, .1, piece.d - .35, '#5b4a3a');
+    for (let along = -piece.w / 2 + .7; along < piece.w / 2 - .5; along += 1) for (const side of [-1, 1]) {
       const shifted = Math.min(piece.w / 2 - .55, along + (side > 0 ? .22 : 0));
       const [fx, fs] = at(shifted, side * Math.min(.45, piece.d / 2 - .5));
-      const size = .88 + .12 * Math.sin(along * 7 + side);
+      const size = 1.06 + .12 * Math.sin(along * 7 + side);
       c.item(`square-flowers-${piece.colour}`, template(`flowers-${piece.colour}`, () => flowers(piece.colour)), c.materials.props,
         [fx, G + .48, -fs], [size, .8 + size * .3, size], '#ffffff', yaw + along * 2 + side);
     }

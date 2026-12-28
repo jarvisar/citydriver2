@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { PlayerFog, fitFogDistance } from '../src/player-fog.js';
+import { PlayerFog, fitFogDistance, hazeUniforms } from '../src/player-fog.js';
 import { ThirdPersonCamera } from '../src/third-person-camera.js';
 import { WEATHERS } from '../src/world/city-weather.js';
 import { VIEW_DISTANCES } from '../src/graphics.js';
@@ -118,4 +118,13 @@ test('fog bounds keep straddling geometry and reject only wholly hidden spheres'
   fog.origin.z = -30; assert.equal(fog.intersectsSphere(sphere), true);
   const camera = new THREE.OrthographicCamera(); camera.far = 1200;
   fitFogDistance(camera, fog); assert.equal(camera.far, 1200);
+});
+
+test('a shader bound to a fog follows it, and is bound once', () => {
+  const fog = new PlayerFog('#8090a0'), plain = hazeUniforms(), sky = hazeUniforms(true);
+  assert.ok(fog.bind(plain) && fog.bind(sky)); assert.ok(!fog.bind(plain) && !fog.bind(sky));
+  fog.origin.set(4, 5, 6); fog.setHaze(2400, 3000, .5); fog.sun.set(1, 0, 0); fog.update();
+  assert.equal(plain.hazeOrigin.value.y, 5); assert.equal(plain.hazeRange.value.w, fog.reach); assert.ok(plain.hazeMist.value.x > 0); assert.equal(plain.hazeSun, undefined);
+  assert.equal(sky.hazeSun.value.x, 1); assert.deepEqual(sky.hazeHorizon.value, fog.shown.horizon);
+  assert.ok(new PlayerFog('#ffffff').bind(plain), 'and to another fog when it is drawn with one');
 });

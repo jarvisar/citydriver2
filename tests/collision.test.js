@@ -537,6 +537,35 @@ test('along the inside of a curved front a car scrapes on from wall to wall with
   }
 });
 
+test('driven into a gap narrower than itself a car stops in its mouth, neither pushed into either side nor shaking between them', () => {
+  // (a building's side at x = 0, and a garden wall 1.3 m from it that closes in from 4 m)
+  const walls = [mapped([[-20, 10], [0, 10], [0, 60], [-20, 60]]), mapped([[3.9, 8], [4.6, 8], [2, 26], [1.3, 26]]), mapped([[1.3, 26], [2, 26], [2, 60], [1.3, 60]])];
+  for (const id of ['taxi', 'rig']) for (const speed of [6, 14, 22]) {
+    const chunks = cityOf(walls), car = new DrivingController(openRoute, { s: 0, u: 1.9, heading: 0 }, id);
+    car.freeDriving = true; car.scenery = chunks; car.speed = speed; car.update(0, {});
+    let jump = 0, deep = 0;
+    try {
+      for (let i = 0; i < 360; i++) {
+        const x = car.groundedPosition.x, z = car.groundedPosition.z, moving = Math.abs(car.speed) / 120;
+        car.update(1 / 120, { forward: 1, left: i % 40 < 20 ? 1 : 0, right: i % 40 < 20 ? 0 : 1 }); collideScenery(car, chunks, 1 / 120);
+        jump = Math.max(jump, Math.hypot(car.groundedPosition.x - x, car.groundedPosition.z - z) - moving);
+        for (const wall of walls) { const hit = footprintContact(footprint(car), wall); if (hit) deep = Math.max(deep, hit.depth); }
+      }
+      assert.ok(deep < .4 && jump < .5, `${id} at ${speed} m/s: ${deep.toFixed(2)} m into a wall, moved ${jump.toFixed(2)} m in a step`);
+      const s = car.s;
+      for (let i = 0; i < 360; i++) { car.update(1 / 120, { brake: 1 }); collideScenery(car, chunks, 1 / 120); }
+      assert.ok(car.s < s - 3, 'and it backs out');
+    } finally { car.disposeModel(); }
+  }
+  // (and out of one it is well into on both sides already)
+  const chunks = cityOf(walls), car = new DrivingController(openRoute, { s: 40, u: .65, heading: 0 }, 'taxi');
+  car.freeDriving = true; car.scenery = chunks; car.update(0, {});
+  try {
+    for (let i = 0; i < 120 * 8; i++) { car.update(1 / 120, { brake: 1 }); collideScenery(car, chunks, 1 / 120); }
+    assert.ok(car.s < 32, `from between them, ${(40 - car.s).toFixed(1)} m back`);
+  } finally { car.disposeModel(); }
+});
+
 test('the chase camera sees across a yard its building does not fill, and not through the building', () => {
   const pieces = inPieces(ELL), hull = asHull(ELL), chunk = colliders => [...cityOf(colliders).values()];
   // From a car beyond the yard to a lens well inside it (map (38, 38) to (26, 26)), 10 m from either wing

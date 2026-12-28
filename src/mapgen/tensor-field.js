@@ -1,5 +1,5 @@
 import Tensor from './tensor.js';
-import { Grid, Radial, FIELD_TYPE } from './basis-field.js';
+import { Grid, FIELD_TYPE } from './basis-field.js';
 import { insideIndexed, SURELY } from './polygon-util.js';
 import { createNoise2D } from './simplex-noise.js';
 

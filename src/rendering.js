@@ -1,7 +1,7 @@
 import * as THREE from 'three';
-import { shadowBounds, shadowBoundsAround } from './shadows.js';
+import { shadowBounds, shadowBoundsAround, shadowLift } from './shadows.js';
 import { ShadowCache } from './shadow-cache.js';
-import { stabilizeShadowFiltering, rendererPrograms, precompileShadowPrograms, installPlayerFog } from './rendering-compat.js';
+import { stabilizeShadowFiltering, rendererPrograms, precompileShadowPrograms, installPlayerFog, createFrameCopy } from './rendering-compat.js';
 import { PlayerFog, fitFogDistance } from './player-fog.js';
 import { CAMERA_VIEWS, CAMERA_ZOOM_MIN, OVERHEAD_ZOOM_MIN, OVERHEAD_ZOOM_MAX, CameraPreferences } from './camera-preferences.js';
 import { Gaze } from './camera-gaze.js';
@@ -10,6 +10,7 @@ import { FirstPersonCamera } from './first-person-camera.js';
 import { CameraTransition } from './camera-transition.js';
 import { AmbientOcclusion } from './ambient-occlusion.js';
 import { CarSilhouette } from './car-silhouette.js';
+import { Effects } from './effects/effects.js';
 import { SkyClouds } from './sky-clouds.js';
 import { Graphics, drawingPixelRatio, gpuName, HEADSET_FALLBACK_RATE } from './graphics.js';
 import { XRCameraRig } from './xr-camera.js';
@@ -37,12 +38,14 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   // level this page starts on decides it. The stencil lets demolition's red
   // residents show through props but not buildings (see createWalkerAlert).
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: graphics.antialias, stencil: true, powerPreference: 'high-performance' });
-  // (nor can the surfaces' shader: see setSurfaceDetail)
-  setSurfaceDetail(graphics.surfaceDetail);
+  // (reading every program's log back held loading up by a tenth of a second)
+  renderer.debug.checkShaderErrors = Boolean(import.meta.env?.DEV);
   const programs = rendererPrograms(renderer);
   const fogMaterials = installPlayerFog(renderer);
   // Whether soft shading is on by default depends on the card drawing the game.
   graphics.setGpu(gpuName(renderer.getContext()));
+  // (and so does the surfaces' shader, chosen once: see setSurfaceDetail)
+  setSurfaceDetail(graphics.surfaceDetail);
   let canvasWidth, canvasHeight, pixelRatio;
   // The canvas fills the page's own box (#app, fixed to the window), the same
   // box the HUD is laid out in, so the scene and the panels always agree. The
@@ -50,14 +53,18 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   // viewport units came out a toolbar taller than the screen.
   // (measured once a resize: asked every frame while a view's height eases,
   // it made the browser lay the page out again in each of them)
+  // (to a fraction of a pixel, which clientWidth rounds off: see resizeCanvas)
   let box = null;
-  const viewSize = () => box ??= { width: canvas.clientWidth || window.innerWidth, height: canvas.clientHeight || window.innerHeight };
+  const viewSize = () => { if (!box) { const { width, height } = canvas.getBoundingClientRect(); box = { width: width || window.innerWidth, height: height || window.innerHeight }; } return box; };
   function resizeCanvas() {
     if (renderer.xr.isPresenting) return;
     const { width, height } = viewSize(), ratio = drawingPixelRatio(graphics.settings, window.devicePixelRatio, width, height);
     if (width === canvasWidth && height === canvasHeight && ratio === pixelRatio) return;
     // Update size and density together: setPixelRatio followed by setSize allocates twice.
-    renderer.setDrawingBufferSize(width, height, ratio);
+    // Three rounds down. At a display scale like 125% that left the buffer a
+    // pixel short of the box, and the browser stretched the whole picture to fit.
+    const whole = length => (Math.round(length * ratio) + .01) / ratio;
+    renderer.setDrawingBufferSize(whole(width), whole(height), ratio);
     canvasWidth = width; canvasHeight = height; pixelRatio = ratio;
   }
   resizeCanvas();
@@ -122,7 +129,9 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   scene.add(vrCamera.rig);
   renderer.xr.cameraAutoUpdate = false;
   renderer.xr.addEventListener('sessionend', () => { graphics.suspend(); resizeCanvas(); });
-  const ambientOcclusion = new AmbientOcclusion(renderer, scene, camera, {
+  // The finished picture's color and depth, for soft shading and the effects
+  const frame = createFrameCopy(renderer), effects = new Effects(renderer, frame, sun, { reducedMotion });
+  const ambientOcclusion = new AmbientOcclusion(renderer, scene, camera, { frame,
     onReady: () => { if (!document.hidden && !renderer.xr.isPresenting) { warmAmbientOcclusion(); render(); } },
     onFail: () => graphics.failAmbientOcclusion(),
   });
@@ -164,19 +173,23 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
   function applyQuality(settings) {
     ambientOcclusion.enabled = settings.ambientOcclusion;
     ambientOcclusion.setQuality(settings.aoQuality);
+    effects.setLevel(settings.effects);
     shadowCache.setMapSize(settings.shadowMap);
     shadowDistance = settings.shadowDistance;
     resizeCanvas();
+    if (settings.ambientOcclusion || settings.effects) frame.prove(); else frame.release();
   }
   applyQuality(graphics.settings);
   graphics.onChange(applyQuality);
   // (the overhead views glide from one body to the next too, getting in or out)
   const overhead = new Handoff();
   const cameraOffset = new THREE.Vector3(-220, 245, 260);
-  let fitLens = camera;
-  const measureLens = bounds => shadowBounds(fitLens, sun, 0, shadowDistance, bounds), measureHead = bounds => shadowBoundsAround(head, sun, shadowDistance, bounds);
+  let fitLens = camera, lift = 0;
+  const measureLens = bounds => shadowBounds(fitLens, sun, 0, shadowDistance + lift, bounds), measureHead = bounds => shadowBoundsAround(head, sun, shadowDistance, bounds);
   function fitShadow(lens, origin) {
     if (renderer.xr.isPresenting) return;
+    const { x, y, z } = lens.position;
+    lift = lens.isPerspectiveCamera && thirdPerson.ground ? shadowLift(y - thirdPerson.ground(x, z), lift) : 0;
     fitLens = lens; shadowCache.fit(measureLens, origin);
   }
   const views = CAMERA_VIEWS;
@@ -279,6 +292,7 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
     if (now && initialized) fitShadow(activeCamera(), previousOrigin);
     renderer.toneMappingExposure = state.exposure;
     groundWeather.set(state.wetness, state.snowCover, state.rain, state.clock, state.windowGlow, state.wind); sunGlint.value = state.glint;
+    effects.set(state);
     updateFog();
   }
   function draw(viewCamera, stereo = false) {
@@ -295,8 +309,9 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
     const visible = car?.visible;
     if (car) car.visible = false;
     try {
-      if (stereo) renderer.render(scene, viewCamera);
-      else ambientOcclusion.render(viewCamera);
+      // (the effects and soft shading are worked out for one eye)
+      if (stereo) { effects.rest(); renderer.render(scene, viewCamera); }
+      else { effects.subject = followedCar; effects.before(viewCamera); ambientOcclusion.render(viewCamera); effects.after(viewCamera); }
     } finally { if (car) car.visible = visible; }
     programs.retain();
   }
@@ -334,6 +349,7 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
         else renderer.compile(target, lens, scene);
       }
     } finally { scene.fog = fog; showSky(); }
+    effects.compile();
     // (the static casters too, which three's own pass leaves to the shadow cache)
     shadowCache.statics.drawing = true;
     try { precompileShadowPrograms(renderer, scene, [scene, warmup], lens); } finally { shadowCache.statics.drawing = false; }
@@ -374,6 +390,7 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
           drawScene.add(light);
         });
         drawScene.fog = drivingFog; renderer.render(drawScene, lens);
+        effects.warm();
         // Finish the queued draws before loading clears, rather than merely
         // moving the stall to the next frame.
         const gl = renderer.getContext();
@@ -501,7 +518,7 @@ export function createRendering(canvas, graphics = new Graphics(), { showCarSilh
     } else setZoom(overheadZoom * factor);
   };
   const stencil = renderer.getContext().getContextAttributes()?.stencil === true;
-  return { renderer, scene, graphics, ambientOcclusion, vrCamera, stencil, shadowCache, render, precompile, warmView, addCuller, setSightLine, setGround, setCameraClearance, look, lookBehind, zoom, setZoom, recenter, gaze, cameraPreferences, useCameraProfile,
+  return { renderer, scene, graphics, ambientOcclusion, vrCamera, stencil, shadowCache, effects, render, precompile, warmView, addCuller, setSightLine, setGround, setCameraClearance, look, lookBehind, zoom, setZoom, recenter, gaze, cameraPreferences, useCameraProfile,
     get cameraMode() { return cameraMode; }, get viewIndex() { return view; }, get zoomLevel() { return seat() ? thirdPerson.zoomTarget : overheadZoom; },
     enterVR, exitVR, setView, toggleAO() { return graphics.toggleAmbientOcclusion(); }, get camera() { return activeCamera(); }, update, resize, recordFrame, setWeather, get viewLabel() { return views[view].label; }, get chaseView() { return Boolean(views[view].thirdPerson); }, get firstPersonView() { return Boolean(views[view].firstPerson); }, toggleView() { return setView((view + 1) % views.length, true, true); }, snap };
 }

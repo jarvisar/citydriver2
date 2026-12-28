@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { Pass } from 'three/addons/postprocessing/Pass.js';
-import { HAZE_AMOUNT, HAZE_SKY } from './player-fog.js';
+import { HAZE_AMOUNT, HAZE_SKY, hazeUniforms } from './player-fog.js';
 import { surfacePars, surfaceKey, isSurface, patchSurfaceShader, sharedSurfaceUniforms, surfaceUniforms } from './surface/shading.js';
 
 // Keep dependency internals here. Upgrades need the contract tests and the
@@ -126,7 +126,8 @@ export function precompileShadowPrograms(renderer, scene, roots, lens) {
   const casters = new THREE.Group(), kinds = new Set();
   for (const root of roots) root.traverse(object => {
     const depth = object.customDepthMaterial, material = object.material, geometry = object.geometry;
-    if (!object.castShadow || !depth || !material || Array.isArray(material)) return;
+    // (what casts none at this level may at another: see applyShadowDetail)
+    if (!(object.castShadow || object.userData.shadowFrom === 0) || !depth || !material || Array.isArray(material)) return;
     const side = material.shadowSide ?? shadowSide[material.side], morphs = geometry.morphAttributes;
     const kind = [depth.uuid, side, Boolean(material.map), material.alphaTest > 0, object.isInstancedMesh, Boolean(object.instanceColor), Boolean(object.morphTexture),
       object.isSkinnedMesh, Boolean(geometry.attributes.normal), morphs.position?.length, morphs.normal?.length, morphs.color?.length].join();
@@ -160,7 +161,8 @@ const DEPTH_FORMATS = { [THREE.UnsignedIntType]: 'DEPTH_COMPONENT24', [THREE.Uns
 export function createShadowMap(renderer, size, revision = THREE.REVISION) {
   if (revision !== RENDERING_COMPAT.three || renderer?.shadowMap?.type !== THREE.PCFShadowMap) return null;
   const map = new THREE.WebGLRenderTarget(size, size, { format: THREE.RedFormat, type: THREE.UnsignedByteType });
-  const depth = map.depthTexture = new THREE.DepthTexture(size, size, THREE.UnsignedIntType);
+  // (16 bits: a step is about a centimeter of the sun's range, under the bias, for half the memory and half the copying of 24)
+  const depth = map.depthTexture = new THREE.DepthTexture(size, size, THREE.UnsignedShortType);
   depth.format = THREE.DepthFormat;
   depth.compareFunction = renderer.state?.buffers?.depth?.getReversed?.() ? THREE.GreaterEqualCompare : THREE.LessEqualCompare;
   depth.minFilter = depth.magFilter = THREE.LinearFilter;
@@ -235,6 +237,55 @@ export function createDepthCopy(renderer, { revision = THREE.REVISION, warn = co
   };
 }
 
+// The finished picture's own color and depth, copied out of the canvas for
+// whatever is worked out from them (soft shading, the effects), so none of
+// that draws the city again. The copy has the canvas's formats and size, or
+// the blit is refused. Without it (another version, another kind of canvas,
+// or the first blit fails) `depth` and `color` are false and stay so, with
+// one warning.
+export function createFrameCopy(renderer, { revision = THREE.REVISION, warn = console.warn } = {}) {
+  const size = new THREE.Vector2(), checked = { color: false, depth: false }, taken = { color: false, depth: false };
+  let gl = null, target = null, failed = false;
+  const fail = error => {
+    if (!(error instanceof RenderingCompatibilityError)) throw error;
+    failed = true; warnOnce('Effects and shared depth', error, warn);
+    return false;
+  };
+  function copy(name) {
+    if (failed || gl?.isContextLost()) return false;
+    if (taken[name]) return true;
+    try {
+      if (!target) {
+        checkThree(revision); gl = renderer.getContext();
+        const attributes = gl.getContextAttributes?.();
+        requireCompatible(typeof gl.blitFramebuffer === 'function' && attributes?.alpha && attributes.depth && attributes.stencil, 'The canvas has no WebGL2 color, depth and stencil');
+        requireCompatible(typeof renderer.state?.bindFramebuffer === 'function' && typeof renderer.properties?.get === 'function' && typeof renderer.initRenderTarget === 'function', 'Renderer state or properties changed');
+        const depthTexture = new THREE.DepthTexture(2, 2, THREE.UnsignedInt248Type); depthTexture.format = THREE.DepthStencilFormat;
+        target = new THREE.WebGLRenderTarget(2, 2, { minFilter: THREE.LinearFilter, magFilter: THREE.LinearFilter, stencilBuffer: true, depthTexture });
+        target.texture.name = 'finished-picture';
+      }
+      const { x: width, y: height } = renderer.getDrawingBufferSize(size), { state } = renderer;
+      if (target.width !== width || target.height !== height) target.setSize(width, height);
+      renderer.initRenderTarget(target);
+      // (the first blit of each is checked, after any error left from before)
+      for (let i = 0; !checked[name] && i < 8 && gl.getError() !== gl.NO_ERROR; i++);
+      // (read from the canvas: not through three, which does not see that binding a target to draw into changes this one too)
+      gl.bindFramebuffer(gl.READ_FRAMEBUFFER, null); state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, renderer.properties.get(target).__webglFramebuffer);
+      gl.blitFramebuffer(0, 0, width, height, 0, 0, width, height, name === 'color' ? gl.COLOR_BUFFER_BIT : gl.DEPTH_BUFFER_BIT, gl.NEAREST);
+      state.bindFramebuffer(gl.DRAW_FRAMEBUFFER, null);
+      if (!checked[name]) { checked[name] = true; requireCompatible(gl.getError() === gl.NO_ERROR, `The canvas's ${name} could not be copied`); }
+      return taken[name] = true;
+    } catch (error) { return fail(error); }
+  }
+  // (each is copied once a picture, as it is first asked for: `renew` as another is begun. The canvas is bound when they are done.)
+  return { renew() { taken.color = taken.depth = false; },
+    // Asked for once ahead of need, for whether it can be done is a question that waits for the graphics card
+    prove() { if (failed || (checked.color && checked.depth)) return; copy('depth'); copy('color'); taken.color = taken.depth = false; },
+    depth: () => copy('depth'), color: () => copy('color'), get target() { return target; }, get failed() { return failed; },
+    // Kept only while something reads it: at 3840 x 2160 it is 66 MB
+    release() { target?.setSize(2, 2); }, dispose() { target?.dispose(); target?.depthTexture.dispose(); target = null; } };
+}
+
 const FOG_MIX = 'gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor );';
 // How much haze lies between the player and a fragment (see hazeAmount), and
 // its color: the sky's, the way the fragment is seen. Exponential with
@@ -243,7 +294,7 @@ const FOG_MIX = 'gl_FragColor.rgb = mix( gl_FragColor.rgb, fogColor, fogFactor )
 // hazeRange.zw.
 const HAZE_PARS = /* glsl */`
 uniform bool playerFog;
-uniform vec3 playerFogOrigin;
+uniform vec3 hazeOrigin;
 uniform vec4 hazeRange;
 uniform vec2 hazeHeight;
 uniform vec3 hazeMist;
@@ -256,7 +307,7 @@ varying vec3 vPlayerFogOffset;
 ${HAZE_SKY}
 ${HAZE_AMOUNT}
 float playerHaze(out vec3 color) {
-  color = hazeSky(normalize(vPlayerFogOffset + playerFogOrigin - cameraPosition), hazeHorizon, hazeAway, hazeZenith, hazeGlow, hazeSun);
+  color = hazeSky(normalize(vPlayerFogOffset + hazeOrigin - cameraPosition), hazeHorizon, hazeAway, hazeZenith, hazeGlow, hazeSun);
   return hazeAmount(vPlayerFogOffset, hazeRange, hazeHeight, hazeMist);
 }`;
 
@@ -273,8 +324,8 @@ export function patchPlayerFogShader(shader, chunks = THREE.ShaderChunk, revisio
   const surface = isSurface(shader);
   if (surface) patchSurfaceShader(shader, chunks, material);
   shader.vertexShader = shader.vertexShader
-    .replace('#include <fog_pars_vertex>', `${chunks.fog_pars_vertex}\n#ifdef USE_FOG\nuniform vec3 playerFogOrigin;\nvarying vec3 vPlayerFogOffset;\n#endif`)
-    .replace('#include <fog_vertex>', `${chunks.fog_vertex}\n#ifdef USE_FOG\nvPlayerFogOffset = mvPosition.xyz * mat3(viewMatrix) + (cameraPosition - playerFogOrigin);\n#endif`);
+    .replace('#include <fog_pars_vertex>', `${chunks.fog_pars_vertex}\n#ifdef USE_FOG\nuniform vec3 hazeOrigin;\nvarying vec3 vPlayerFogOffset;\n#endif`)
+    .replace('#include <fog_vertex>', `${chunks.fog_vertex}\n#ifdef USE_FOG\nvPlayerFogOffset = mvPosition.xyz * mat3(viewMatrix) + (cameraPosition - hazeOrigin);\n#endif`);
   shader.fragmentShader = shader.fragmentShader
     .replace('#include <fog_pars_fragment>', `${chunks.fog_pars_fragment}\n#ifdef USE_FOG\n${HAZE_PARS}${surface ? surfacePars() : ''}\n#endif`)
     .replace('#include <fog_fragment>', chunks.fog_fragment
@@ -284,21 +335,11 @@ export function patchPlayerFogShader(shader, chunks = THREE.ShaderChunk, revisio
 }
 
 // The haze of a PlayerFog, to every material with fog: one set of uniforms,
-// whose values are the fog's own objects (see PlayerFog). The sun's shadow
-// fade rides with them (see shadowFade), every lit material having fog.
-const hazeUniforms = () => ({ playerFog: { value: false }, playerFogOrigin: { value: new THREE.Vector3() },
-  hazeRange: { value: new THREE.Vector4(0, 0, 1, 2) }, hazeHeight: { value: new THREE.Vector2(0, 1) }, hazeMist: { value: new THREE.Vector3(0, 1, 0) },
-  hazeHorizon: { value: new THREE.Vector3() }, hazeAway: { value: new THREE.Vector3() }, hazeZenith: { value: new THREE.Vector3() }, hazeGlow: { value: new THREE.Vector3() }, hazeSun: { value: new THREE.Vector3(0, 1, 0) },
-  shadowFade: { value: new THREE.Vector4() }, shadowFadeFar: { value: 1 }, ...sharedSurfaceUniforms });
-function setHazeUniforms(uniforms, fog) {
-  uniforms.playerFog.value = Boolean(fog?.isPlayerFog);
-  if (!uniforms.playerFog.value) return;
-  uniforms.playerFogOrigin.value = fog.origin; uniforms.hazeRange.value = fog.range; uniforms.hazeHeight.value = fog.height; uniforms.hazeMist.value = fog.mist;
-  uniforms.hazeHorizon.value = fog.shown.horizon; uniforms.hazeAway.value = fog.shown.away; uniforms.hazeZenith.value = fog.shown.zenith; uniforms.hazeGlow.value = fog.shown.glow; uniforms.hazeSun.value = fog.sun;
-}
-
-const fogMaterials = new WeakMap(), fogRenderers = new WeakMap(), HAZE_UNIFORMS = hazeUniforms();
-export const shadowFade = HAZE_UNIFORMS.shadowFade.value, shadowFadeFar = HAZE_UNIFORMS.shadowFadeFar;
+// whose values are the fog's own objects (see PlayerFog.bind). The sun's
+// shadow fade rides with them (see shadowFade), every lit material having fog.
+const FOG_UNIFORMS = { playerFog: { value: false }, ...hazeUniforms(true), shadowFade: { value: new THREE.Vector4() }, shadowFadeFar: { value: 1 }, ...sharedSurfaceUniforms };
+const fogMaterials = new WeakMap(), fogRenderers = new WeakMap();
+export const shadowFade = FOG_UNIFORMS.shadowFade.value, shadowFadeFar = FOG_UNIFORMS.shadowFadeFar;
 function bindPlayerFog(material, uniforms) {
   if (!material.fog) return false;
   if (fogMaterials.has(material)) return true;
@@ -323,11 +364,15 @@ export function installPlayerFog(renderer, { revision = THREE.REVISION, warn = c
       fragmentShader: '#include <fog_pars_fragment>\n#include <fog_fragment>' }, THREE.ShaderChunk, revision);
     requireCompatible(typeof renderer.renderBufferDirect === 'function', 'Missing renderer.renderBufferDirect');
     // (one set for every renderer: a material keeps the set it was first bound to)
-    const draw = renderer.renderBufferDirect, uniforms = HAZE_UNIFORMS;
+    const draw = renderer.renderBufferDirect, uniforms = FOG_UNIFORMS;
     // Catch newly streamed/cloned materials before their first program is made.
     // Existing materials are bound during warm-up, without a per-frame scene walk.
     renderer.renderBufferDirect = function (camera, scene, geometry, material, object, group) {
-      if (bindPlayerFog(material, uniforms)) setHazeUniforms(uniforms, scene?.fog);
+      if (bindPlayerFog(material, uniforms)) {
+        const fog = scene?.fog;
+        uniforms.playerFog.value = Boolean(fog?.isPlayerFog);
+        if (fog?.isPlayerFog) fog.bind(uniforms);
+      }
       return draw.call(this, camera, scene, geometry, material, object, group);
     };
     const bind = material => bindPlayerFog(material, uniforms);
@@ -428,13 +473,16 @@ export function createN8AOIntegration(N8AOPass, version, scene, camera, configur
   // new id in three's shader cache, so the retained programs never matched and
   // every switch between an overhead view and the chase view compiled all
   // three again. So one set is kept for each kind of lens.
-  const sets = new Map(), spare = new THREE.ShaderMaterial();
+  const sets = new Map(), spare = new THREE.ShaderMaterial(), ownDepth = pass.beautyRenderTarget.depthTexture;
   const current = () => ({ effect: pass.effectShaderQuad.material, denoise: pass.standardDenoiseMaterial,
     neural: pass.neuralDenoiseMaterial, compositer: pass.effectCompositerQuad.material });
   let disposed = false;
   return {
     get depthTarget() { return pass.beautyRenderTarget; },
-    update(camera, width, height) {
+    // `depth`: the scene's own (see createFrameCopy), of this very size, or null to have it drawn into depthTarget
+    update(camera, width, height, depth = null) {
+      // (resized or freed, a target frees the depth it holds: never the scene's)
+      const beauty = pass.beautyRenderTarget; beauty.depthTexture = ownDepth;
       const ortho = Boolean(camera.isOrthographicCamera), was = Boolean(pass.camera.isOrthographicCamera);
       pass.camera = camera;
       if (pass.width !== width || pass.height !== height) pass.setSize(width, height);
@@ -453,6 +501,7 @@ export function createN8AOIntegration(N8AOPass, version, scene, camera, configur
           pass.configureEffectCompositer(pass.configuration.depthBufferType, ortho);
         }
       }
+      if (depth) beauty.depthTexture = depth;
       updateAOFog(pass.effectCompositerQuad.material, scene.fog, camera);
     },
     render(renderer, target) { pass.render(renderer, target); },
@@ -460,6 +509,7 @@ export function createN8AOIntegration(N8AOPass, version, scene, camera, configur
       if (disposed) return;
       disposed = true;
       // (disposeN8AO takes the set in use)
+      pass.beautyRenderTarget.depthTexture = ownDepth;
       const inUse = new Set(Object.values(current()));
       for (const set of sets.values()) for (const material of Object.values(set)) if (material && !inUse.has(material)) material.dispose();
       spare.dispose(); disposeN8AO(pass);

@@ -1,6 +1,7 @@
 import { carEntry } from './cars.js';
 import { modeled } from './vehicle-scale.js';
-import { bodyProfile, heightAt, WHEEL, BUS_DOORS } from './traffic-models.js';
+import { bodyProfile, heightAt, WHEEL, BUS_DOORS, COUPE_INTAKE } from './traffic-models.js';
+import { RIM, RIM_WINDOWS, WINDOW } from './wheels.js';
 import { taxiChequers } from './car-models.js';
 import { PLANE_PROFILE } from './plane-model.js';
 import { EXOTIC_STATIONS, EXOTIC_BOTTOM, EXOTIC_WINDOW, EXOTIC_SCOOP } from './exotic-model.js';
@@ -8,7 +9,7 @@ import { EXOTIC_STATIONS, EXOTIC_BOTTOM, EXOTIC_WINDOW, EXOTIC_SCOOP } from './e
 // A side profile drawn from the same numbers the model is built from, so each
 // card shows the car the player will actually be driving.
 const SCALE = 47, GROUND = 130, CENTER = 140;
-const PAINT = 'var(--car-paint)', GLASS = '#3d5b63', TIRE = '#2b3434', HUB = '#bfc4b9', TRIM = '#b9bfb4';
+const PAINT = 'var(--car-paint)', GLASS = '#3d5b63', TIRE = '#2b3434', HUB = RIM, TRIM = '#b9bfb4';
 const CARBON = '#2e3538', VISOR = '#161b1d', SUIT = '#e7e3d5';
 
 // Drawing helpers in the car's own meters: z runs from the nose at the right to
@@ -20,12 +21,15 @@ function pen({ drop = 0, scale = SCALE, ground = GROUND } = {}) {
   const px = z => (CENTER - z * scale).toFixed(1);
   const py = y => (ground - (y - drop) * scale).toFixed(1);
   const size = value => (value * scale).toFixed(1);
+  const disc = (z, y, radius, fill) => `<circle cx="${px(z)}" cy="${py(y)}" r="${size(radius)}" fill="${fill}"/>`;
   return {
-    px, py, size,
+    px, py, size, disc,
     slab: (front, rear, bottom, top, fill, rx = 1.5) =>
       `<rect x="${px(rear)}" y="${py(top)}" width="${size(rear - front)}" height="${size(top - bottom)}" rx="${rx}" fill="${fill}"/>`,
     shape2d: (points, fill) => `<polygon points="${points.map(([z, y]) => `${px(z)},${py(y)}`).join(' ')}" fill="${fill}"/>`,
-    disc: (z, y, radius, fill) => `<circle cx="${px(z)}" cy="${py(y)}" r="${size(radius)}" fill="${fill}"/>`,
+    // A tire and its rim, five windows between the spokes (see wheels.js)
+    wheel: (z, y, radius, hub = radius * .52, rim = HUB) => disc(z, y, radius, TIRE) + disc(z, y, hub, rim)
+      + `<path d="${RIM_WINDOWS.map(corners => `M${corners.map(([a, b]) => `${px(z + b * hub)} ${py(y + a * hub)}`).join('L')}Z`).join('')}" fill="${WINDOW}"/>`,
     shadow: half => `<ellipse cx="${CENTER}" cy="${ground + 4}" rx="${size(half)}" ry="4.5" fill="#00000022"/>`,
   };
 }
@@ -60,7 +64,7 @@ function builtCarParts(entry) {
   const shape = entry.shape, { length: l, cabin: [, ch], drop = 0 } = shape;
   const profile = bodyProfile(shape), { body, top, bottom, front, rear, glassRear, roof: [roofFront, roofRear], posts, lamps } = profile;
   const [rf, rr] = body.rake, roofY = 1.22 + ch, radius = WHEEL.radius;
-  const draw = pen({ drop }), { slab, shape2d, disc, shadow } = draw;
+  const draw = pen({ drop }), { slab, shape2d, wheel, shadow } = draw;
   // The glass's front and rear edges at a height; a van's panes stop under
   // the header, at the load box.
   const frontEdge = y => front + rf * (y - 1.22) / ch, rearEdge = y => body.cab ? glassRear : rear - rr * (y - 1.22) / ch;
@@ -80,18 +84,23 @@ function builtCarParts(entry) {
     slab(roofFront - .06, roofRear + (body.cab ? .01 : .06), roofY - .025, roofY + .075, PAINT, 1),
     slab(-l / 2 - .02, -l / 2 + .07, headY - headHeight / 2, headY + headHeight / 2, '#ffeec2', 1),
     ...(body.bed ? [] : [slab(l / 2 - .07, l / 2 + .02, tailY - tailHeight / 2, tailY + tailHeight / 2, '#c4483a', 1)]),
+    // The doors' edges and handles (see doorLines)
+    ...body.doors.flatMap((z, i) => {
+      const y = heightAt(top, z), handle = y - body.shoulder[1];
+      return [slab(z - .02, z + .02, Math.max(heightAt(bottom, z), body.sill) + .03, y, '#0000004a', 0), ...(i ? [slab(z - .27, z - .07, handle + .01, handle + .08, '#00000038', 0)] : [])];
+    }),
   ];
   if (bumper) for (const [end, corner, arch] of [[-1, nose, bottom[1][0]], [1, tail, bottom[8][0]]]) {
     const reach = Math.min(corner + .1, l / 2 - Math.abs(arch) + .04), low = (end < 0 ? body.nose : body.tail)[0] + .03;
     parts.push(end < 0 ? slab(-l / 2 - .05, -l / 2 + reach, low, low + .18, bumper, 1) : slab(l / 2 - reach, l / 2 + .05, low, low + .18, bumper, 1));
   }
-  parts.push(...[-profile.wheelZ, profile.wheelZ].map(z => disc(z, radius + drop, radius, TIRE) + disc(z, radius + drop, radius * .46, HUB)));
+  parts.push(...[-profile.wheelZ, profile.wheelZ].map(z => wheel(z, radius + drop, radius, WHEEL.hubRadius)));
   parts.push(...accessories(entry, { ...draw, l, roofY, profile }));
   return parts;
 }
 
 function exoticParts() {
-  const { slab, shape2d, disc, shadow, px, py, size } = pen();
+  const { slab, shape2d, wheel, shadow, px, py, size } = pen();
   // (side on, the highest point of each station's section: a fender, the canopy or a haunch)
   const top = EXOTIC_STATIONS.map(s => [s.z, Math.max(s.top, s.middle, ...s.row.map(([, y]) => y))]);
   const line = (points, width, color) => `<polyline points="${points.map(([z, y]) => `${px(z)},${py(y)}`).join(' ')}" fill="none" stroke="${color}" stroke-width="${size(width)}" stroke-linejoin="bevel"/>`;
@@ -108,7 +117,7 @@ function exoticParts() {
     slab(-2.31, -1.98, .13, .235, CARBON, 0),
     slab(2.18, 2.24, .67, .8, '#c4483a', 0),
     slab(1.98, 2.28, .13, .42, CARBON, 0),
-    ...[-1.35, 1.35].map(z => disc(z, WHEEL.radius, WHEEL.radius, TIRE) + disc(z, WHEEL.radius, WHEEL.hubRadius, HUB)),
+    ...[-1.35, 1.35].map(z => wheel(z, WHEEL.radius, WHEEL.radius, WHEEL.hubRadius)),
     slab(-.88, -.68, 1.0, 1.1, PAINT, 1),
   ];
 }
@@ -123,7 +132,7 @@ const WAGON_TOP = { snow: 2.69, plains: 2.95, city: 3.26 };
 const wagonBars = slab => [-.48, .75].map(z => slab(z - .075, z + .075, 2.11, 2.24, '#5b6663', 1));
 function classicParts(entry) {
   const radius = entry.shape.wheelRadius, top = WAGON_TOP[entry.trim] ?? 2.4;
-  const draw = pen({ scale: Math.min(SCALE, 126 / top) }), { slab, shape2d, disc, shadow } = draw;
+  const draw = pen({ scale: Math.min(SCALE, 126 / top) }), { slab, shape2d, wheel, shadow } = draw;
   const parts = [
     shadow(2.2),
     slab(-.83, 1.07, 1.165, 1.975, GLASS, 0),
@@ -140,11 +149,12 @@ function classicParts(entry) {
     slab(1.87, 1.99, .95, 1.11, '#c4483a', 2),
     slab(-.715, -.645, 1.355, 1.485, PAINT, 1),
     ...[.06, .7].map(z => slab(z - .1, z + .1, 1.115, 1.165, TRIM, 1)),
+    ...[[-.46, .6], [.23, .6], [.86, 1.07]].map(([z, foot]) => slab(z - .0175, z + .0175, foot, 1.2, '#0000004a', 0)),
   ];
   for (const z of [-1.18, 1.21]) parts.push(
     shape2d([[z - .58, .58], [z - .37, .99], [z + .37, .99], [z + .58, .58]], TIRE),
     shape2d([[z - .7, .58], [z - .46, 1.07], [z + .46, 1.07], [z + .7, .58], [z + .58, .58], [z + .37, .99], [z - .37, .99], [z - .58, .58]], '#00000024'),
-    disc(z, radius, radius, TIRE), disc(z, radius, .23, CREAM),
+    wheel(z, radius, radius, .26, CREAM),
   );
   parts.push(...accessories(entry, draw));
   return parts;
@@ -154,9 +164,9 @@ function classicParts(entry) {
 // silhouette back to front: wings, floor, engine cover, then the tub and the
 // driver, with the exposed slicks laid over the lot.
 function formulaParts(entry) {
-  const { slab, shape2d, disc, shadow } = pen({ scale: 50, ground: 112 });
+  const { slab, shape2d, disc, wheel: drawWheel, shadow } = pen({ scale: 50, ground: 112 });
   const radius = entry.shape.wheelRadius, wheelZ = entry.shape.wheelZ;
-  const wheel = z => disc(z, radius, radius, TIRE) + disc(z, radius, radius * .44, HUB);
+  const wheel = z => drawWheel(z, radius, radius);
   // The two-seater's sidepods run forward to make its wider tub.
   const pod = entry.taxi ? -1.05 : -.3;
   return [
@@ -212,7 +222,7 @@ const cabin = ({ shape2d }, front, rear, bottom, top, rake = .24, inset = .08) =
   shape2d([[front, bottom], [front + rake, top], [rear - rake / 2, top], [rear, bottom]], PAINT),
   shape2d([[front + inset * 1.6, bottom + inset], [front + rake + inset, top - inset], [rear - rake / 2 - inset, top - inset], [rear - inset, bottom + inset]], GLASS),
 ];
-const tyres = ({ disc }, wheels) => Object.values(wheels).map(({ radius, z }) => disc(z, radius, radius, TIRE) + disc(z, radius, radius * .46, HUB));
+const tyres = ({ wheel }, wheels) => Object.values(wheels).map(({ radius, z }) => wheel(z, radius, radius));
 
 const SPECIAL_ART = {
   buggy(shape) {
@@ -293,6 +303,7 @@ const SPECIAL_ART = {
       slab(-3.5, 3.6, .6, .9, CARBON, 2),
       slab(1.79, 2.71, .98, 1.1, TRIM, 1), slab(2, 2.5, .89, .99, CARBON, 0),
       slab(3.6, 3.64, .27, .89, CARBON, 1), slab(3.57, 3.65, .88, 1, TRIM, 1),
+      slab(1.72, 1.765, 1.29, 2.03, TRIM, 0),
       // The sleeper's raised roof rises off the cab's in a short slope.
       slab(.25, 1.65, 1.025, 2.875, PAINT, 3),
       shape2d([[.25, 2.86], [.25, 2.905], [.7, 3.175], [1.65, 3.175], [1.65, 2.86]], PAINT),
@@ -459,8 +470,8 @@ function accessories(entry, draw) {
         slab(.16, .38, axle + .62, axle + .66, '#2f3336', 1), slab(-.334, -.298, axle + .582, axle + .618, '#2f3336', 0),
       ];
     }
-    // The board lies on the bars, its stringer along the top.
-    case 'coast': return [...wagonBars(slab), slab(-1.61, 1.69, 2.24, 2.35, CREAM, 3), slab(-1.405, 1.445, 2.345, 2.365, PAINT, 0)];
+    // The boards lie on the bars, a stripe along the nearer one and its fin at the tail.
+    case 'coast': return [...wagonBars(slab), slab(-1.68, 1.64, 2.24, 2.33, CREAM, 2), slab(-1.43, 1.47, 2.325, 2.345, PAINT, 0), shape2d([[1.06, 2.32], [1.42, 2.32], [1.5, 2.58], [1.36, 2.54]], PAINT)];
     // The spare hangs on the tail, seen edge on.
     case 'desert': return [slab(1.955, 2.235, .74, 1.7, '#3d4745', 6), slab(2.2, 2.245, .99, 1.45, CREAM, 1)];
     // The roof box, its nose chamfered, on the bars.
@@ -500,14 +511,17 @@ function accessories(entry, draw) {
   }
 }
 
-// The coupe's splitter, sills and wing on its stalks, as its model has them.
-function coupeKit({ slab, l, profile }) {
+// The coupe's splitter, sills and wing on its stalks, its intake, and the
+// ledge, valance and pipe at its tail, as its model has them.
+function coupeKit({ slab, shape2d, l, profile }) {
   const { body, top, bottom } = profile, deck = heightAt(top, l / 2 - .3), sill = -bottom[4][0] - .02;
   return [
     slab(-l / 2 - .11, -l / 2 + .05, body.nose[0] - .005, body.nose[0] + .045, CARBON, 1),
     slab(-sill, sill, body.sill + .01, body.sill + .13, CARBON, 1),
     slab(l / 2 - .35, l / 2 - .25, deck, deck + .17, PAINT, 0),
     slab(l / 2 - .45, l / 2 - .11, deck + .155, deck + .205, PAINT, 1),
+    shape2d(COUPE_INTAKE, CARBON),
+    slab(l / 2 - .02, l / 2 + .05, .81, .88, PAINT, 0), slab(l / 2 - .03, l / 2 + .04, .43, .63, CARBON, 0), slab(l / 2 - .03, l / 2 + .13, .465, .615, TRIM, 0),
   ];
 }
 

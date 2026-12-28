@@ -1,20 +1,10 @@
 import assert from 'node:assert/strict';
-import { chromium } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { launch, loaded, openGame, serve } from './browser.mjs';
 
 await mkdir('.artifacts/fleet', { recursive: true });
-const url = process.env.TEST_URL ?? 'http://127.0.0.1:5173';
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true,
-  args: ['--enable-webgl', '--ignore-gpu-blocklist', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-const errors = [];
-async function open(options) {
-  const page = await browser.newPage(options); page.setDefaultTimeout(60000);
-  await page.addInitScript(() => localStorage.setItem('citydriver.graphics', JSON.stringify({ mode: 'basic' })));
-  page.on('pageerror', error => errors.push(error.message));
-  await page.goto(`${url}/?seed=4817&ao=0`, { waitUntil: 'networkidle' });
-  await page.waitForFunction(() => window.__citydriver && document.querySelector('#loading.loaded'));
-  return page;
-}
+const server = await serve(), browser = await launch(), errors = [];
+const open = options => openGame(browser, server.url, { errors, level: 'basic', ...options });
 // A shift starts with its first fare: into a ring and stopped there
 async function pickUp(page) {
   await page.evaluate(() => {
@@ -30,7 +20,7 @@ async function startAndPause(page) {
   await page.click('#pause');
 }
 try {
-  const page = await open({ viewport: { width: 1440, height: 960 } });
+  const page = await open({ width: 1440, height: 960 });
   await startAndPause(page);
   // (the cabs are the garage's: in a shift it holds just them, for the next shift)
   assert.equal(await page.locator('#change-car').isVisible(), true);
@@ -83,18 +73,31 @@ try {
   assert.equal(await page.locator('#taxi-results').isVisible(), true);
   assert.equal(await page.locator('#pause-overlay').isVisible(), false);
   await page.click('#taxi-retry'); assert.equal(await page.evaluate(() => window.__citydriver.vehicle.carId), 'taxiGT');
-  await page.reload({ waitUntil: 'networkidle' }); await page.waitForFunction(() => window.__citydriver);
+  // A livery is worn by every cab, however it is got into, and the garage's paint by the rest
+  const wears = () => page.evaluate(() => window.__citydriver.vehicle.paintColor);
+  await page.evaluate(() => { const { fleet, career } = window.__citydriver.taxi; fleet.credit(100); fleet.setPaint('#8e44ad'); career.earn(10000); fleet.setLivery('signal', career); });
+  await page.reload(); await loaded(page);
   await startAndPause(page);
   assert.equal(await page.evaluate(() => window.__citydriver.vehicle.carId), 'taxiGT');
+  assert.equal(await wears(), '#b8232f', 'a shift from the title');
+  await page.click('#change-car'); await page.click('[data-livery=cream]'); await page.click('#close-cars');
+  assert.equal(await wears(), '#e7e3d5', 'a livery picked in a shift');
+  await page.click('#end-run'); await page.waitForFunction(() => window.__citydriver.taxi.status === 'over'); await page.click('#taxi-retry');
+  assert.equal(await wears(), '#e7e3d5', 'the next shift'); await pickUp(page); await page.click('#pause');
   assert.deepEqual(await page.evaluate(() => [...window.__citydriver.taxi.fleet.owned]), ['taxi', 'coast', 'taxiGT', 'taxiFormula']);
   await page.click('#end-run'); await page.waitForFunction(() => window.__citydriver.taxi.status === 'over');
   await page.click('#taxi-keep'); await page.click('#pause');
   assert.equal(await page.evaluate(() => window.__citydriver.gameMode), 'free');
   assert.equal(await page.locator('#end-run').isVisible(), false);
   assert.equal(await page.locator('#change-car').isVisible(), true);
+  assert.equal(await wears(), '#8e44ad', 'their own car has the garage paint');
+  await page.click('#change-car'); await page.click('[data-car=taxi]'); await page.waitForFunction(() => window.__citydriver.vehicle.carId === 'taxi');
+  assert.equal(await wears(), '#e7e3d5', 'a cab picked in the garage');
+  await page.click('#pause'); await page.click('#other-run'); await page.waitForFunction(() => window.__citydriver.vehicle.carId === 'demolition');
+  assert.equal(await wears(), null, 'the demolition truck keeps its orange');
   await page.close();
 
-  const mobile = await open({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
+  const mobile = await open({ width: 390, height: 844, touch: true });
   // Fresh save: a cab the fleet doesn't own opens its offer in the garage,
   // and its free test drive goes straight to the street without granting ownership.
   await mobile.tap('#free-drive'); await mobile.waitForFunction(() => window.__citydriver.gameMode === 'free');
@@ -138,4 +141,4 @@ try {
   assert.deepEqual(errors, []);
   await writeFile('.artifacts/fleet/browser-report.json', JSON.stringify({ passed: true, errors }, null, 2));
   console.log('Fleet checks passed (through the garage): purchases, persistence, next-shift selection, results, mode-specific menus, test drives, desktop and touch layouts.');
-} finally { await browser.close(); }
+} finally { await browser.close(); await server.close(); }

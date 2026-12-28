@@ -3,29 +3,17 @@
 import assert from 'node:assert/strict';
 import { createHash } from 'node:crypto';
 import { mkdir, writeFile } from 'node:fs/promises';
-import { chromium } from '@playwright/test';
-import { createServer } from 'vite';
+import { launch, openPage, serve } from './browser.mjs';
 
 const out = process.argv[2] ?? '.artifacts/rendering-compat';
 await mkdir(out, { recursive: true });
-const server = await createServer({ server: { port: 0, host: '127.0.0.1', watch: null }, logLevel: 'error' });
-await server.listen();
-let browser;
+const server = await serve(), browser = await launch({ software: true }), errors = [];
 try {
-  browser = await chromium.launch({
-    ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH }
-      : process.platform === 'win32' ? { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' } : {}),
-    args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'],
-  });
-  const page = await browser.newPage({ viewport: { width: 640, height: 480 } });
-  const errors = [];
-  page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => {
-    if (message.type() === 'error' || message.text().includes('[rendering-compat]')) errors.push(message.text());
-  });
+  const page = await openPage(browser, { width: 640, height: 480, errors });
+  page.on('console', message => { if (message.type() !== 'error' && message.text().includes('[rendering-compat]')) errors.push(message.text()); });
   // Keep the game out of this small, deterministic fixture.
   await page.route('**/fixture.html', route => route.fulfill({ contentType: 'text/html', body: '<canvas></canvas>' }));
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/fixture.html`);
+  await page.goto(`${server.url}fixture.html`);
   const source = process.env.RENDER_SOURCE ?? '/src';
   const result = await page.evaluate(async source => {
     // Use Vite's resolved Three module, the same instance as the shader patch.
@@ -117,6 +105,8 @@ try {
     const { Graphics } = await import('/src/graphics.js');
     const { DriftEffects } = await import('/src/drift-effects.js');
     const { LooseProps } = await import('/src/loose-props.js');
+    const { mirrored } = await import('/src/surface/mirrored.js');
+    const { stillState } = await import('/src/world/city-weather.js');
     for (const parallel of [true, false]) {
       const canvas = document.createElement('canvas'); canvas.style.width = canvas.style.height = '64px';
       document.body.append(canvas);
@@ -126,6 +116,7 @@ try {
       const props = new LooseProps(scene, material);
       const stands = [...effects.warmupObjects(), ...props.warmupObjects()];
       const geometries = new Set(stands.map(mesh => mesh.geometry)), drawn = new Map();
+      const extra = rendering.effects, passes = new Set([...extra.passes, extra.street.material, extra.water.material]);
       let fogless = 0;
       const direct = renderer.renderBufferDirect;
       renderer.renderBufferDirect = function (...args) {
@@ -133,8 +124,8 @@ try {
           const fog = Boolean(args[1].fog), modes = drawn.get(args[2]) ?? new Set();
           modes.add(fog); drawn.set(args[2], modes);
         }
-        // (the sun's pass draws with no scene, and no fog in any program)
-        if (args[1] && !args[1].fog) fogless++;
+        // (the sun's pass draws with no scene, and no fog in any program. The effects' own passes are never in the scene, here or in play)
+        if (args[1] && !args[1].fog && !passes.has(args[3])) fogless++;
         return direct.apply(this, args);
       };
       const has = renderer.extensions.has.bind(renderer.extensions);
@@ -162,13 +153,19 @@ try {
       const lens = new THREE.PerspectiveCamera(45, 1, .1, 10); lens.position.z = 5;
       const matrix = new THREE.Matrix4();
       for (const mesh of [...effects.group.children, props.bits.mesh, props.bits.puffs]) {
-        mesh.visible = true; mesh.count = 1; mesh.setMatrixAt(0, matrix);
+        mesh.visible = true; mesh.count = 1; mesh.setMatrixAt?.(0, matrix);
       }
       for (const chase of [false, true, false, true]) {
         rendering.setView(chase ? 'third' : 'overhead');
         renderer.render(scene, lens);
         if (!scene.fog) throw new Error('A view drew without fog in its programs');
       }
+      // (and the effects, chosen for the first time)
+      // (a software renderer's plain surfaces have no mirrors, and nothing is drawn for them: here they are drawn all the same)
+      mirrored.drawn = true; extra.setLevel(2); extra.set({ ...stillState('storm', 22), mist: 1 });
+      for (let i = 0; i < 2; i++) { mirrored.waterSeen = true; extra.before(lens); renderer.render(scene, lens); extra.after(lens); }
+      if (!extra.ready || !extra.air.of.seen) throw new Error('The effects drew nothing');
+      extra.setLevel(0);
       const glError = gl.getError();
       if (links !== 0 || glError !== gl.NO_ERROR) throw new Error(`First use of a warmed effect compiled ${links} new programs or failed WebGL (${glError}, parallel ${parallel})`);
       // A failed hidden draw must restore state too.
@@ -197,5 +194,5 @@ try {
   await writeFile(`${out}/results.json`, JSON.stringify({ shots, memory: result.memory }, null, 2));
   console.log(JSON.stringify({ shots, memory: result.memory }));
 } finally {
-  await browser?.close(); await server.close();
+  await browser.close(); await server.close();
 }

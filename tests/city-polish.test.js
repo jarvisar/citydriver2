@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { wallHasOutlook, shopFront, groundFloor, facadeRuns, runJoins, planLot, cityLot, wallPainting, VENUE_WALLS } from '../src/world/city-buildings.js';
+import { buildCityBuildingSteps, wallHasOutlook, shopFront, groundFloor, facadeRuns, runJoins, planLot, cityLot, wallPainting, VENUE_WALLS } from '../src/world/city-buildings.js';
 import { edgeFacade, edgeWindows, shopAwning, cornice } from '../src/world/city-building-parts.js';
 import { CityChunk } from '../src/world/citydriver-world.js';
 import { seededRandom } from '../src/world/route.js';
@@ -15,6 +15,7 @@ import { cityPlaces, placeForLot } from '../src/city-exploration.js';
 import { TALL_PLACES } from '../src/world/city-places.js';
 import { cityTrees, parkedCars } from '../src/world/city-assets.js';
 import { buildHedge } from '../src/world/city-detail-assets.js';
+import { buildMonument } from '../src/world/city-monuments.js';
 import { daylight } from '../src/world/city-glass.js';
 
 const rectangle = (x, y, w, h) => [{ x, y }, { x: x + w, y }, { x: x + w, y: y + h }, { x, y: y + h }];
@@ -289,12 +290,61 @@ test('tree shape, color and orientation belong to its world position at every de
   assert.ok(neighbours.every(t => t.scale[0] <= 8 * 1.06 && t.scale[2] === t.scale[0]), 'rotation keeps the existing crown clearance');
 });
 
+// A lot's building as its cell builds it, its boxes recorded: { boxes, bodies, plan }
+const cell = { x: 0, y: 0 };
+function built(index, distant = false) {
+  const lot = cityLot(index), boxes = [], bodies = new Surface(), nothing = () => {};
+  const c = { distant, bodies, materials: {}, east: cell.x, start: cell.y, lots: [lot], batches: new Map(), features: { buildings: [], colliders: [], shopLights: [] },
+    box(x, y, s, w, h, d, colour, kind) { boxes.push({ x, y, s, w, h, d, colour, kind }); }, *structureSteps(x, s, steps) { return yield* steps; }, rigid(x, s, build) { return build(); }, solid: () => ({}),
+    polygonSolid: () => ({}), item: nothing, tree: nothing, post: nothing, polygon: nothing, signFace: nothing, doubleSign: nothing, lay: nothing };
+  for (const _ of buildCityBuildingSteps(c)) void _;
+  return { boxes, bodies };
+}
+
+test('a deco block\'s piers and a pavilion\'s fins stand on the ground, or on the hood over a door', () => {
+  const depth = { deco: .4, pavilion: .85 }, seen = { deco: 0, pavilion: 0 };
+  for (let i = 0; i < CITY.lots.length && Math.min(seen.deco, seen.pavilion) < 12; i++) {
+    const plan = planLot({ east: 0, start: 0 }, cityLot(i));
+    if (plan.kind !== 'building' || !depth[plan.type] || plan.shopfront || plan.court.length || seen[plan.type] >= 12) continue;
+    const { boxes } = built(i), base = PAVEMENT_LEVEL + (plan.domestic ? 3.6 : 5.4), hoods = boxes.filter(b => Math.abs(b.h - .22) < 1e-9 && b.w > 1.69);
+    const piers = boxes.filter(b => b.d === depth[plan.type] && b.w < .4 && b.h > 3 && b.y - b.h / 2 < base + .01);
+    // (a one-story hall has none)
+    if (piers.length) seen[plan.type]++;
+    for (const pier of piers) {
+      const foot = pier.y - pier.h / 2;
+      if (Math.abs(foot - PAVEMENT_LEVEL) < 1e-6) continue;
+      assert.ok(hoods.some(hood => Math.abs(hood.y + hood.h / 2 - foot) < 1e-6 && Math.hypot(hood.x - pier.x, hood.s - pier.s) < hood.w / 2), `lot ${i}: a pier ends in the air ${(foot - PAVEMENT_LEVEL).toFixed(2)} m up`);
+    }
+  }
+  assert.ok(seen.deco && seen.pavilion);
+});
+
+test('a square\'s glasshouse has bars on its ends, inside the arch, and nothing planted behind its glass', () => {
+  const boxes = [], c = { distant: false, materials: {}, box(x, y, s, w, h, d, colour, kind) { boxes.push({ x, y, s, w, h, d, kind }); }, item() {}, rigid() {}, tree() { assert.fail('a tree nobody can see'); } };
+  buildMonument(c, { kind: 'glasshouse', u: 0, s: 0, yaw: 0, w: 24, d: 12 }, 0, 0);
+  for (const end of [-1, 1]) {
+    const bars = boxes.filter(b => b.kind === 'solid' && b.w === .14 && b.d === .14 && Math.sign(b.x) === end && Math.abs(b.x) > 11.5 && Math.abs(b.s) < 5);
+    assert.equal(bars.length, 4);
+    const base = PAVEMENT_LEVEL + 5.4, rise = Math.min(12 * .42, 5.5);
+    for (const b of bars) { const over = b.y + b.h / 2 - base; assert.ok(over > .5 && over < rise * Math.sqrt(1 - ((Math.abs(b.s) + .07) / 5.75) ** 2), 'up to the arch and no further'); }
+  }
+});
+
+test('a parapet starts where its wall ends, with no slit for the sun under it', () => {
+  const ring = rectangle(0, 0, 20, 12), court = rectangle(7, 4, 6, 4), top = 30, bodies = new Surface();
+  cornice(bodies, ring, top, '#ffffff', '#888888', '#aa5544', .6, [court]);
+  const p = bodies.positions, foot = on => { let low = Infinity; for (let i = 0; i < p.length; i += 9) if ([0, 3, 6].every(k => on(p[i + k], -p[i + k + 2]))) low = Math.min(low, p[i + 1], p[i + 4], p[i + 7]); return low; };
+  assert.equal(foot((x, y) => Math.abs(y) < 1e-9), top, 'round the outside');
+  assert.equal(foot((x, y) => Math.abs(y - 4) < 1e-9 && x > 6.9 && x < 13.1), top, 'and round a courtyard');
+});
+
 test('fabric awnings slope outwards, clear heads and signs, and stay cheap from both sides', () => {
   for (const distant of [false, true]) for (const variation of [0, 1, 2, 3]) {
     const c = { distant, bodies: new Surface() }, f = edgeFacade(c, { x: 10, y: 20 }, { x: 18, y: 26 });
     shopAwning(c, f, 0, 7, '#386f73', variation);
     const p = c.bodies.positions, n = c.bodies.normals;
-    assert.ok(p.length / 9 <= 64, 'striped fabric replaces 192 box triangles');
+    assert.ok(p.length / 9 <= 48, 'striped fabric replaces 192 box triangles');
+    if (!distant) for (const end of [-3.5, 3.5]) assert.ok(Array.from({ length: p.length / 9 }, (_, t) => [0, 3, 6].every(k => Math.abs(f.local(p[t * 9 + k], -p[t * 9 + k + 2]).offset - end) < 1e-8)).some(Boolean), 'its ends are closed');
     let nearest = Infinity, farthest = -Infinity, atWall = 0, atEdge = 0;
     for (let i = 0; i < p.length; i += 3) {
       const local = f.local(p[i], -p[i + 2]), height = p[i + 1] - PAVEMENT_LEVEL;

@@ -123,7 +123,6 @@ export function createSoundGraph(ctx) {
   const engineShelf = filter('lowshelf', 150, engineLevel, 0); engineShelf.gain.value = -5;
   const engineFilter = filter('lowpass', 420, engineShelf);
   const engineBank = createEngineBank(ctx, engineFilter);
-  engineBank.setProfile(ENGINES.city);
   const combustion = layer(noise.pink, buses.engine, ['bandpass', 550]);
   const intake = layer(noise.pink, buses.engine, ['bandpass', 1400]);
   // Boost: the intake roaring as the charge comes in

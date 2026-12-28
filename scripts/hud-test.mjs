@@ -1,12 +1,10 @@
 import assert from 'node:assert/strict';
-import { chromium } from '@playwright/test';
 import { mkdir, writeFile } from 'node:fs/promises';
+import { launch, openGame, serve } from './browser.mjs';
 
 const directory = '.artifacts/hud';
 await mkdir(directory, { recursive: true });
-const browser = await chromium.launch({ executablePath: process.env.CHROME_PATH ?? 'C:/Program Files/Google/Chrome/Application/chrome.exe', headless: true,
-  args: ['--enable-webgl', '--ignore-gpu-blocklist', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-const errors = [], report = [];
+const server = await serve(), browser = await launch(), errors = [], report = [];
 // On touch the lower left is all steering thumb, View and Pause stay put as
 // Reset comes and goes, and Get out is well clear of the buttons that are held
 async function inspectTouch(page, name) {
@@ -24,7 +22,6 @@ async function inspectTouch(page, name) {
   assert.deepEqual(found.still, found.stuck, `${name}: View and Pause stay put`);
   for (const gap of found.gaps) assert.ok(gap >= 15, `${name}: Get out is ${gap}px from a held button`);
 }
-const url = process.env.TEST_URL ?? 'http://127.0.0.1:5173';
 const intersects = (a, b) => a.round && b.round ? Math.hypot(a.x + a.width / 2 - b.x - b.width / 2, a.y + a.height / 2 - b.y - b.height / 2) < (a.width + b.width) / 2 - 1
   : a.x < b.x + b.width - 1 && a.x + a.width > b.x + 1 && a.y < b.y + b.height - 1 && a.y + a.height > b.y + 1;
 async function inspect(page, name) {
@@ -51,12 +48,7 @@ async function inspect(page, name) {
 try {
   for (const [name, width, height, touch] of [['phone', 390, 844, true], ['small-phone', 320, 568, true], ['landscape', 844, 390, true], ['small-landscape', 667, 375, true], ['short-landscape', 568, 320, true], ['tablet', 768, 1024, true], ['desktop', 1440, 960, false]]) {
     if (process.env.HUD_VIEWPORT && !process.env.HUD_VIEWPORT.split(',').includes(name)) continue;
-    const page = await browser.newPage({ viewport: { width, height }, isMobile: touch, hasTouch: touch });
-    page.setDefaultTimeout(60000);
-    page.on('pageerror', e => errors.push(e.message));
-    await page.addInitScript(() => localStorage.setItem('citydriver.graphics', JSON.stringify({ mode: 'basic' })));
-    await page.goto(`${url}/?seed=4817&ao=0`, { waitUntil: 'networkidle' });
-    await page.waitForFunction(() => window.__citydriver && document.querySelector('#loading.loaded'));
+    const page = await openGame(browser, server.url, { width, height, touch, errors, level: 'basic' });
     // Taxi shift puts the cab on standby: fares wait round it, and the clock
     // starts with the first one aboard
     await page.click('#start');
@@ -104,7 +96,7 @@ try {
     assert.ok(strip.width <= Math.max(200, width * .25, clock.x + clock.width - strip.x + 1) && strip.height <= 48, `${name}: strip ${strip.width} x ${strip.height}`);
     // Its words go after a few seconds on the move, and the numbers stay
     await page.evaluate(() => { const { vehicle } = window.__citydriver; window.__still = setInterval(() => { vehicle.speed = 9; }, 30); });
-    await page.waitForFunction(() => document.querySelector('#task-note').hidden, null, { timeout: 30000 });
+    await page.waitForFunction(() => document.querySelector('#task-note').hidden);
     assert.equal(await page.locator('#task-strip').isVisible(), true); await inspect(page, `${name}-fare-steady`);
     await page.evaluate(() => { clearInterval(window.__still); window.__citydriver.vehicle.speed = 0; });
     await page.evaluate(() => { const run = window.__citydriver.taxi; run.fareLeft = 8; run.legElapsed = run.currentStop.limit * .9; });
@@ -150,4 +142,4 @@ try {
   assert.deepEqual(errors, []);
   await writeFile(`${directory}/report${process.env.HUD_VIEWPORT ? '-focused' : ''}.json`, JSON.stringify({ passed: true, errors, layouts: report }, null, 2));
   console.log('HUD checks passed: touch targets, no overlap, the steering side clear, button sizes and swapped sides, the street map, free fare choice, pickup/drop-off, deadlines, depleted boost, large earnings, safe areas, controller HUD, pause and free drive.');
-} finally { await browser.close(); }
+} finally { await browser.close(); await server.close(); }

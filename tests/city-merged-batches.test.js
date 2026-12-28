@@ -1,7 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { CityChunk, CitydriverWorld, blockBatches } from '../src/world/citydriver-world.js';
+import { CityChunk, CitydriverWorld } from '../src/world/citydriver-world.js';
+import { blockBatches, kindOf } from '../src/world/chunk-batches.js';
 
 // Build a block step by step, keeping hold of its batch list, which the block
 // releases once its meshes exist.
@@ -14,6 +15,22 @@ function buildWithBatches(ix, iz, world) {
   }
   return { chunk, batches };
 }
+
+test("a batch's name says how it is drawn in every tier", () => {
+  const ordinary = { structure: false, boxes: false, slab: false, boat: false, crown: -1, window: null, casts: true, castsFar: true, shaded: true, ambientOcclusion: true, small: false, live: false, order: 0 };
+  const is = (name, own = {}) => { const { name: read, key, ...kind } = kindOf(name); assert.equal(read, name); assert.deepEqual(kind, { ...ordinary, ...own }, name); };
+  is('some-new-thing');
+  is('structure-some-new-thing', { structure: true, order: -2 });
+  is('structure-solid', { structure: true, boxes: true, order: -1.75 });
+  is('structure-distant-glass', { structure: true, window: 'glass', casts: false, castsFar: false, order: -1.5 });
+  is('structure-distant-lit', { structure: true, window: 'lit', casts: false, castsFar: false, order: -1.5 });
+  is('surface-solid', { slab: true, casts: false, castsFar: false, order: 1 });
+  is('tree-crowns-2', { crown: 2, castsFar: false });
+  is('boat-paint-yacht', { boat: true, castsFar: false });
+  is('lantern', { small: true });
+  is('residents', { small: true, live: true });
+  is('grass-fringe', { casts: false, castsFar: false, ambientOcclusion: false });
+});
 
 test('merged furniture reproduces every instance exactly as the instancing shader draws it', () => {
   const world = new CitydriverWorld(new THREE.Scene());

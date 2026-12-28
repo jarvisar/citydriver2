@@ -6,7 +6,7 @@ Visit the [GitHub Pages site](https://citydriver.jarvisar.com/) to access the la
 
 This is the sequel to [City Driver](https://github.com/jarvisar/citydriver). The endless grid from the first game is replaced by a generated city. The driving, cars, garage, weather, audio and taxi mode carry over from City Driver.
 
-![Main menu](docs/images/downtown.png)
+![Flying a helicopter over downtown before sunset](docs/images/downtown.png)
 
 ## Features
 
@@ -16,7 +16,7 @@ This is the sequel to [City Driver](https://github.com/jarvisar/citydriver). The
 - Traffic that follows signals, stop signs and give-way signs
 - Traffic that changes lanes on the boulevards and avenues and drives around crashed and stopped cars
 - A bus that comes by now and then and stops at the bus shelters to let people on and off
-- Mario Kart style drifting with a drift boost that charges in three stages
+- Mario Kart style drifting with a turbo that charges in three stages
 - Ramps to jump rows of parked cars, and an unfinished bridge to jump the river
 - Landmarks and shops that passengers can ask to go to, from City Hall and the station to a windmill, a gasholder and an old town gate to drive through
 - Taxi mode with group fares, shift goals, driver ranks and cabs to buy
@@ -42,15 +42,15 @@ The modes all happen in the same city. In a cab you own, passengers wait around 
 
 R puts the car back on the road. New city is in the pause menu, and it has to be pressed twice since the places you've found and your jump stars are only kept for the current city.
 
-Hold Space and steer to drift. The car hops and then slides round the corner until you let go. Steer into the corner to tighten the drift or away from it to widen it, and brake to tighten it more. Keep drifting and the sparks at the back wheels turn blue, then orange, then pink. Let go to get a speed boost, bigger for each color. Steering hard into the drift charges it faster. Crashing or slowing right down loses the charge. Below about 18 mph, Space is a handbrake.
+Hold Space and steer to drift. The car hops and then slides round the corner until you let go. Steer into the corner to tighten the drift or away from it to widen it, and brake to tighten it more. Keep drifting and the sparks at the back wheels turn blue, then orange, then pink. Let go for a turbo, a burst of speed that is bigger for each color. Steering hard into the drift charges it faster. Crashing or slowing right down loses the charge. Below about 18 mph (29 km/h), Space is a handbrake.
 
-There are jumps around the city. Loading ramps stand in parking spaces across the city, each behind a line of traffic cones and in front of a row of parked cars to clear, with a long clear curb to land along. Parks have dirt mounds. An unfinished bridge crosses the river in two halves with a 30 m gap between them, and can be jumped from either bank. Most cars clear it at full speed, and every car clears it with Boost. Fall short and you're put back at the start of the run up. In a run that also costs 5 seconds. In the air, steer to turn the nose. Press Space just as you leave a ramp to do a trick, or press and hold Space and steer to spin. Land a trick or a spin and you get a boost like a drift's. Land roughly straight or the car spins out. You can also land on other cars. The ramps and the river jump get up to three stars for distance, and the pause menu lists them with your best for the current city. They're marked on both maps.
+There are jumps around the city. Loading ramps stand in parking spaces across the city, each behind a line of traffic cones and in front of a row of parked cars to clear, with a long clear curb to land along. Parks have dirt mounds. An unfinished bridge crosses the river in two halves with a 100 ft (30 m) gap between them, and can be jumped from either bank. Most cars clear it at full speed, and every car clears it with Boost. Fall short and you're put back at the start of the run up. In a run that also costs 5 seconds. In the air, steer to turn the nose. Press Space just as you leave a ramp to do a trick, or press and hold Space and steer to spin. Land a trick or a spin and you get a turbo like a drift's. Land roughly straight or the car spins out. You can also land on other cars. The ramps and the river jump get up to three stars for distance, and the pause menu lists them with your best for the current city. They're marked on both maps.
 
-In free drive, press E to get out of the car and walk around. Press E near your car, a car in traffic or a car parked along the street to get in. A marker shows which car. If it's a few meters away you walk over to it on your own, and a car in traffic stops to wait for you. Moving the stick or pressing a movement key cancels it. A car taken from traffic drives off on its own when you get out. A parked car stays where you leave it and goes back to its space once you are far away. Your own car stays where you left it and is marked on both maps. Each fire station has an engine parked out front and each hospital an ambulance, which can be taken the same way. In either, hold Boost to sound the siren, and traffic ahead pulls over to let you by. Picking a car in the garage puts you in it. If the car is still going fast, press E a second time to jump out while it slows down.
+In free drive, press E to get out of the car and walk around. Press E near your car, a car in traffic or a car parked along the street to get in. A marker shows which car. If it's a short walk away you walk over to it on your own, and a car in traffic stops to wait for you. Moving the stick or pressing a movement key cancels it. A car taken from traffic drives off on its own when you get out. A parked car stays where you leave it and goes back to its space once you are far away. Your own car stays where you left it and is marked on both maps. Each fire station has an engine parked out front and each hospital an ambulance, which can be taken the same way. In either, hold Boost to sound the siren, and traffic ahead pulls over to let you by. Picking a car in the garage puts you in it. If the car is still going fast, press E a second time to jump out while it slows down.
 
 The helicopter and the plane land by themselves when you press E, and you get out once they're down. Any flying control takes over again. Press E a second time while you're still up high to jump out, and the empty helicopter or plane lands on its own nearby. If you get out on a roof you can walk around up there and step off the edge.
 
-The plane needs a run up. Hold W and it takes off at about 25 m/s, or sooner if you hold Space. Once it's up it cruises by itself and holds its height. W and S speed it up and slow it down, A and D bank it into a turn, and Space and Shift pull up and dive. Near the ground it levels out on its own, so holding Shift sets it down on a street, a park or a big flat roof. Neither aircraft can land on the water, but both can fly low along the river and under the bridges. Double-tap A or D in the plane to barrel roll, and Space to loop the loop. Landmarks you fly close to count as found, the same as on foot.
+The plane needs a run up. Hold W and it takes off at about 55 mph (90 km/h), or sooner if you hold Space. Once it's up it cruises by itself and holds its height. W and S speed it up and slow it down, A and D bank it into a turn, and Space and Shift pull up and dive. Near the ground it levels out on its own, so holding Shift sets it down on a street, a park or a big flat roof. Neither aircraft can land on the water, but both can fly low along the river and under the bridges. Double-tap A or D in the plane to barrel roll, and Space to loop the loop. Landmarks you fly close to count as found, the same as on foot.
 
 Tap Space to hop, and press it again in the air to flip. Once you have the jetpack from the garage, hold Space to fly with it, and let go to drop. Hold Shift to fly faster. Up high, tap Space to open your parachute and tap it again to put it away. Steer the parachute with the movement keys. On foot, landmarks count as found from anywhere near them, including inside parks and squares. Pigeons gather around some of the benches and scatter if you run at them or drive past fast. The parks have beach balls on the lawns and the sports clubs have a basketball on each court. Walk into one to dribble it, or hit it with a car to send it flying.
 
@@ -86,6 +86,7 @@ The controller layout is the one most driving games use (Need for Speed Heat, Bu
 | Sprint (on foot) | Shift | RT / R2 or RB / R1 |
 | Jump / jetpack (hold) / parachute (tap up high) (on foot) | Space | A / Cross or LB / L1 |
 | Fullscreen | F, or Fullscreen in the pause menu | Fullscreen in the pause menu |
+| Soft shading | O, or Graphics in the pause menu | Graphics in the pause menu |
 | Sound | Settings in the pause menu | Settings in the pause menu |
 | City map | M, or City map on the street map | View / Share |
 | Street map (show / hide) | N, its arrow button, or Settings in the pause menu | Settings in the pause menu |
@@ -116,7 +117,9 @@ Camera, under Settings in the pause menu, has these settings. Driving and walkin
 
 On tablets, the camera buttons under the pause button zoom and recenter the view. Phones leave them out to keep the screen clear. On phones the Reset button appears after the car has been stopped for three seconds, in free drive or a run. Reset car is in the pause menu too. F3 toggles the FPS counter.
 
-Controls in the pause menu lists the controls for the keyboard, controller or touch screen in use. If holding Drift gets tiring, turn on Tap to drift there. Then one tap starts holding the button and the next one lets go. Controllers, VR controllers and Android phones vibrate for drift sparks, boosts, crashes and hard landings. Vibration, in the same place, turns it off.
+Speeds and distances are in miles and feet. Units, under Settings in the pause menu, changes them to kilometers and meters.
+
+Controls in the pause menu lists the controls for the keyboard, controller or touch screen in use. If holding Drift gets tiring, turn on Tap to drift there. Then one tap starts holding the button and the next one lets go. Controllers, VR controllers and Android phones vibrate for drift sparks, turbos, crashes and hard landings. Vibration, in the same place, turns it off.
 
 ### VR
 
@@ -173,16 +176,18 @@ Run `npm run build` for a production build. See [ELECTRON.md](ELECTRON.md) for t
 
 ```sh
 npm test
-npm run test:smoke
+npm run test:browser
 ```
 
 `npm test` runs the unit tests for the city generator, navigation, handling, audio, garage, taxi and demolition rules. It builds the city for seed 4817. Set `TEST_WORLD_SEED` to test a different city.
 
-`npm run test:smoke` drives through the city in a headless browser and reports any console errors. Start the dev server first. Set `CHROME_PATH` to use a different Chrome.
+`npm run test:browser` runs the browser checks in turn: loading, menus, the HUD, cameras, touch controls, rendering, VR, and offline play. Pass names to run only some of them, for example `npm run test:browser -- hud fleet`. Each also has its own command in `package.json`. They start their own dev server and use Playwright's headless Chromium, which `npx playwright install chromium` downloads. Set `TEST_URL` to use a server that is already running, or `CHROME_PATH` to use another browser.
+
+The `review:` commands in `package.json` take screenshots for checking the game by eye, and save them in `.artifacts/`.
 
 To draw a city as an SVG map, run `npm run city:svg -- 4817 city.svg`.
 
-To try VR without a headset, add `?xr` to the dev server's URL. This emulates a Meta Quest 3 in the browser. `node scripts/vr-review.mjs` enters VR this way, steps through every headset menu and saves screenshots to `.artifacts/vr-review`.
+To try VR without a headset, add `?xr` to the dev server's URL. This emulates a Meta Quest 3 in the browser. `npm run review:vr` enters VR this way, steps through every headset menu and saves screenshots to `.artifacts/vr-review`.
 
 ## Deployment
 
@@ -206,13 +211,13 @@ Pushes to `main` are tested and deployed to GitHub Pages at `citydriver.jarvisar
 
 ## Screenshots
 
-| Blocks from above | Street |
+| Taxi shift | River |
 | --- | --- |
-| ![Blocks of terraces around their yards, seen from above](docs/images/courtyards.png) | ![Driving down a street lined with parked cars](docs/images/street.png) |
+| ![A taxi with a passenger aboard, following the blue arrows on the road](public/screenshots/desktop.jpg) | ![Driving along the river toward a bridge before sunset](docs/images/street.png) |
 
-| Park | Boulevard |
+| Park | Rain at night |
 | --- | --- |
-| ![A park with walks leading to a bandstand, seen from above](docs/images/park.png) | ![Driving down a boulevard with trees in the median](docs/images/boulevard.png) |
+| ![A helicopter over a park with a pond](docs/images/park.png) | ![A wet street at night, with lit lamps and shop windows](docs/images/night.png) |
 
 ## License
 

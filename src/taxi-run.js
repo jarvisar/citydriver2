@@ -148,11 +148,12 @@ export function partySize(seed) {
   const roll = randomAt(seed, 20010);
   return roll < .5 ? 1 : roll < .73 ? 2 : roll < .91 ? 3 : 4;
 }
-// Special riders. Some single riders are in a hurry (shorter clock, double
-// pay for arriving early), thrill seekers (double stunt tips) or nervous
-// (half the fare again for no crashes).
+// Special riders. Some single riders are in a hurry (a shorter clock, and
+// the fare paid twice for a Speedy arrival, in place of the bonus for the time
+// left), thrill seekers (double stunt tips) or nervous (half the fare again
+// for no crashes).
 export const MOODS = {
-  hurry: { label: 'In a hurry', rule: 'Double pay if early', clock: .7, early: 1 },
+  hurry: { label: 'In a hurry', rule: 'Double pay if Speedy', clock: .7, speedy: 1 },
   thrill: { label: 'Thrill seeker', rule: 'Stunts tip double', tips: 2 },
   nervous: { label: 'Nervous', rule: '+50% for no crashes', smooth: .5 },
 };
@@ -289,29 +290,36 @@ function nearbyCustomerStops(player, range = CUSTOMER_RANGE) {
   return stops.sort((a, b) => distance(a, player) - distance(b, player) || a.id.localeCompare(b.id));
 }
 
-// A pickup's offer depends only on where it waits and its seed (see
-// makeCustomers), so each is worked out once and kept for when the cab comes
-// back that way. Offers were most of a refresh's cost, with a route traced
-// for every rider's stop. The last thousand are kept, and each caller gets
-// its own copy of the legs.
+// A pickup's offer depends only on where it waits, its seed and which of its
+// riders is up (`turn`: see TaxiRun.turnFor), so each is worked out once and
+// kept for when the cab comes back that way. Offers were most of a refresh's
+// cost, with a route traced for every rider's stop. The last thousand are
+// kept, and each caller gets its own copy of the legs.
 const OFFERS_KEPT = 1024;
 const offers = new Map();
-function offerFor(stop) {
-  const { party, mood } = partyFor(stop);
+// How many of a corner's riders are asked before one going somewhere the cab
+// has just been is let wait there after all
+const TURNS = 6;
+let traced = 0;
+function offerFor(stop, turn) {
+  const { party, mood } = partyFor(stop, turn);
   const stops = party.stops.map(leg => ({ ...leg, destination: { ...leg.destination } }));
   return { party: { ...party, stops, destination: stops[0].destination }, mood };
 }
-function partyFor(stop) {
-  let offer = offers.get(stop.id);
-  if (offer) offers.delete(stop.id);
+function partyFor(stop, turn = 0) {
+  const key = `${stop.id}:${turn}`;
+  let offer = offers.get(key);
+  if (offer) offers.delete(key);
   else {
-    const wanted = partySize(stop.fareSeed), maxLength = FIRST_LEG_MAX[wanted];
+    traced++;
+    const seed = turn ? Math.floor(randomAt(stop.fareSeed, turn + 20410) * 0xffffffff) : stop.fareSeed;
+    const wanted = partySize(seed), maxLength = FIRST_LEG_MAX[wanted];
     const destinations = nearbyPlaces(stop.s, stop.u, 6).map(place => ({ ...placeStop(place), id: place.id }));
     // Rank cheaply before tracing any streets. Usually only one or two
     // routes need sampling, even when many new blocks enter the window.
     const choices = destinations.filter(destination => distance(stop, destination) <= 1100)
-      .map((destination, j) => ({ destination, variety: randomAt(stop.fareSeed, j + 19710),
-        rank: randomAt(stop.fareSeed, PASSENGER_TYPES.indexOf(destination.type) + 19810) }))
+      .map((destination, j) => ({ destination, variety: randomAt(seed, j + 19710),
+        rank: randomAt(seed, PASSENGER_TYPES.indexOf(destination.type) + 19810) }))
       .sort((a, b) => a.rank - b.rank || a.variety - b.variety);
     // A party prefers a shorter first ride but settles for any ordinary fare.
     let route, fallback;
@@ -336,12 +344,12 @@ function partyFor(stop) {
     }
     const destination = route?.destination ?? placeStop({ s: CITY.downtown.s, u: CITY.downtown.u, name: 'Downtown', type: 'plaza', district: 'Downtown' });
     const length = route?.length ?? routeDistance(taxiRoute(stop, destination));
-    const party = partyOffer(stop, destination, length, wanted), mood = riderMood(stop.fareSeed, party.passengers);
+    const party = partyOffer(stop, destination, length, wanted), mood = riderMood(seed, party.passengers);
     if (MOODS[mood]?.clock) party.stops[0].limit = Math.ceil(party.stops[0].limit * MOODS[mood].clock);
     offer = { party, mood };
     if (offers.size >= OFFERS_KEPT) offers.delete(offers.keys().next().value);
   }
-  offers.set(stop.id, offer);
+  offers.set(key, offer);
   return offer;
 }
 // The offers the next refresh will want are worked out while driving, one
@@ -355,6 +363,10 @@ export class TaxiRun {
     this.fleet = new TaxiFleet(storage); this.career = new TaxiCareer(storage); this.goals = []; this.summary = null;
     this.storage = storage; this.status = 'idle'; this.events = []; this.revision = 0; this.ranked = 0;
     this.best = this.storedBest();
+    // Whose turn it is at each corner that has had a fare taken, where its
+    // last rider went, and the last two places the cab let anyone out. Kept
+    // from shift to shift, so the next one doesn't open with the same fares.
+    this.turns = new Map(); this.sent = new Map(); this.lately = [];
   }
   storedBest() {
     try { const best = Number(this.storage?.getItem('citydriver-taxi-best')); if (Number.isFinite(best) && best > 0) return Math.floor(best); } catch { /* Optional storage. */ }
@@ -412,8 +424,8 @@ export class TaxiRun {
     // career keeps the best of them.
     this.bestStreak = 0; this.bestCombo = 1; this.tipsBanked = 0; this.nearMisses = 0; this.crazyStops = 0; this.drifts = 0; this.jumps = 0;
     this.groups = 0; this.fullCabs = 0; this.longRides = 0; this.pleased = 0; this.goalCash = 0; this.summary = null;
-    // (pay counted toward the rank so far: see bank)
-    this.ranked = 0;
+    // (pay counted toward the rank so far, and the career's earnings before it: see bank and TaxiCareer.record)
+    this.ranked = 0; this.earnedBefore = this.career.earnings;
     this.goals = shiftGoals(this.career.shifts, this.career.rank.index);
     this.lastImpact = player.audioTelemetry?.impactSerial ?? 0; this.lastCrash = player.audioTelemetry?.crashSerial ?? 0;
   }
@@ -427,9 +439,11 @@ export class TaxiRun {
       .map(stop => waiting.get(stop.id) ?? stop);
     this.customers = stops.map(stop => {
       if (stop.destination) return stop;
-      // Derive the entire offer from this pickup, not the driver's approach
-      // or trip history, so unloading and revisiting recreates the same fare.
-      const { party, mood } = offerFor(stop);
+      // Derive the entire offer from this pickup, not the driver's approach,
+      // so unloading and revisiting recreates the same fare.
+      const turn = this.turnFor(stop);
+      if (turn) this.turns.set(stop.id, turn);
+      const { party, mood } = offerFor(stop, turn);
       return { ...stop, name: PASSENGERS[party.destination.type] ?? 'Passenger', ...party, mood };
     });
     this.customerCenter = { s: player.s, u: player.u };
@@ -438,6 +452,18 @@ export class TaxiRun {
     // The next refresh comes B / 2 on, checked once a second
     this.lookAround(this.customerCenter, CUSTOMER_RANGE + B);
   }
+  // Which of a corner's riders waits there: the one it had, or once that one
+  // has been taken the next. Never one going where its last rider went, or to
+  // one of the last two places: taking the nearest ring each time, a driver
+  // went back and forth between two places for the rest of the shift.
+  turnFor(stop, lately = this.lately) {
+    const sent = this.sent.get(stop.id);
+    let turn = this.turns.get(stop.id) ?? 0;
+    for (let i = 0; i < TURNS && partyFor(stop, turn).party.stops.some(({ destination: { id } }) => lately.includes(id) || sent?.includes(id)); i++) turn++;
+    return turn;
+  }
+  // Someone let out at a place
+  dropped(place) { this.lately = [...this.lately, place.id].slice(-2); }
   // Offers to work out ahead of need (see LOOK_AHEAD): the pickup sites
   // within `range` of `centre`, nearest first. Only the offer cache changes.
   lookAround(centre, range) { this.ahead = { centre, range, stops: null }; }
@@ -448,8 +474,9 @@ export class TaxiRun {
     const near = this.titleStops;
     if (!near || Math.hypot(player.s - near.s, player.u - near.u) > B / 2) { this.titleStops = { s: player.s, u: player.u, stops: nearbyCustomerStops(player) }; return; }
     while (near.stops.length) {
-      const stop = near.stops.shift();
-      if (!offers.has(stop.id)) { partyFor(stop); return; }
+      const before = traced;
+      this.turnFor(near.stops.shift());
+      if (traced > before) return;
     }
   }
   lookAhead() {
@@ -458,12 +485,22 @@ export class TaxiRun {
     if (!ahead || this.overtime || this.elapsed < this.nextLookAhead) return;
     this.nextLookAhead = this.elapsed + LOOK_AHEAD;
     // Finding the sites is a step of its own
-    if (!ahead.stops) { ahead.stops = nearbyCustomerStops(ahead.centre, ahead.range); return; }
-    while (ahead.stops.length) {
-      const stop = ahead.stops.shift();
-      if (!offers.has(stop.id)) { partyFor(stop); break; }
+    if (!ahead.stops) {
+      ahead.stops = nearbyCustomerStops(ahead.centre, ahead.range);
+      // (as the last two places will be once everyone aboard is out)
+      ahead.lately = [...this.lately, ...this.fare?.stops.slice(this.stopIndex).map(leg => leg.destination.id) ?? []].slice(-2);
+      return;
     }
+    const before = traced;
+    while (ahead.stops.length && traced === before) this.turnFor(ahead.stops.shift(), ahead.lately);
     if (!ahead.stops.length) this.ahead = null;
+  }
+  // The car put back on the road costs time: off the clock, or on the last
+  // ride, when that has run out, off the riders' own. Returns the seconds.
+  penalize(seconds) {
+    if (this.overtime) { this.fareLeft = Math.max(0, this.fareLeft - seconds); this.legElapsed += seconds; }
+    else this.timeLeft = Math.max(0, this.timeLeft - seconds);
+    return seconds;
   }
   controls(dt, input) {
     const gas = input.forward > 0 || input.touchDrive?.amount > .1;
@@ -475,10 +512,12 @@ export class TaxiRun {
   // cab is the moment to drive wild.
   get tipMultiplier() { return this.combo * Math.max(1, this.onboard); }
   // Remembers how the cab came into the ring it is stopping in, so a drift or
-  // handbrake stop can be told from a gentle one.
+  // handbrake stop can be told from a gentle one. The handbrake is the drift
+  // button's alone: the touch stick let go brakes as hard (`stop`), and that
+  // is how every stop is made on a phone.
   trackRing(stop, player) {
     if (stop !== this.ring?.stop) this.ring = stop ? { stop, speed: Math.abs(player.speed), slid: false } : null;
-    if (this.ring && (player.drifting || player.audioTelemetry?.handbrake > 0)) this.ring.slid = true;
+    if (this.ring && (player.drifting || player.handbraking)) this.ring.slid = true;
   }
   get crazyStop() { return Boolean(this.ring?.slid && this.ring.speed >= CRAZY_STOP_SPEED); }
   onTheWay(player) {
@@ -541,7 +580,9 @@ export class TaxiRun {
   // Pay goes into the balance and toward the rank at once, so it counts even
   // if the shift is left for another mode or the page is closed
   bank(amount) {
-    this.fleet.credit(amount); this.career.earn(amount); this.ranked += amount;
+    this.fleet.credit(amount); this.ranked += amount;
+    const promotion = this.career.earn(amount);
+    if (promotion) this.events.push({ kind: 'promotion', text: promotion.text });
   }
   finish() {
     this.status = 'over'; this.boostActive = false; this.boarding = null; this.hold = 0; this.onboard = 0; this.revision++;
@@ -561,6 +602,7 @@ export class TaxiRun {
     this.stopIndex = 0; this.onboard = passenger.passengers;
     this.customers = this.customers.filter(customer => customer !== passenger);
     this.servedCustomers.set(passenger.id, this.elapsed + 60);
+    this.turns.set(passenger.id, (this.turns.get(passenger.id) ?? 0) + 1); this.sent.set(passenger.id, passenger.stops.map(leg => leg.destination.id));
     this.hold = 0; this.tips = 0; this.combo = 1; this.passed = new WeakMap(); this.revision++;
     // Look round the last stop. The cab can stop anywhere along its stretch.
     const last = passenger.stops.at(-1).destination, stretch = last.stretch ?? [last];
@@ -667,9 +709,11 @@ export class TaxiRun {
       // Crazy Taxi's three kinds of money: the base fare for the distance, a
       // time bonus fare for the clock left, and tips. A group's fare is held
       // until the last rider is out, then paid in full, as in Crazy Taxi 2.
-      // The time bonus fare, and a nervous rider's smooth-ride bonus
+      // The time bonus fare (or a hurried rider's fare again), and a nervous rider's smooth-ride bonus
       const mood = MOODS[this.fare.mood], smooth = mood?.smooth && !this.shaken ? Math.round(stop.fare * mood.smooth) : 0;
-      this.held += stop.fare + Math.round(stop.fare * (mood?.early ?? .5) * remaining) + smooth;
+      const double = mood?.speedy && rating.id === 'speedy' ? Math.round(stop.fare * mood.speedy) : 0;
+      this.held += stop.fare + (double || Math.round(stop.fare * .5 * remaining)) + smooth;
+      this.dropped(stop.destination);
       const bonus = last ? this.fare.groupBonus : 0, paid = last ? this.held + this.tips + bonus : 0;
       // The whole route's time is paid when the fare ends, with the Speedy
       // streak on top; riders stepping out earlier add a small rating bonus.
@@ -689,10 +733,10 @@ export class TaxiRun {
       }
       const lead = !group ? '' : last ? 'Group complete · ' : `Stop ${this.stopIndex + 1} of ${this.fare.passengers} · `;
       const verdict = rating.id === 'speedy' ? `${rating.label}!` : rating.label;
-      const text = [`${lead}${verdict}`, streak && `Streak ${this.streak}`, stunt && `Crazy stop +$${stunt}`, smooth && `Smooth ride +$${smooth}`, paid && `+$${paid}`, seconds && `+${seconds}s`];
-      const brief = smooth ? `Smooth ride +$${smooth}` : '';
+      const text = [`${lead}${verdict}`, streak && `Streak ${this.streak}`, stunt && `Crazy stop +$${stunt}`, smooth && `Smooth ride +$${smooth}`, double && `Double pay +$${double}`, paid && `+$${paid}`, seconds && `+${seconds}s`];
+      const brief = smooth ? `Smooth ride +$${smooth}` : double ? `Double pay +$${double}` : '';
       this.events.push({ kind: last ? 'paid' : 'dropoff', text: text.filter(Boolean).join(' · '), brief, paid, bonus, seconds, streak, streakOf: streak ? this.streak : 0, stunt,
-        rating: rating.id, passengers: stop.passengers, destination: stop.destination, groupComplete: last && group });
+        rating: rating.id, passengers: stop.passengers, destination: stop.destination });
       if (group) this.boost = Math.min(1, this.boost + .25);
       if (!last) {
         // The group shares one clock, as in Crazy Taxi 2. Each rider adds
@@ -709,6 +753,8 @@ export class TaxiRun {
       if (this.overtime) { this.checkGoals(); this.finish(); return; }
       this.stopIndex = 0; this.held = 0; this.lastDropOff = { s: player.s, u: player.u };
       this.status = 'pickup'; this.fare = null; this.tips = 0; this.combo = 1; this.hold = 0;
+      // (a rider already waiting to go where the cab has just been is dealt again too)
+      this.customers = this.customers.filter(customer => !customer.stops.some(leg => this.lately.includes(leg.destination.id)));
       this.revision++; this.makeCustomers(player); this.checkGoals();
       // Overlapping pickups wait until the driver leaves the ring.
       this.blockedPickup = this.customerAt(player);

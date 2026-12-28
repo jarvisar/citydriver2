@@ -86,6 +86,18 @@ export class PlayerFog extends THREE.Fog {
     }
   }
 
+  // Gives a shader's haze uniforms (see hazeUniforms) this fog's own objects,
+  // which follow it from then on. True if they were not its already.
+  bind(uniforms) {
+    if (uniforms.hazeRange.value === this.range) return false;
+    uniforms.hazeOrigin.value = this.origin; uniforms.hazeRange.value = this.range; uniforms.hazeHeight.value = this.height; uniforms.hazeMist.value = this.mist;
+    if (uniforms.hazeSun) {
+      const { horizon, away, zenith, glow } = this.shown;
+      uniforms.hazeHorizon.value = horizon; uniforms.hazeAway.value = away; uniforms.hazeZenith.value = zenith; uniforms.hazeGlow.value = glow; uniforms.hazeSun.value = this.sun;
+    }
+    return true;
+  }
+
   intersectsSphere(sphere) {
     return sphere.center.distanceToSquared(this.origin) < (this.reach + sphere.radius) ** 2;
   }
@@ -118,6 +130,13 @@ export const HAZE_AMOUNT = /* glsl */`
     return max(1.0 - exp(-depth), smoothstep(range.z, range.w, distance));
   }
 `;
+
+// What a shader reads the haze from (see HAZE_AMOUNT), and with `sky` its
+// colors (see HAZE_SKY): no haze until a PlayerFog is bound to them
+export const hazeUniforms = (sky = false) => ({
+  hazeOrigin: { value: new THREE.Vector3() }, hazeRange: { value: new THREE.Vector4(1e9, 0, 1e9, 2e9) }, hazeHeight: { value: new THREE.Vector2(0, 1) }, hazeMist: { value: new THREE.Vector3(0, 1, 0) },
+  ...(sky ? { hazeHorizon: { value: new THREE.Vector3(.7, .75, .8) }, hazeAway: { value: new THREE.Vector3(.7, .75, .8) }, hazeZenith: { value: new THREE.Vector3(.7, .75, .8) }, hazeGlow: { value: new THREE.Vector3() }, hazeSun: { value: new THREE.Vector3(0, 1, 0) } } : {}),
+});
 
 const centre = new THREE.Vector3(), XR_STEP = 50;
 export function fitFogDistance(camera, fog, trackedHead = null) {

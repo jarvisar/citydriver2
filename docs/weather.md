@@ -45,9 +45,25 @@ Weather and Day length are saved, and so is Time of day while Day length is Stop
 
 Puddles, patchy snow, cloud shadows, and reflections of buildings require High or Balanced graphics, or High on a phone or tablet. After changing the graphics level, reload the page to add or remove them. A headset's own browser never shows them.
 
+### Effects
+
+Effects, in the Graphics settings on the Settings page, controls two things:
+
+- **Reflections.** Wet streets mirror the cars, trees, buildings, and signs around them, and the river and the sea mirror the city and its boats. Puddles are sharp, and a film of water is drawn out and soft.
+- **Light in the air.** In rain, snow, and mist, street lamps stand over cones of light and headlights throw beams. In a morning mist the sun shines between the buildings, and low banks of mist drift along the streets.
+
+| Setting | Result |
+| --- | --- |
+| Off | Neither |
+| Light | Both, at a quarter of the detail |
+| Full | Both |
+| Auto | Full with a dedicated graphics card and soft shading, Light on other computers at High, Off on phones and tablets |
+
+Reflections show only what is on the screen. The rest of the street mirrors the sky and a plain housefront, as it does with Effects off. They also require the detailed ground described above. Overhead views and headsets have no effects.
+
 In a headset, the pause menu has Time of day, which steps through eight hours, and Weather.
 
-With reduced motion turned on, lightning does not flash, street lamps come on without a flicker, and stars do not twinkle.
+With reduced motion turned on, lightning does not flash, street lamps come on without a flicker, stars do not twinkle, and mist does not drift.
 
 ## Code
 
@@ -59,4 +75,5 @@ With reduced motion turned on, lightning does not flash, street lamps come on wi
 | `src/sky-clouds.js` | The sky, clouds, stars, moon, rainbow, and lightning |
 | `src/player-fog.js` | Haze and ground mist |
 | `src/surface/` | Snow, wet ground, reflections, cloud shadows, and lamp light on the city's materials |
+| `src/effects/` | Reflections of the city, and light in rain, snow, and mist |
 | `src/night-lighting.js` | Street lamps, shop windows, car lights, and their reflections |

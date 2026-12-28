@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { CITY } from './city.js';
 import { ROAD_LEVEL, PAVEMENT_LEVEL, WATER_LEVEL } from './city-route.js';
+import { COLOURS, PARAPET_TOP } from './city-streets.js';
 import { cityTrees } from './city-assets.js';
-import { roomColour } from './city-glass.js';
+import { DAY_WINDOW, roomColour } from './city-glass.js';
+import { blockBatches } from './chunk-batches.js';
 
 // The far city: everything past the ring of skyline blocks, out to the view
 // distance. A tile of 3 x 3 cells, the static streets' tiles (STATIC_TILE in
@@ -21,15 +23,21 @@ const SPAN = 3;
 export const farTile = (ix, iz) => [Math.floor(ix / SPAN), Math.floor((-iz - 1) / SPAN)];
 const tileKey = (tx, tz) => `${tx},${tz}`;
 // What is kept of a triangle: nothing facing down, and no strip under THIN
-// across (a cornice, a parapet, a sill, a curb, paint) unless it is a wall at
-// least TALL high (a curved front's chords), or on the ground a level sliver
-// of SPREAD or more (the long thin triangles a pavement is cut into). A tile
-// is drawn from one side, as the blocks it stands for are: drawn from both,
-// the backs of its buildings were a third of what it cost a card that shades
-// slowly, to close slits a pixel wide where a band under a roof is left out.
-const THIN = .7, TALL = 2.5, SPREAD = 1, DOWN = -.3, UPRIGHT = .3, LEVEL = .99;
-// A box is kept only this big every way (roof plant and chimneys, not frames and sills)
-const BOX = .6;
+// across (a sill, a curb, paint) unless it is a wall at least TALL high (a
+// curved front's chords), a cornice's band (BAND deep and BROAD m2 or more: a
+// parapet is a little deeper, and in its wall's own color), a sloping face of
+// SLOPE m2 or more (a spire's facets, or a roof's strips round a bend: left
+// out here and there, they were holes), or on the ground a level sliver of
+// SPREAD or more (the long thin triangles a pavement is cut into). A tile is
+// drawn from one side, as the blocks it stands for are: drawn from both, the
+// backs of its buildings were a third of what it cost a card that shades slowly.
+const THIN = .7, TALL = 2.5, SPREAD = 1, BAND = [.38, .56], BROAD = 2, SLOPE = .5, HAIR = .15, STEEP = .1, DOWN = -.3, UPRIGHT = .3, LEVEL = .99;
+// A box is kept only this big every way (roof plant and chimneys, not frames
+// and sills), or as a slab this wide both ways (a station's canopy)
+const BOX = .6, SLAB = 3;
+// The stones along a curb are 30 cm wide and all slivers, and the asphalt or
+// the land under them does as well from here
+const KERB = new THREE.Color(COLOURS.kerbstone).toArray().map(c => Math.round(c * 65535));
 // The asphalt lies at ROAD_LEVEL and its paint up to this far over it
 const ROAD = Math.fround(ROAD_LEVEL), PAINT = ROAD_LEVEL + .05;
 // Of a moored boat, only the faces this big (twice their area, m²) that reach this far over the water
@@ -41,13 +49,14 @@ const BOAT_FACE = .5, BOAT_ABOVE = WATER_LEVEL + .2;
 const STRAIGHT = .15, MOST = 3 * 64;
 // A window pane is drawn up to this far in front of its wall (m)
 const PANE_OUT = .45;
-// A lit window by day is its own color times this (see dayWindow in citydriver-world.js)
-const DAY_WINDOW = new THREE.Color().setRGB(.023, .032, .057);
 // Tiles revealed a frame at most. A tile's buffers go to the graphics card
 // the first time the renderer comes to it, so a tile just revealed is left
 // unculled for one render (see cull): one tile's megabyte a frame, and not
 // every tile ahead at once when the lens first turns to them.
 const REVEAL = 1;
+// A tile just revealed comes up out of the ground over this long (ms): at
+// once, its 480 m of houses and trees were a jolt on the horizon
+const RISE = 700;
 // Up to this many corners out of view between two cells in view are drawn
 // with them: that costs less than another draw
 const BRIDGE = 9000;
@@ -68,12 +77,12 @@ for (let i = 0; i <= 16384; i++) {
 }
 const srgb = c => ENCODE[c >= 1 ? 16384 : c > 0 ? Math.round(c * 16384) : 0];
 
-// A crown's model, once: how high it reaches and how wide, and its mean color
+// A crown's model, once: from how low to how high it reaches and how wide, and its mean color
 // (its offshoots are paler than the main lobe)
 const crowns = cityTrees.map(({ leaves }) => {
   const p = leaves.attributes.position, c = leaves.attributes.color, index = leaves.index;
-  let top = -Infinity, radius = 0, weight = 0, r = 0, g = 0, b = 0, middle = 0;
-  for (let i = 0; i < p.count; i++) { top = Math.max(top, p.getY(i)); radius = Math.max(radius, Math.hypot(p.getX(i), p.getZ(i))); middle += p.getY(i); }
+  let top = -Infinity, bottom = Infinity, radius = 0, weight = 0, r = 0, g = 0, b = 0, middle = 0;
+  for (let i = 0; i < p.count; i++) { top = Math.max(top, p.getY(i)); bottom = Math.min(bottom, p.getY(i)); radius = Math.max(radius, Math.hypot(p.getX(i), p.getZ(i))); middle += p.getY(i); }
   const corner = new THREE.Vector3(), u = new THREE.Vector3(), w = new THREE.Vector3();
   const count = index ? index.count : p.count;
   for (let i = 0; i < count; i += 3) {
@@ -83,7 +92,7 @@ const crowns = cityTrees.map(({ leaves }) => {
     weight += area;
     if (c) { r += c.getX(a) * area; g += c.getY(a) * area; b += c.getZ(a) * area; } else { r += area; g += area; b += area; }
   }
-  return { top, radius, middle: middle / p.count, first: c ? [c.getX(0), c.getY(0), c.getZ(0)] : [1, 1, 1], colour: [r / weight, g / weight, b / weight] };
+  return { top, bottom, radius, middle: middle / p.count, first: c ? [c.getX(0), c.getY(0), c.getZ(0)] : [1, 1, 1], colour: [r / weight, g / weight, b / weight] };
 });
 
 // One material for every tile: the solid meshes' look (flat shaded, lit),
@@ -239,6 +248,8 @@ class Strip {
   }
 }
 
+// A far tree's trunk: its feet round it, how far out for its height, and its bark
+const FEET = [0, 1, .866, -.5, -.866, -.5], TRUNK = .055, BARK = new THREE.Color('#625548');
 const element = new THREE.Matrix4(), instance = new THREE.Matrix4(), tint = new THREE.Color();
 // The corners of a triangle, and its normal, area and how thin it is
 const corner = new Float64Array(9);
@@ -259,16 +270,19 @@ function longest() {
 // Whether the triangle measured is kept by the thin rule
 function stout(ground = false) {
   if (!twiceArea || normalY < DOWN) return false;
-  const p = corner;
-  if (twiceArea >= THIN * longest()) return true;
+  const p = corner, long = longest();
+  if (twiceArea >= THIN * long) return true;
+  if (normalY > STEEP && normalY < LEVEL && twiceArea >= 2 * SLOPE && twiceArea >= HAIR * long) return true;
   if (ground && normalY > LEVEL) return twiceArea >= 2 * SPREAD;
+  if (!ground && Math.abs(normalY) < UPRIGHT && twiceArea >= 2 * BROAD && twiceArea > BAND[0] * long && twiceArea < BAND[1] * long) return true;
   return Math.abs(normalY) < UPRIGHT && Math.max(p[1], p[4], p[7]) - Math.min(p[1], p[4], p[7]) >= TALL;
 }
 
-// A box's least size, from its matrix's columns
-const boxSize = e => Math.min(Math.hypot(e[0], e[1], e[2]), Math.hypot(e[4], e[5], e[6]), Math.hypot(e[8], e[9], e[10]));
-const batchKind = key => key.startsWith('structure-') ? key.slice('structure-'.length) : key;
-const crownIndex = kind => kind.startsWith('tree-crowns-') ? Number(kind.slice('tree-crowns-'.length)) : -1;
+// Whether a box is too small to keep, by its matrix's columns
+const slight = e => {
+  const a = Math.hypot(e[0], e[1], e[2]), b = Math.hypot(e[4], e[5], e[6]), c = Math.hypot(e[8], e[9], e[10]), least = Math.min(a, b, c);
+  return least < BOX && a + b + c - least - Math.max(a, b, c) < SLAB;
+};
 
 export class FarCity {
   constructor(world, scene) {
@@ -276,7 +290,8 @@ export class FarCity {
     this.group = new THREE.Group(); this.group.name = 'citydriver-far-city'; this.group.matrixAutoUpdate = false;
     scene.add(this.group);
     this.material = farMaterial(world.materials.road);
-    this.writer = null; this.job = null; this.ready = []; this.statics = null;
+    // (`rising`: the tiles still coming up. While there are any, or lights easing in, the picture is not finished)
+    this.writer = null; this.job = null; this.ready = []; this.rising = []; this.statics = null;
     this.cell = null; this.near = -1; this.stale = true; this.revision = 0;
     // Every tile with a cell of the city in it, its cells in rows
     this.tiles = new Map();
@@ -300,6 +315,9 @@ export class FarCity {
   // Whether a cell's tile is built: its skyline chunk is no longer needed to make it
   has(ix, iz) { return Boolean(this.tiles.get(tileKey(...farTile(ix, iz)))?.built); }
 
+  // Every tile built and in the scene
+  get finished() { for (const tile of this.tiles.values()) if (!tile.shown) return false; return true; }
+
   // The cell the player is in, and how many cells out from it (a square) are
   // drawn as detailed or skyline chunks; `deadline` is when this frame's
   // building budget ends (performance.now()). Nothing is built without one.
@@ -318,6 +336,8 @@ export class FarCity {
     if (this.world.centerCell) this.world.buildDistant();
     while (this.build(Infinity)) ;
     while (this.ready.length) this.reveal(this.ready.shift());
+    for (const tile of this.rising) tile.since = -Infinity;
+    this.world.lights?.settle();
     if (this.cell) this.refresh();
   }
   // Builds in steps until the deadline; false once there is nothing left to build
@@ -356,6 +376,20 @@ export class FarCity {
     mesh.visible = false; mesh.frustumCulled = false;
     this.group.add(mesh); mesh.updateMatrixWorld();
     tile.shown = true; tile.fresh = 1; this.stale = true;
+    tile.since = performance.now(); this.rising.push(tile);
+    for (const cell of tile.cells) this.world.lights?.show(cell.key);
+  }
+  // Each tile just revealed a little further up (by its own matrix, which is
+  // all an object of a shared material has to itself)
+  lift() {
+    const now = performance.now();
+    let left = 0;
+    for (const tile of this.rising) {
+      const { mesh } = tile, t = Math.min(1, (now - tile.since) / RISE), up = Math.max(.001, 1 - (1 - t) ** 3);
+      mesh.scale.y = up; mesh.position.y = PAVEMENT_LEVEL * (1 - up); mesh.updateMatrix(); mesh.matrixWorld.copy(mesh.matrix);
+      if (t < 1) this.rising[left++] = tile;
+    }
+    this.rising.length = left;
   }
   // Which cells each tile draws, and so which skyline chunks and static tiles show
   refresh() {
@@ -409,6 +443,7 @@ export class FarCity {
   }
   // Before each render: the lens's frustum and the haze (see CitydriverWorld.cull)
   cull(view, fog) {
+    if (this.rising.length) this.lift();
     for (const tile of this.tiles.values()) {
       if (!tile.mesh) continue;
       // (just revealed: in the scene unculled for this render, whatever it draws, and culled as the rest from the next)
@@ -430,7 +465,7 @@ export class FarCity {
     return [mesh];
   }
   dispose() {
-    this.job?.steps.return(); this.job = null; this.ready = [];
+    this.job?.steps.return(); this.job = null; this.ready = []; this.rising = [];
     for (const tile of this.tiles.values()) { tile.geometry?.dispose(); tile.geometry = tile.mesh = null; tile.shown = false; }
     for (const meshes of this.statics?.values() ?? []) for (const mesh of meshes) { mesh.visible = true; mesh.userData.far = false; }
     this.group.removeFromParent(); this.material.dispose(); this.writer = null;
@@ -464,7 +499,7 @@ export class FarCity {
   // fittings on the asphalt: the ground's flat faces under the asphalt
   // (`land`), the asphalt (`roads`), the rest of the ground, or the walls
   *groundSteps(out, geometry, layer) {
-    const p = geometry.attributes.position.array, c = geometry.attributes.color.array, ids = geometry.index.array, roads = layer === 'roads', land = layer === 'land', ground = layer === 'ground';
+    const p = geometry.attributes.position.array, c = geometry.attributes.color.array, ids = geometry.index.array, roads = layer === 'roads', land = layer === 'land', ground = layer === 'ground', truss = layer === 'walls';
     const strip = roads || layer === 'walls' ? new Strip(out) : null;
     for (let t = 0; t < ids.length; t += 3) {
       if (t && t % (GROUND_STEP * 3) === 0) yield;
@@ -473,8 +508,10 @@ export class FarCity {
       const flat = corner[1] === corner[4] && corner[4] === corner[7];
       if (roads) { if (!flat || corner[1] !== ROAD || twiceArea <= STRAIGHT * longest()) continue; }
       else if ((land || ground) && (flat && corner[1] < ROAD) !== land) continue;
-      else if (!stout(true) || (ground && flat && corner[1] < PAINT)) continue;
+      // (a bridge's truss is thin timbers and nothing else)
+      else if (!(stout(true) || (truss && twiceArea && normalY >= DOWN && Math.min(corner[1], corner[4], corner[7]) > PARAPET_TOP)) || (ground && flat && corner[1] < PAINT)) continue;
       const v = ids[t] * 3, r = c[v] / 65535, g = c[v + 1] / 65535, b = c[v + 2] / 65535;
+      if (ground && c[v] === KERB[0] && c[v + 1] === KERB[1] && c[v + 2] === KERB[2]) continue;
       if (strip) strip.add(corner, r, g, b, roads ? 255 : 0);
       else { out.paint(r, g, b); out.tri(corner[0], corner[1], corner[2], corner[3], corner[4], corner[5], corner[6], corner[7], corner[8]); }
     }
@@ -484,30 +521,17 @@ export class FarCity {
   // windows painted on, the bigger boxes and the landmarks' own shapes, then the trees
   *cellSteps(out, chunk, range) {
     if (!chunk) return;
-    const x0 = chunk.east, z0 = -chunk.start, meshes = chunk.group.children;
+    const x0 = chunk.east, z0 = -chunk.start, bodies = chunk.group.children.find(mesh => mesh.userData.bodies);
     const trees = [], panes = new Panes(), slabs = [], solids = [];
-    let bodies = null;
-    // (what each mesh holds, and the trees first: their trunks are left out)
-    for (const mesh of meshes) {
-      const name = mesh.name.slice('citydriver-'.length);
-      if (name === 'bodies') { bodies = mesh; continue; }
-      if (mesh.userData.batches) {
-        const ranges = mesh.userData.ranges ?? {};
-        for (const [key, matrices] of Object.entries(mesh.userData.batches)) {
-          const kind = batchKind(key), crown = crownIndex(kind), at = ranges[key];
-          if (!at) continue;
-          if (crown >= 0) { for (let i = 0; i < matrices.length / 16; i++) trees.push(this.mergedTree(mesh, matrices, i, at, crown, x0, z0)); }
-          else (kind.startsWith('surface-') ? slabs : solids).push({ mesh, key, kind, matrices, at, structure: key.startsWith('structure-') });
-        }
-        continue;
-      }
-      const kind = batchKind(name), crown = crownIndex(kind);
-      if (kind === 'distant-glass' || kind === 'distant-lit') yield* panes.add(mesh, kind === 'distant-lit' ? 0 : mesh.userData.rooms ?? Infinity, x0, z0);
-      else if (crown >= 0) for (let i = 0; i < mesh.count; i++) trees.push(this.instancedTree(mesh, i, crown, x0, z0));
-      else (kind.startsWith('surface-') ? slabs : solids).push({ mesh, kind, structure: name.startsWith('structure-') });
+    // (the trees first: their trunks are left out)
+    for (const batch of blockBatches(chunk.group)) {
+      const { kind, mesh, count, matrices, at } = batch;
+      if (kind.window) yield* panes.add(mesh, kind.window === 'lit' ? 0 : mesh.userData.rooms ?? Infinity, x0, z0);
+      else if (kind.crown >= 0) for (let i = 0; i < count; i++) trees.push(matrices ? this.mergedTree(mesh, matrices, i, at, kind.crown, x0, z0) : this.instancedTree(mesh, i, kind.crown, x0, z0));
+      else (kind.slab ? slabs : solids).push(batch);
     }
     const trunks = new Set(trees.map(tree => `${Math.round(tree.x * 20)},${Math.round(tree.z * 20)}`));
-    for (const piece of solids) if (piece.structure && piece.kind === 'solid') yield* panes.trim(piece, x0, z0, trunks);
+    for (const piece of solids) if (piece.kind.structure && piece.kind.boxes) yield* panes.trim(piece, x0, z0, trunks);
     yield;
     for (const piece of slabs) yield* this.pieceSteps(out, piece, x0, z0, trunks);
     range.bodies = { start: out.size, count: 0 };
@@ -523,7 +547,7 @@ export class FarCity {
     return this.treeFrom(instance.elements, tint.r, tint.g, tint.b, crown, x0, z0);
   }
   mergedTree(mesh, matrices, i, at, crown, x0, z0) {
-    // (its color baked into its first corner, the main lobe's: see bake in citydriver-world.js)
+    // (its color baked into its first corner, the main lobe's: see bake in chunk-batches.js)
     const c = mesh.geometry.attributes.color, first = at.vertex + i * at.each, model = crowns[crown].first;
     const scale = c.normalized ? 1 / 65535 : 1, read = k => c.array[first * 3 + k] * scale / (model[k] || 1);
     return this.treeFrom(element.fromArray(matrices, i * 16).elements, read(0), read(1), read(2), crown, x0, z0);
@@ -533,30 +557,33 @@ export class FarCity {
     return { x: e[12] + x0, y: e[13], z: e[14] + z0, ex: e[0], ez: e[2], fx: e[8], fz: e[10], height: Math.hypot(e[4], e[5], e[6]),
       r: r * model.colour[0], g: g * model.colour[1], b: b * model.colour[2], model };
   }
-  // A tree as one small blob in its crown's color, standing on the ground:
-  // eight faces, widest at the height of the crown's middle
+  // A tree as one small blob in its crown's color, eight faces widest at the
+  // height of the crown's middle, on three sides of a trunk
   tree(out, { x, y, z, ex, ez, fx, fz, height, r, g, b, model }) {
-    const spread = model.radius, top = y + model.top * height, middle = y + model.middle * height;
+    const spread = model.radius, top = y + model.top * height, middle = y + model.middle * height, low = y + model.bottom * height, foot = height * TRUNK;
     const ax = x + ex * spread, az = z + ez * spread, bx = x + fx * spread, bz = z + fz * spread, cx = x - ex * spread, cz = z - ez * spread, dx = x - fx * spread, dz = z - fz * spread;
+    out.paint(BARK.r, BARK.g, BARK.b);
+    for (let k = 0; k < 6; k += 2) { const j = (k + 2) % 6; out.tri(x + FEET[k] * foot, y, z + FEET[k + 1] * foot, x + FEET[j] * foot, y, z + FEET[j + 1] * foot, x, (low + middle) / 2, z); }
     out.paint(r, g, b);
     const ring = [ax, az, bx, bz, cx, cz, dx, dz];
     for (let k = 0; k < 8; k += 2) {
       const j = (k + 2) % 8;
       out.tri(ring[j], middle, ring[j + 1], ring[k], middle, ring[k + 1], x, top, z);
-      out.tri(ring[k], middle, ring[k + 1], ring[j], middle, ring[j + 1], x, y, z);
+      out.tri(ring[k], middle, ring[k + 1], ring[j], middle, ring[j + 1], x, low, z);
     }
   }
-  // A building's bodies: what the thin rule keeps, in their own order (a roof
-  // after the band under it), each run of upright faces in one plane a wall
+  // A building's bodies less their trim: what the thin rule keeps, in their
+  // own order (a roof after the band under it), each run of upright faces in one plane a wall
   // whose windows are painted on
   *bodySteps(out, geometry, panes, x0, z0) {
     const p = geometry.attributes.position.array, c = geometry.attributes.color.array, ids = geometry.index.array;
+    const { trimFrom = ids.length, whole = [] } = geometry.userData, kept = t => twiceArea > 0 && normalY >= DOWN && whole.some(([from, to]) => t >= from && t < to);
     let wall = null;
-    for (let t = 0; t < ids.length; t += 3) {
+    for (let t = 0; t < trimFrom; t += 3) {
       if (t && t % (BODY_STEP * 3) === 0) yield;
       for (let j = 0; j < 3; j++) { const v = ids[t + j] * 3; corner[j * 3] = p[v] + x0; corner[j * 3 + 1] = p[v + 1]; corner[j * 3 + 2] = p[v + 2] + z0; }
       measure();
-      if (!stout()) continue;
+      if (!stout() && !kept(t)) continue;
       const v = ids[t] * 3;
       out.paint(c[v] / 65535, c[v + 1] / 65535, c[v + 2] / 65535);
       const written = out.tri(corner[0], corner[1], corner[2], corner[3], corner[4], corner[5], corner[6], corner[7], corner[8]);
@@ -568,29 +595,28 @@ export class FarCity {
     }
     if (wall) panes.paint(out, wall);
   }
-  // Another mesh of the chunk: its boxes if big enough, or a landmark's
+  // Another batch of the chunk: its boxes if big enough, or a landmark's
   // shape whole (but what faces down), glass drawn as glass
-  *pieceSteps(out, { mesh, key, kind, matrices, at }, x0, z0, trunks) {
+  *pieceSteps(out, { kind, mesh, count, matrices, at }, x0, z0, trunks) {
     const geometry = mesh.geometry, position = geometry.attributes.position, colours = geometry.attributes.color, index = geometry.index;
     const glass = mesh.material === this.world.materials.glass || (Array.isArray(mesh.material) && mesh.material[0] === this.world.materials.glass);
-    const boxes = kind === 'solid', base = mesh.material.color ?? tint.setRGB(1, 1, 1), br = base.r, bg = base.g, bb = base.b;
+    const { boxes, boat } = kind, base = mesh.material.color ?? tint.setRGB(1, 1, 1), br = base.r, bg = base.g, bb = base.b;
     const colourScale = colours?.normalized ? 1 / 65535 : 1;
-    const boat = kind.startsWith('boat'), least = boat ? BOAT_FACE : 0, above = boat ? BOAT_ABOVE : -Infinity;
+    const least = boat ? BOAT_FACE : 0, above = boat ? BOAT_ABOVE : -Infinity;
     // A merged batch: its own stretch of the baked mesh, item by item
     if (matrices) {
-      const items = matrices.length / 16;
-      for (let i = 0; i < items; i++) {
+      for (let i = 0; i < count; i++) {
         const e = element.fromArray(matrices, i * 16).elements;
-        if (boxes && (boxSize(e) < BOX || trunks.has(`${Math.round((e[12] + x0) * 20)},${Math.round((e[14] + z0) * 20)}`))) continue;
+        if (boxes && (slight(e) || trunks.has(`${Math.round((e[12] + x0) * 20)},${Math.round((e[14] + z0) * 20)}`))) continue;
         this.triangles(out, position.array, index?.array, at.index + i * at.eachIndex, at.eachIndex, null, x0, z0, colours?.array, colourScale, br, bg, bb, glass, least, above);
       }
       return;
     }
-    const count = mesh.isInstancedMesh ? mesh.count : 1, e = instance.elements, p = position.array, ids = index?.array, corners = index ? index.count : position.count;
+    const e = instance.elements, p = position.array, ids = index?.array, corners = index ? index.count : position.count;
     for (let i = 0; i < count; i++) {
       if (i && i % 500 === 0) yield;
-      if (mesh.isInstancedMesh) mesh.getMatrixAt(i, instance); else instance.copy(mesh.matrix);
-      if (boxes && (boxSize(e) < BOX || trunks.has(`${Math.round((e[12] + x0) * 20)},${Math.round((e[14] + z0) * 20)}`))) continue;
+      mesh.getMatrixAt(i, instance);
+      if (boxes && (slight(e) || trunks.has(`${Math.round((e[12] + x0) * 20)},${Math.round((e[14] + z0) * 20)}`))) continue;
       let r = br, g = bg, b = bb;
       if (mesh.instanceColor) { mesh.getColorAt(i, tint); r *= tint.r; g *= tint.g; b *= tint.b; }
       this.triangles(out, p, ids, 0, corners, e, x0, z0, colours?.array, colourScale, r, g, b, glass, least, above);
@@ -702,13 +728,13 @@ class Panes {
     }
   }
   // A building's boxes too small to keep, which tint the wall they stand on
-  *trim({ mesh, matrices, at }, x0, z0, trunks) {
-    const count = matrices ? matrices.length / 16 : mesh.count, e = instance.elements, colours = mesh.geometry.attributes.color;
+  *trim({ mesh, count, matrices, at }, x0, z0, trunks) {
+    const e = instance.elements, colours = mesh.geometry.attributes.color;
     if ((this.trimCount + count) * TRIM > this.trims.length) { const next = new Float64Array((this.trimCount + count) * TRIM * 2); next.set(this.trims); this.trims = next; }
     for (let i = 0; i < count; i++) {
       if (i && i % PANE_STEP === 0) yield;
       if (matrices) instance.fromArray(matrices, i * 16); else mesh.getMatrixAt(i, instance);
-      if (boxSize(e) >= BOX || trunks.has(`${Math.round((e[12] + x0) * 20)},${Math.round((e[14] + z0) * 20)}`)) continue;
+      if (!slight(e) || trunks.has(`${Math.round((e[12] + x0) * 20)},${Math.round((e[14] + z0) * 20)}`)) continue;
       // (a merged box's color is baked into its corners)
       if (matrices) { const v = (at.vertex + i * at.each) * 3, scale = colours.normalized ? 1 / 65535 : 1; tint.setRGB(colours.array[v] * scale, colours.array[v + 1] * scale, colours.array[v + 2] * scale); }
       else if (mesh.instanceColor) mesh.getColorAt(i, tint).multiply(mesh.material.color);
@@ -761,7 +787,7 @@ class Panes {
     for (let i = 0; i < n; i++) {
       const o = foundPanes[i], a = panes[o + 5] * panes[o + 6];
       glass += a; r += panes[o + 7] * a; g += panes[o + 8] * a; b += panes[o + 9] * a; width += panes[o + 5]; height += panes[o + 6];
-      along[i] = panes[o] * tx + panes[o + 2] * tz; up[i] = panes[o + 1];
+      along[i] = panes[o] * tx + panes[o + 2] * tz; up[i] = panes[o + 1] - panes[o + 6] / 2;
     }
     for (const o of foundTrims) { const face = trims[o + 15]; covered += face; tr += trims[o + 12] * face; tg += trims[o + 13] * face; tb += trims[o + 14] * face; }
     const trim = Math.min(TRIM_MOST, covered / area), share = Math.min(1, glass / area) * (1 - trim);
@@ -774,9 +800,18 @@ class Panes {
       }
     }
     if (share < .004) return;
-    // The grid: the commonest step between columns and rows, through the first of each
+    // The grid: the commonest step between columns and rows, through the first
+    // of each. Rows go by the windows' sills, since a blind part way down one
+    // leaves its glass lower than its neighbors', and where there are more
+    // than one, all by those over the lowest, which may be a shop's glazing.
     const length = wallLength(p, from, to, tx, tz);
-    const a0 = firstLine(along, n), sx = commonStep(Math.max(1.5, length)), y0 = firstLine(up, n), sy = commonStep(3.6);
+    let ground = Infinity, m = 0, sill = Infinity, tall = 0;
+    for (let i = 0; i < n; i++) ground = Math.min(ground, up[i]);
+    ground += STORY;
+    for (let i = 0; i < n; i++) if (up[i] > ground) { along[m++] = along[i]; sill = Math.min(sill, up[i]); tall += panes[foundPanes[i] + 6]; }
+    if (!m) { m = n; sill = ground - STORY; tall = height; }
+    const a0 = firstLine(along, m, .3), sx = commonStep(Math.max(1.5, length)), y0 = sill + tall / m / 2;
+    firstLine(up, n, STORY); const sy = commonStep(3.6);
     const cellX = Math.max(sx, length / (MOST_CELLS - 2));
     // Panes in proportion to the real ones, scaled to cover the share the real ones do
     const fx0 = Math.min(1, width / n / cellX), fy0 = Math.min(1, height / n / sy), k = Math.sqrt(share / Math.max(1e-6, fx0 * fy0));
@@ -796,14 +831,16 @@ class Panes {
     }
   }
 }
-// The lines a set of window middles (along or up a wall) stand on: the first,
-// and (from the lines firstLine found) the commonest step between them, or
-// `alone` if there is one
+// Window sills nearer each other than this are one row's (m)
+const STORY = 1.2;
+// The lines a set of windows (their middles along a wall, or their sills up
+// it) stand on, `apart` or more: the first, and (from the lines firstLine
+// found) the commonest step between them, or `alone` if there is one
 let lineCount = 0;
-function firstLine(values, n) {
+function firstLine(values, n, apart) {
   const sorted = values.subarray(0, n).sort();
   lineCount = 0;
-  for (let i = 0; i < n; i++) if (!lineCount || sorted[i] - centres[lineCount - 1] > .3) centres[lineCount++] = sorted[i];
+  for (let i = 0; i < n; i++) if (!lineCount || sorted[i] - centres[lineCount - 1] > apart) centres[lineCount++] = sorted[i];
   return centres[0];
 }
 function commonStep(alone) {

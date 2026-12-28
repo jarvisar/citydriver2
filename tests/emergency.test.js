@@ -22,6 +22,23 @@ const flat = {
   nearestLane: (s, u, heading) => ({ s, u: 0, heading }),
 };
 
+test('the demolition truck\'s two beacons turn while it is driven, with no siren', () => {
+  const vehicle = new DrivingController(flat, { s: 0, u: 0, heading: 0 }, 'demolition'), gear = new EmergencyGear();
+  try {
+    const { beacons } = vehicle.actor.motion, most = [0, 0], least = [9, 9];
+    let step = 0;
+    for (let i = 0; i < 150; i++) {
+      const was = beacons.toArray(); gear.update(1 / 60, vehicle, true);
+      beacons.toArray().forEach((value, k) => { most[k] = Math.max(most[k], value); least[k] = Math.min(least[k], value); if (i) step = Math.max(step, Math.abs(value - was[k])); });
+    }
+    assert.equal(gear.siren, null);
+    for (const k of [0, 1]) assert.ok(most[k] > 1 && least[k] < .2, `${least[k]} to ${most[k]}`);
+    assert.ok(step < .15, 'they swell and fade, not flash');
+    const left = vehicle.stepOut(); gear.update(1 / 60, vehicle);
+    assert.deepEqual(left.motion.beacons.toArray(), [0, 0]);
+  } finally { vehicle.disposeModel(); }
+});
+
 test('driven, an emergency vehicle flashes one set of beacons at a time and Boost sounds its siren; out of it, both stop', () => {
   const vehicle = new DrivingController(flat, { s: 0, u: 0, heading: 0 }, 'fireengine'), gear = new EmergencyGear();
   try {

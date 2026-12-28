@@ -9,6 +9,8 @@ const storage = () => { try { return globalThis.localStorage ?? null; } catch { 
 const clamp01 = value => Math.min(1, Math.max(0, Number.isFinite(value) ? value : 0));
 // How long after getting in or out (s) the engine takes its slower fade
 const SWAP = 1.2;
+// The share of a frame that goes into making a new car's engine
+const MAKING = .2;
 // The sirens (see EmergencyGear): the middle of their pitch and how far it
 // swings either way (Hz), how many swings a second, and the swing's shape
 const SIRENS = {
@@ -99,7 +101,8 @@ export class DriveAudio {
     if (!this.remembered || this.disposed) return false;
     this.enabled = true;
     // (asleep until heard, even where the browser would let it start)
-    try { this.ensureContext(); this.syncOutput(); } catch { this.enabled = false; }
+    // (its engine made in one go here, behind the loading screen)
+    try { this.ensureContext(); this.graph.engineBank.work(Infinity); this.targets = new WeakMap(); this.syncOutput(); } catch { this.enabled = false; }
     return this.enabled;
   }
   ensureContext() {
@@ -159,8 +162,11 @@ export class DriveAudio {
     }
   }
   update(telemetry = {}, dt, force = false, scene = null) {
-    if (!this.graph || this.disposed) return;
+    // (kept up with sound off too, so switching it on starts with the right engine)
     if (scene?.player) this.setCar(scene.player.carId, false, scene.player.stats?.cruise ?? scene.player.stats?.topSpeed ?? 0);
+    if (!this.graph || this.disposed) return;
+    // A new car's engine is made a little each frame, while the last one fades: in one go it held the page up for 50 ms or more
+    if (this.graph.engineBank.work(Math.max(.5, Math.min(10, dt * 1000 * MAKING)))) this.targets = new WeakMap();
     const state = this.model.update(telemetry, this.paused || this.hidden ? 0 : dt); this.state = state;
     const now = this.context.currentTime;
     if (!this.audible) {

@@ -1,8 +1,10 @@
 import * as THREE from 'three';
 import { CITY_PLACES, SPACE_NAMES, TALL_PLACES } from './city-places.js';
 import { placeName } from './city-businesses.js';
+import { mobileDevice } from '../graphics.js';
 import { PLACE_SIGN_DESIGNS } from './city-place-signs.js';
 import { SHEET_SIGNS, SIGN_SHEET_URL } from './city-sign-sheet.js';
+import { PAST_RING, SIGN_FADE, cityRing } from './city-glass.js';
 
 // Every sign face in the city shares one atlas. Businesses (shops, offices,
 // warehouses, flats) take theirs from the painted sign sheet by use (see
@@ -234,11 +236,14 @@ export const signSheet = globalThis.document
 // The atlas's canvas is filled once a page, as soon as `signSheet` is here
 let atlasCanvas = null;
 function drawAtlas() {
-  const canvas = document.createElement('canvas'); canvas.width = SIGN_ATLAS.width; canvas.height = SIGN_ATLAS.height;
-  const ctx = canvas.getContext('2d');
+  // (half the size on a phone: the whole of it was half of all its textures, and no sharper on its screen)
+  const part = mobileDevice() ? .5 : 1, canvas = document.createElement('canvas'); canvas.width = SIGN_ATLAS.width * part; canvas.height = SIGN_ATLAS.height * part;
+  const ctx = canvas.getContext('2d'); ctx.imageSmoothingQuality = 'high';
   signSheet.then(({ picture, sheet }) => {
-    if (picture) { ctx.drawImage(picture, 0, 0); picture.close(); }
-    else paintAtlas(ctx, sheet);
+    if (picture) { ctx.drawImage(picture, 0, 0, canvas.width, canvas.height); picture.close(); return; }
+    if (part === 1) { paintAtlas(ctx, sheet); return; }
+    const whole = document.createElement('canvas'); whole.width = SIGN_ATLAS.width; whole.height = SIGN_ATLAS.height;
+    paintAtlas(whole.getContext('2d'), sheet); ctx.drawImage(whole, 0, 0, canvas.width, canvas.height); whole.width = whole.height = 0;
   });
   return canvas;
 }
@@ -274,7 +279,7 @@ export function createSignMaterial({ map: shared = undefined, edge = null } = {}
   material.userData.signAtlas = true;
   const glow = material.userData.glow = { value: 0 };
   const ink = edge ? new THREE.Color(edge) : null;
-  material.customProgramCacheKey = () => `citydriver-sign-atlas-v4-${width}x${height}${edge ? '-edge' : ''}`;
+  material.customProgramCacheKey = () => `citydriver-sign-atlas-v5-${width}x${height}${edge ? '-edge' : ''}`;
   material.onBeforeCompile = shader => {
     // Reuse instanceColor as the face's atlas rectangle (see tint); no
     // per-sign uniforms, geometries or per-frame uploads. Keep the atlas
@@ -298,10 +303,16 @@ export function createSignMaterial({ map: shared = undefined, edge = null } = {}
       `);
     // (a face lit from within after dark)
     else {
-      shader.uniforms.signGlow = glow;
-      shader.fragmentShader = `uniform float signGlow;\n${shader.fragmentShader}`.replace('#include <emissivemap_fragment>', `
+      // (and less as its block is about to go: see cityRing)
+      Object.assign(shader.uniforms, { signGlow: glow, cityRing });
+      shader.vertexShader = shader.vertexShader.replace('#include <common>', `#include <common>\nuniform vec4 cityRing;\nvarying float vSignNear;${PAST_RING}`).replace('#include <begin_vertex>', `#include <begin_vertex>
+	vSignNear = 1.0;
+#ifdef USE_INSTANCING
+	vSignNear -= pastRing( ( modelMatrix * vec4( instanceMatrix[ 3 ].xyz, 1.0 ) ).xz - cityRing.xy, cityRing.w, ${SIGN_FADE.toFixed(2)} ); vSignNear *= vSignNear;
+#endif`);
+      shader.fragmentShader = `uniform float signGlow;\nvarying float vSignNear;\n${shader.fragmentShader}`.replace('#include <emissivemap_fragment>', `
         #include <emissivemap_fragment>
-        totalEmissiveRadiance += diffuseColor.rgb * signGlow;
+        totalEmissiveRadiance += diffuseColor.rgb * ( signGlow * vSignNear );
       `);
     }
   };

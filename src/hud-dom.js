@@ -11,6 +11,8 @@ export const attribute = (element, name, value) => { const next = String(value);
 export const property = (id, name, value) => { const { style } = $(id), next = String(value); if (style.getPropertyValue(name) !== next) style.setProperty(name, next); };
 export const width = (id, value) => { const style = $(id).style; if (style.width !== value) style.width = value; };
 export const compactCash = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 });
+// How long a message is shown (ms): long enough to read at a glance or two from the road
+export const toastTime = message => Math.max(2200, Math.min(5500, 1200 + message.length * 55));
 // Whole seconds as m:ss
 export const clock = seconds => `${Math.floor(seconds / 60)}:${String(seconds % 60).padStart(2, '0')}`;
 // Hint flags must stay writable even when a save holds valid JSON of the wrong kind.
@@ -20,6 +22,20 @@ export function readHintFlags(key, storage) {
     if (data && typeof data === 'object' && !Array.isArray(data)) return data;
   } catch { /* Optional storage. */ }
   return {};
+}
+// What has been told once under `key`, by id: { id: true }. A key with a
+// single hint holds a word instead (`word`: 'shown').
+export class ToldHints {
+  constructor(key, storage, word = '') {
+    this.key = key; this.storage = storage; this.word = word;
+    this.flags = word ? {} : readHintFlags(key, storage);
+    if (word) try { this.flags[word] = storage?.getItem(key) === word; } catch { /* Optional storage. */ }
+  }
+  has(id = this.word) { return Boolean(this.flags[id]); }
+  tell(id = this.word) {
+    this.flags[id] = true;
+    try { this.storage?.setItem(this.key, this.word || JSON.stringify(this.flags)); } catch { /* Told for this visit. */ }
+  }
 }
 // Hints for new players, `texts` by id: each is shown once, for `seconds`,
 // and remembered in `storage` under `key`

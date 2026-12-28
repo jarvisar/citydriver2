@@ -96,6 +96,30 @@ test('repeated boarding retains separate car and pedestrian actors without rebui
   assert.equal(root.parent, null); assert.ok(garage.disposed && person.disposed);
 });
 
+test('a reset part way into a car, or lying in the road, puts them back on their feet with the controls', () => {
+  const { scene, vehicle } = onFoot(), feet = new OnFoot(vehicle, noTraffic());
+  const props = vehicle.props = new LooseProps(scene, new THREE.MeshStandardMaterial());
+  // (as recoverCar in main.js moves them)
+  const reset = s => { vehicle.s = s; vehicle.u = 5; vehicle.walker.takeOver(); vehicle.update(0, {}); };
+  const walks = () => {
+    const from = vehicle.s;
+    for (let i = 0; i < 120; i++) { vehicle.update(step, feet.control({ walk: { x: 0, z: -1 } })); feet.update(step); }
+    return vehicle.s - from;
+  };
+  try {
+    feet.getOut(); walk(vehicle, .6);
+    feet.use(); assert.ok(feet.boarding, 'hopping into the car they stepped out of');
+    reset(20); feet.update(step);
+    // (not assert.equal: printing an actor when it fails takes minutes)
+    assert.ok(!feet.boarding); assert.ok(walks() > 2, 'they walk off');
+    vehicle.walker.knockDown(6, 0); walk(vehicle, .2);
+    const body = vehicle.walker.down.body;
+    reset(60); walk(vehicle, .1);
+    assert.ok(vehicle.walker.standing && Math.abs(vehicle.s - 60) < .01, `at ${vehicle.s.toFixed(1)}`);
+    assert.ok(body.removed, 'their body is let go'); assert.ok(walks() > 2);
+  } finally { props.dispose(); vehicle.disposeModel(); }
+});
+
 test('garage replacement retains player settings, removes parked actors and releases a knocked-down person', () => {
   const { vehicle } = onFoot(), feet = new OnFoot(vehicle, noTraffic());
   const released = [], body = {};
@@ -140,12 +164,39 @@ test('a borrowed traffic car shares its body and scene root through repeated tra
     feet.borrow(car); vehicle.speed = 11; vehicle.arcade = true;
     const s = vehicle.s, u = vehicle.u;
     feet.setCar('taxi');
-    assert.equal(vehicle.carId, 'taxi'); assert.equal(vehicle.speed, 11); assert.equal(vehicle.s, s); assert.equal(vehicle.u, u);
+    assert.equal(vehicle.carId, 'taxi'); assert.equal(vehicle.speed, 11);
+    // (a longer car than the one before it has its nose in the same place)
+    assert.ok(Math.abs(Math.hypot(vehicle.s - s, vehicle.u - u) - Math.max(0, vehicle.spec.length - car.spec.length) / 2) < 1e-6);
     assert.equal(vehicle.arcade, true); assert.equal(car.car.visible, false); assert.equal(car.edge, null);
     assert.equal(actor.control, 'traffic'); assert.equal(traffic.vehicles.filter(other => other === car).length, 1);
     assert.ok(!actor.disposed, 'the city still owns its car');
   } finally { kit.dispose(); }
   assert.ok(actor.disposed, 'fleet disposal includes every borrowed model');
+});
+
+test('with the traffic switched off a borrowed car stands where they left it, to get back into, until they are well away or the traffic is back', () => {
+  for (const back of ['away', 'traffic']) {
+    const kit = actorTraffic(), { scene, vehicle, traffic, feet } = kit;
+    const car = traffic.vehicles.find(car => car.edge && !car.service && !car.duty);
+    // (as the frame does)
+    const run = seconds => { for (let i = 0; i < seconds * 120; i++) { vehicle.update(step, feet.control({ walk: { x: 0, z: 0 } })); traffic.update(step, vehicle); feet.update(step); } };
+    try {
+      feet.getOut(); feet.borrow(car); vehicle.speed = 0; vehicle.update(0, {});
+      traffic.setEnabled(false, vehicle);
+      const s = vehicle.s, u = vehicle.u;
+      for (let i = 0; i < 2; i++) {
+        assert.equal(feet.getOut(), ''); run(1);
+        assert.ok(car.car.visible && car.car.parent === scene && Math.hypot(car.s - s, car.u - u) < .01, 'it is there, in the scene');
+        assert.ok(traffic.playerCars.includes(car) && !traffic.vehicles.includes(car));
+        if (i) break;
+        getIn(feet, vehicle, traffic);
+        assert.ok(vehicle.actor === car.actor && !traffic.playerCars.includes(car), 'and got back into');
+      }
+      if (back === 'away') { vehicle.s += 160; run(.1); assert.ok(!car.car.visible && !car.edge, 'gone once out of sight'); }
+      else { traffic.setEnabled(true, vehicle); run(.1); assert.ok(car.edge && Math.hypot(car.s - s, car.u - u) < 1, 'its driver takes it on from there'); }
+      assert.ok(traffic.vehicles.filter(other => other === car).length === 1 && !traffic.playerCars.includes(car) && !feet.lent);
+    } finally { kit.dispose(); }
+  }
 });
 
 test('a cab or the demolition truck taken from the traffic is the garage\'s of that name, in its own paint', () => {
@@ -1311,4 +1362,21 @@ test('a jump or the jetpack under an arch stops at it, and is never thrown out f
     assert.ok(Math.abs(vehicle.s) < .01 && Math.abs(vehicle.u - 1.5) < .01, `${jetpack ? 'jetpack' : 'jump'}: moved to ${vehicle.u.toFixed(2)}, ${vehicle.s.toFixed(2)}`);
     assert.ok(top > .5 && top <= .71, `${jetpack ? 'jetpack' : 'jump'}: ${top.toFixed(2)} m up under an arch 2.6 m high`);
   }
+});
+
+test('their own car left on a mound in the park stands on it, not in it, and is got back into there', () => {
+  const corners = Array.from({ length: 16 }, (_, k) => ({ x: Math.cos(k / 8 * Math.PI) * 10.2, z: Math.sin(k / 8 * Math.PI) * 10.2 }));
+  const mound = { corners, x: 0, z: 0, reach: 10.2, heading: 0, top: GROUND + 2, shape: { kind: 'mound', x: 0, z: 0, rx: 10, rz: 10, cos: 1, sin: 0, height: 2, base: GROUND } };
+  const kit = flying('coast', { s: 3, u: 0, heading: 0 }, new Map([['park', { collisionBounds: { minX: -20, maxX: 20, minZ: -20, maxZ: 20 }, features: { colliders: [mound] } }]]));
+  const { vehicle, feet } = kit;
+  try {
+    vehicle.update(0, {});
+    const y = vehicle.y, tilt = vehicle.car.quaternion.clone();
+    assert.ok(y > GROUND + 1.3 && Math.abs(vehicle.pitch) > .1);
+    assert.equal(feet.getOut(), ''); const car = feet.parked;
+    kit.run(.5);
+    assert.ok(Math.abs(car.position.y - y) < .01 && car.quaternion.angleTo(tilt) < .01, `left ${(car.position.y - y).toFixed(2)} m from where it stood`);
+    feet.getBackIn(); vehicle.update(step, {});
+    assert.ok(Math.abs(vehicle.y - y) < .05);
+  } finally { vehicle.disposeModel(); }
 });

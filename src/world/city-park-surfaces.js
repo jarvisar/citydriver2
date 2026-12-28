@@ -1,6 +1,6 @@
 import { distanceToPolyline, offsetPolyline, polygonBounds, segmentIntersection } from '../mapgen/polygon-util.js';
 import { difference, grow, intersection, region, solids, union } from '../mapgen/booleans.js';
-import { circle, SQUARE_WALK, pondShore } from './city-parks.js';
+import { circle, SQUARE_WALK, pondShore, squareInlay } from './city-parks.js';
 
 // Join the paving before drawing it: edging belongs to the outside of a
 // network, never across its junctions. All clipping happens once at load.
@@ -45,9 +45,10 @@ export function connectWalk(walk, lawn, kerb) {
   return result;
 }
 
-export function parkSurfaces(entry, roads) {
+// (`ribs`: the bands laid across a paved square's promenade, see promenadeRibs)
+export function parkSurfaces(entry, roads, ribs = []) {
   const { park } = entry, boundary = park.kerb.length >= 3 ? park.kerb : park.lawn;
-  if (boundary.length < 3) return { walks: [], plaza: [], edging: [] };
+  if (boundary.length < 3) return { walks: [], plaza: [], edging: [], inlay: [], ribs: [] };
   const bounds = polygonBounds(boundary), walks = [];
   for (const road of roads) {
     const b = polygonBounds(road.points), w = road.profile.halfWidth;
@@ -57,8 +58,9 @@ export function parkSurfaces(entry, roads) {
   for (const walk of entry.walks) walks.push(...region(walkRegion(connectWalk(walk, park.lawn, boundary), SQUARE_WALK)));
   const holes = entry.pond ? solids([pondShore(entry.pond)]) : [];
   const clip = shapes => difference(region(intersection(shapes, solids([boundary]))), holes);
-  const plaza = entry.plaza ? clip(solids([circle(entry.plaza.x, entry.plaza.y,
-    entry.plaza.radius + (park.square ? SQUARE_WALK * 2 + .6 : 4.4), 48)])) : [];
+  const reach = entry.plaza && entry.plaza.radius + (park.square ? SQUARE_WALK * 2 + .6 : 4.4);
+  const plaza = entry.plaza ? clip(solids([circle(entry.plaza.x, entry.plaza.y, reach, 48)])) : [];
+  const inlay = park.square && entry.plaza?.kind ? intersection(region(plaza), region(squareInlay(entry, reach))) : [];
   const paving = clip(walks), joined = union(region(paving), region(plaza));
   // Only edge lawn: entrances stay open across the pavement, while paved
   // squares get a quiet border round their planted panels instead.
@@ -66,6 +68,8 @@ export function parkSurfaces(entry, roads) {
   const edging = entry.paved
     ? difference(region(grow(lawns, PATH_EDGE)), lawns)
     : intersection(region(difference(region(grow(region(joined), PATH_EDGE)), region(joined))), lawns);
-  return { walks: difference(region(paving), region(plaza)), plaza,
-    edging: difference(region(intersection(region(edging), solids([boundary]))), holes) };
+  // (all of it side by side, never one piece on another)
+  return { walks: difference(region(paving), region(plaza)), plaza: inlay.length ? difference(region(plaza), region(inlay)) : plaza, inlay,
+    edging: difference(region(intersection(region(edging), solids([boundary]))), holes),
+    ribs: ribs.length ? difference(region(intersection(region(union(solids(ribs))), solids([park.lawn]))), [...region(joined), ...region(grow(lawns, PATH_EDGE))]) : [] };
 }

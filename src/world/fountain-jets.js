@@ -16,10 +16,11 @@ import * as THREE from 'three';
 // that spills as [radius, water y] from the top one down, the basin's pool
 // as [radius, water y], and how many jets arch in from the pool's edge.
 
-// Fountains within NEAR (m) of the camera are drawn, at most MOST of them;
+// Fountains within NEAR (m) of the camera are drawn, at most MOST of them,
+// their water rising out of the pool from there to FULL;
 // their shapes are made from AHEAD, a part a frame (one already within NEAR
 // HURRY ms of them a frame), and those of KEEP fountains are kept
-const NEAR = 85, AHEAD = 140, MOST = 4, KEEP = 24, GRAVITY = 9.8, HURRY = .3, BIG = 'big';
+const NEAR = 85, FULL = 66, AHEAD = 140, MOST = 4, KEEP = 24, GRAVITY = 9.8, HURRY = .3, BIG = 'big';
 // Each vertex's `flow` is (meters along the water's way, a coordinate across
 // it counted in streams, how far it has torn into streams, kind + seed)
 const WATER = 0, FOAM = 1, RIPPLE = 2, SPLASH = 3;
@@ -274,7 +275,8 @@ export class FountainJets {
       mesh.visible = Boolean(geometry);
       if (!geometry) continue;
       mesh.geometry = geometry;
-      mesh.position.set(fountain.x, 0, fountain.z + origin);
+      const risen = Math.max(.001, 1 - THREE.MathUtils.smoothstep(fountain.distance, FULL, NEAR));
+      mesh.scale.y = risen; mesh.position.set(fountain.x, fountain.pool[1] * (1 - risen), fountain.z + origin);
     }
   }
   // A fountain's shapes, made when first wanted and kept (a chunk built

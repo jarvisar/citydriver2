@@ -43,7 +43,6 @@ body[data-controller=true] .pause-overlay button:focus { outline: 2px solid var(
 }
 .welcome.hidden { transform: translateY(8px); }
 .welcome h1 { font-size: clamp(34px, 4.2vw, 58px); margin: 16px 0; }
-.welcome p { font-size: 14px; line-height: 1.7; margin: 0 0 20px; }
 .welcome .start-button { min-height: 48px; }
 
 .bottom-bar { left: var(--ui-left); right: var(--ui-right); bottom: var(--ui-bottom); gap: 16px; }
@@ -60,7 +59,6 @@ body[data-controller=true] .pause-overlay button:focus { outline: 2px solid var(
 
 .pause-overlay { padding: var(--header-clear) var(--ui-right) var(--ui-bottom) var(--ui-left); justify-content: flex-start; overflow-y: auto; overscroll-behavior: contain; }
 .pause-overlay > * { flex-shrink: 0; max-width: 100%; }
-.pause-overlay > h2 { font-size: clamp(32px, 5vw, 48px); }
 .pause-overlay p { margin: 12px 0 20px; }
 .pause-overlay .controller-hint { max-width: 330px; }
 #toast { top: var(--header-clear); max-width: calc(100% - var(--ui-left) - var(--ui-right)); width: max-content; white-space: normal; text-align: center; line-height: 1.5; }
@@ -108,8 +106,6 @@ body[data-journey=city] .chooser-heading { background: #eef1f4; }
   .wordmark { font-size: 23px; }
   .welcome { --panel-top: var(--header-clear); width: 380px; padding: 16px; }
   .welcome h1 { font-size: 32px; margin: 10px 0; }
-  .welcome .eyebrow { display: none; }
-  .welcome p { font-size: 13px; line-height: 1.5; margin-bottom: 12px; }
   .bottom-bar, body[data-controller=true] .bottom-bar { bottom: var(--ui-bottom); justify-content: flex-start; }
   .controls { position: fixed; top: auto; bottom: var(--ui-bottom); left: 50%; transform: translateX(-50%); }
   .pause-overlay h2 { font-size: 32px; margin-top: 8px; }
@@ -119,9 +115,7 @@ body[data-journey=city] .chooser-heading { background: #eef1f4; }
   .chooser-art { display: none; }
 }
 @media (max-width: 600px) and (max-height: 560px) {
-  .welcome .eyebrow { display: none; }
   .welcome h1 { font-size: 30px; margin: 8px 0 12px; }
-  .welcome p { font-size: 12px; line-height: 1.5; margin-bottom: 12px; }
   .welcome { padding: 16px; }
 }
 @media (max-width: 600px) and (orientation: landscape) {
@@ -207,7 +201,6 @@ body[data-controller=true] .drive-actions { display: none; }
 @media (max-height: 560px) and (orientation: landscape) {
   .welcome { padding: 12px; }
   .welcome h1 { font-size: 26px; margin: 0 0 8px; }
-  .welcome p { margin-bottom: 8px; }
 }
 
 #fps-counter { position: absolute; top: var(--header-clear); left: var(--ui-left); z-index: 6; padding: 6px 9px; border-radius: 4px; background: #102019d9; color: #edffe9; font: 12px/1.4 monospace; font-variant-numeric: tabular-nums; pointer-events: none; }

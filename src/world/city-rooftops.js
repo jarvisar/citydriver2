@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { crownSign, COMMERCIAL } from './city-building-signs.js';
-import { integer, edgeLength, cornerAngle, insidePoint, edgeFacade, edgeWindows, windowBays, cornice } from './city-building-parts.js';
+import { integer, edgeLength, cornerAngle, insidePoint, edgeFacade, edgeWindows, windowBays, cornice, wallTop } from './city-building-parts.js';
 import { PAVEMENT_LEVEL as G } from './city-route.js';
 import { footprintSolids } from './colliders.js';
 import { centreTopSteps, upperFloorsSteps } from './city-towers.js';
@@ -158,7 +158,8 @@ const blend = (a, b, t) => `#${new THREE.Color(a).lerp(new THREE.Color(b), t).ge
 const DORMER_GLASS = '#44606a', ATTIC = '#3f5963';
 // Dormers over the street walls, over every other window or so. `over(i, f)`
 // says how the roof climbs over wall i: { out, y, slope, room }, the eave, how
-// steep it is and how far in it goes, and `foot` where that is not told by them.
+// steep it is and how far in it goes, and `foot` and `high` (how much of it is
+// over the dormer's foot) where they are not told by those.
 function streetDormers(c, b, ring, runs, over, { every = 2, most = 5, w = 1.5, h = 1.45, peak = .55, set = 1.1, end = .4, face = b.trim, flat = false }) {
   let left = most;
   for (let i = 0; i < ring.length && left > 0; i++) {
@@ -168,7 +169,7 @@ function streetDormers(c, b, ring, runs, over, { every = 2, most = 5, w = 1.5, h
     const room = f.span / 2 - w / 2 - end;
     if (room < 0) continue;
     const plane = over(i, f);
-    if (!plane || plane.slope < .45 || plane.slope * (plane.room - set) < h + peak + .15) continue;
+    if (!plane || plane.slope < .45 || (plane.high ?? plane.slope * (plane.room - set)) < h + peak + .15) continue;
     const { windows } = windowBays(b, f), fits = windows.filter(({ offset }) => Math.abs(offset) <= room);
     let shown = fits.filter(({ bay }) => bay % every === b.variation % every);
     if (!shown.length && !f.run) shown = fits.length ? [fits[fits.length >> 1]] : [{ offset: 0, bay: 0 }];
@@ -219,7 +220,7 @@ function hipRoof(c, b, ring, top, solids, { pitch = b.pitch ?? .42, most = 4.2, 
 // The roofs with a ridge over four walls (gable, bent, front): a gable at each
 // end, or one that stands up past the roof as a front of its own
 function ridgeTop(c, b, ring, top, solids, runs) {
-  const { bodies } = c, shed = isShed(b.type, b.district), rows = ridgeRows(ring, b.corners, b.eaves), roof = new RoofFaces(c), n = ring.length;
+  const shed = isShed(b.type, b.district), rows = ridgeRows(ring, b.corners, b.eaves), roof = new RoofFaces(c), n = ring.length;
   // (a terrace's roofs meet on the lot line: a hair short of it, a dotted line of sky and wall showed between them)
   const gutter = b.side, verge = Math.min(b.side > 1.5 ? .45 : .3, gutter);
   const over = [b.eaves, b.eaves + 2].map(k => { for (let i = b.corners[k % 4]; i !== b.corners[(k + 1) % 4]; i = (i + 1) % n) if (b.party[i]) return Math.min(EAVES, gutter); return EAVES; });
@@ -311,7 +312,9 @@ function mansardTop(c, b, ring, top, solids, reach, runs) {
   }
   stacks(c, b, base, made, y1, c.distant ? 1 : 2, 1.5);
   const flat = b.relief?.run.form * 13 % 1 < .4;
-  streetDormers(c, b, ring, runs, () => ({ out, y: y0, slope, room: run, foot: y0 + .46 }), { most: 6, w: 1.5, h: flat ? 1.9 : 1.7, peak: .55, set: out + .22, end: 1.1, flat });
+  // (which get one is settled by the roof as it is close to: the far one's
+  // eave is a hand further out and its slope less steep, and had room for none)
+  streetDormers(c, b, ring, runs, () => ({ out, y: y0, slope, room: run, foot: y0 + .46, high: b.rise / b.run * (b.run - .22) }), { most: 6, w: 1.5, h: flat ? 1.9 : 1.7, peak: .55, set: out + .22, end: 1.1, flat });
   // (from the same outline at every distance: the wider one's put the stair head elsewhere)
   const floor = c.distant ? offsetPolygonMapped(ring, (p, q, k) => b.closed[k] ? 0 : -b.run)?.points : deck;
   if (floor) roofDetails(c, b, floor, y1 - .16);
@@ -677,7 +680,7 @@ function* oddTopSteps(c, b, { ring, lowerTop, height, trim, solids, reach, rando
     const { deck } = cornice(bodies, ring, lowerTop, trim, b.deck, b.wall, .3, [], reach, b.lotLocal, c.distant);
     shape = b.over; top = G + height;
     if (b.area - calcPolygonArea(shape) > 150) roofDetails(c, { ...b, floors: b.setbackFloors, area: b.area - calcPolygonArea(shape) }, deck, lowerTop, [shape]);
-    bodies.prism(shape, lowerTop + .12, top, b.wall);
+    bodies.prism(shape, lowerTop + .12, wallTop(c, top), b.wall);
   }
   crownStorey(c, b, shape, top - 3.6, top);
   if (!free) {

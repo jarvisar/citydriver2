@@ -15,7 +15,9 @@ import { insidePolygon, distanceToPolyline, polygonBounds, calcPolygonArea } fro
 // Stands in for a cell a roof is built in, at the origin
 function cell(distant) {
   const colliders = [], c = { distant, east: 0, start: 0, bodies: new Surface(), materials: {}, features: { buildings: [], colliders }, boxes: [],
-    box: (x, y, s, w, h, d) => c.boxes.push({ x, y, s, w, h, d }), item: () => ({}), signFace: () => {},
+    // (and its windows, however they are drawn)
+    glass: 0,
+    box: (x, y, s, w, h, d, colour, kind) => { if (kind === 'glass' || kind === 'lit') c.glass++; c.boxes.push({ x, y, s, w, h, d }); }, item: key => { if (/^distant-(glass|lit)$/.test(key)) c.glass++; return {}; }, signFace: () => {}, farSign: () => {},
     polygonSolid(points, top) {
       if (distant) return null;
       const corners = points.map(([x, s]) => ({ x, z: -s })), x = corners.reduce((sum, p) => sum + p.x, 0) / corners.length, z = corners.reduce((sum, p) => sum + p.z, 0) / corners.length;
@@ -228,4 +230,14 @@ test('a gable front climbs to its middle and stands over the roof behind it', ()
     assert.deepEqual([points[0][0], points.at(-1)[0]], [half, 0]);
     for (let i = 1; i < points.length; i++) assert.ok(points[i][1] >= (half - points[i][0]) * slope + .1, `${kind} ${half}: the roof shows over it`);
   }
+});
+
+test('a mansard has the same dormers from afar', () => {
+  let dormers = 0;
+  for (const b of some('mansard', 40)) {
+    const near = raise(b, false).c.glass, far = raise(b, true).c.glass;
+    assert.equal(far, near, `${b.district}: ${far} windows in the roof far off and ${near} close to`);
+    dormers += near;
+  }
+  assert.ok(dormers > 20, `${dormers} dormers`);
 });

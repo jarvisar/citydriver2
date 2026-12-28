@@ -5,7 +5,7 @@ Taxi runs work like Crazy Taxi: a shift clock that fares add time to. The number
 ## Fares
 
 - A shift starts with its first fare. Taxi shift on the menus puts you in your cab where you are, with passengers waiting in rings around it, and the clock starts once someone is aboard. The task card says so at first, and again whenever the cab stands still. The pause menu has Free drive in place of Taxi shift, to go back to your own car. A cab the fleet owns has fares around it in free drive too, so stopping in a ring there starts a shift on the spot. So does a cab taken from the traffic, which comes by now and then. While you work as a cab, standing by or on a shift, the other cabs stay off the road. Test driving a cab you don't own shows none. End shift in the pause menu ends a shift early, with its results. Picking another mode there during a shift asks first, since that drops the shift without recording it.
-- Passengers waiting for a ride are never navigation targets. Stop in any pickup ring to pick them up. The route only shows up after they get in. Dropping them off, missing the fare or restarting clears the navigation.
+- Passengers waiting for a ride are never navigation targets. Stop in any pickup ring to pick them up. The route only shows up after they get in. Dropping them off, missing the fare or ending the shift clears the navigation.
 - Driving up to a ring shows where the passenger is going, who they are, the trip length and the fare.
 - Boarding and drop-off need the cab to be stopped for 0.45 seconds.
 - The drop-off zone is a stretch of the street in front of the destination, and the cab can stop anywhere within 8 m of it. A building's zone covers the middle half of its front. A park or square has no single door, so its zone runs along its side of the street, up to 40 m either way from the gate. Zones stop well short of junctions and never go onto a bridge. Fares are still measured to the entrance, so a long zone can save a few seconds.
@@ -43,7 +43,7 @@ Some single riders want something from the ride. Their ring badge has an icon, a
 
 | Icon | Rider | Rule |
 | --- | --- | --- |
-| Bolt | In a hurry | 30% less time, and arriving early pays double |
+| Bolt | In a hurry | 30% less time, and a Speedy arrival pays the fare twice instead of the usual early bonus |
 | Star | Thrill seeker | Stunts tip double |
 | Heart | Nervous | Pays half the fare again if the cab doesn't crash |
 
@@ -65,7 +65,7 @@ The nearest stop still wins if it's the only option. Over about 200 sampled grou
 
 ## Shift Goals
 
-Every shift picks three goals from a list of twelve: fares, riders, groups, Speedy arrivals, Speedy streak, combo, tips, near misses, Crazy stops, long rides, a full cab and satisfied special riders. The goals are seeded by the shift number, so restarting keeps the same goals.
+Every shift picks three goals from a list of twelve: fares, riders, groups, Speedy arrivals, Speedy streak, combo, tips, near misses, Crazy stops, long rides, a full cab and satisfied special riders. The goals are seeded by the shift number, so a shift left before its end leaves the same goals for the next one.
 
 Goal targets come in three tiers by driver rank. Rookie and Cabbie get tier one, Regular and Pro get tier two, and Veteran and above get tier three. The third goal is always one tier harder than the other two.
 
@@ -73,7 +73,7 @@ Completing a goal adds its bonus ($150 to $600) to the fleet balance. Bonuses do
 
 ## Career, Ranks and Records
 
-The career saves lifetime shifts, fares, riders, groups, earnings, tips and goal bonuses under `citydriver-taxi-career`. Career earnings set the driver rank. Shifts add their fare money and goal bonuses when they end. Money made anywhere else counts as it comes in: free drive's stunt chains, the share of a demolition run's damage that's paid out, and new places and jump stars. The pause menu's Progress panel shows the rank and how far it is to the next one.
+The career saves lifetime shifts, fares, riders, groups, earnings, tips and goal bonuses under `citydriver-taxi-career`. Career earnings set the driver rank. Fares and goal bonuses count as they are paid, and so does money made anywhere else: free drive's stunt chains, the share of a demolition run's damage that's paid out, and new places and jump stars. The pause menu's header shows the rank, and the garage's livery row and the shift's results show how far it is to the next one. A promotion is judged from the start of the shift or run, and the results of either name it with the livery it unlocks.
 
 | Rank | Career earnings |
 | --- | ---: |
@@ -91,4 +91,4 @@ Records are kept for most fares in a shift, best combo, longest Speedy streak, m
 
 ## Tests
 
-`npm test` covers the shift clock, overtime, special riders, drop-off zones, goal selection, goal completion, career totals, records, promotions, livery unlocks and group route penalties. With the dev server running, `npm run test:fleet` tests the results screen, the garage's cabs and goal bonuses in the browser.
+`npm test` covers the shift clock, overtime, special riders, drop-off zones, goal selection, goal completion, career totals, records, promotions, livery unlocks and group route penalties. `npm run test:fleet` tests the results screen, the garage's cabs and goal bonuses in the browser.

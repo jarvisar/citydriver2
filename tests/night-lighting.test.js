@@ -4,7 +4,8 @@ import * as THREE from 'three';
 import { NightLighting } from '../src/night-lighting.js';
 import { lampOn } from '../src/surface/light-map.js';
 import { stillState } from '../src/world/city-weather.js';
-import { CityChunk, CitydriverWorld, blockBatches } from '../src/world/citydriver-world.js';
+import { CityChunk, CitydriverWorld } from '../src/world/citydriver-world.js';
+import { blockBatches } from '../src/world/chunk-batches.js';
 import { CITY } from '../src/world/city.js';
 import { streetMap } from '../src/surface/street-map.js';
 import { LANTERN_HEIGHT } from '../src/world/city-assets.js';
@@ -111,12 +112,12 @@ test('a street\'s lamps come on one by one, the same near and far, and all of th
   } finally { lighting.dispose(); traffic.dispose(); world.dispose(); }
 });
 
-test('a car\'s beams stop at the car in front, and its brake lamps brighten as it slows', () => {
+test('a car\'s beams stop at the car in front, and its tail lamps brighten with its brakes', () => {
   const scene = new THREE.Scene(), world = { origin: 0, center: null, chunks: new Map(), lampRevision: 0, lights: null };
   // (out at sea, clear of any house)
   const OUT = 9000, body = z => { const car = new THREE.Group(); car.position.set(OUT, 24, z); return car; }, spec = { name: 'box', width: 1.6, length: 4 };
-  const lighting = new NightLighting(scene), player = { car: body(0), spec, carId: 'box', nightLights: [{}, {}], speed: 20 };
-  const ahead = { car: body(-14), spec, speed: 20 }, traffic = { enabled: true, vehicles: [ahead] };
+  const lighting = new NightLighting(scene), player = { car: body(0), spec, carId: 'box', nightLights: [{}, {}], brakeLamp: { value: 0 } };
+  const ahead = { car: body(-14), spec, brakeLamp: { value: 0 } }, traffic = { enabled: true, vehicles: [ahead] };
   try {
     const step = clock => lighting.update(world, player, traffic, { lamps: 1, clock }), tail = car => lightRow(lighting, car * 4 + 2).color[0];
     step(1); step(1.02);
@@ -124,13 +125,35 @@ test('a car\'s beams stop at the car in front, and its brake lamps brighten as i
     assert.ok(own.moment > 10 && own.moment < 16, `${own.moment} m to the back of the car in front`); assert.equal(other.moment, 46, 'nothing ahead of that one');
     assert.ok(own.tight > other.tight && own.color[0] > 0);
     const cruising = tail(0);
-    for (let i = 0; i < 30; i++) { player.speed -= .15; step(1.04 + i * .02); }
+    player.brakeLamp.value = 1; step(1.04);
     assert.ok(tail(0) > cruising * 1.5, `${tail(0)} braking, ${cruising} cruising`); assert.ok(Math.abs(tail(1) - cruising) < .05);
     // (two heads forward, two tails back, on its own two sides)
     const rows = [0, 1, 2, 3].map(i => lightRow(lighting, i));
     assert.ok(rows[0].z < -1.5 && rows[1].z < -1.5 && rows[2].z > 1.5 && rows[3].z > 1.5 && rows[0].x < OUT && rows[1].x > OUT);
     assert.ok(rows[0].dz < -.99 && rows[2].dz > .99);
   } finally { lighting.dispose(); }
+});
+
+test('the glow of the player\'s lamps stays on them as the body rocks', () => {
+  const lighting = new NightLighting(new THREE.Scene()), world = { origin: 0, center: null, chunks: new Map(), lampRevision: 0, lights: null }, traffic = { enabled: false, vehicles: [] };
+  for (const id of ['taxi', 'demolition']) {
+    const player = new DrivingController(citydriverRoute, { ...journeyStart(), u: 9000 }, id);
+    try {
+      const body = player.body.children.find(mesh => mesh.geometry?.attributes.part), { part, position } = body.geometry.attributes;
+      for (const [pitch, roll] of [[0, 0], [.05, 0], [-.05, .08]]) {
+        player.body.rotation.set(pitch, 0, roll); player.car.updateMatrixWorld(true);
+        lighting.update(world, player, traffic, { lamps: 1, clock: 1 });
+        // (the nearest of the lens's own corners to each glow, which hangs a hand's width off the lens)
+        for (const row of [0, 1, 2, 3].map(i => lightRow(lighting, i))) {
+          let near = Infinity;
+          for (let i = 0; i < part.count; i++) if (part.getY(i) === (row.dz < 0 ? 1 : 2)) near = Math.min(near, new THREE.Vector3().fromBufferAttribute(position, i).applyMatrix4(body.matrixWorld).distanceTo(new THREE.Vector3(row.x, row.y, row.z)));
+          row.near = near; (player.still ??= {})[row.dz < 0 ? 'head' : 'tail'] ??= near;
+          assert.ok(Math.abs(near - player.still[row.dz < 0 ? 'head' : 'tail']) < .02, `${id}: ${near.toFixed(3)} m off its lens, pitched ${pitch}`);
+        }
+      }
+    } finally { player.disposeModel(); }
+  }
+  lighting.dispose();
 });
 
 test('a lamp behind a building is not mirrored in the street', () => {
@@ -195,4 +218,34 @@ test('a car\'s beams stop at the house in front of it', () => {
     }
     assert.ok(tried > 5);
   } finally { lighting.dispose(); city.dispose(); }
+});
+
+test('at dusk the town\'s map keeps up with the lamps, a few frames at a time, and a signal is gathered before its glow shows', () => {
+  const scene = new THREE.Scene(), lighting = new NightLighting(scene, null), painted = [];
+  const lights = { splashes: rows => { rows.count = 1; return { minX: 0, maxX: 60, minZ: 0, maxZ: 60 }; }, townRevision: 0, litRevision: 0 };
+  const lens = (y, index) => ({ x: 0, y, z: -128, index }), colors = new Float32Array([0, 1, 0, 0, 0, 0, 0, 0, 0]), matrices = new Float32Array(48).fill(1);
+  const signal = { mesh: { instanceColor: { array: colors }, instanceMatrix: { array: matrices } }, lenses: [lens(30, 0), lens(29, 1), lens(28, 2)], x: 0, z: -128, dx: 0, dz: 1 };
+  const world = { origin: 0, center: null, chunks: new Map([['0,0', { features: { lamps: [], shopLights: [] }, signalLamps: [signal], signalMesh: {} }]]), lampRevision: 0, lights };
+  const player = { car: new THREE.Object3D(), nightLights: [], spec: {} }, paint = lighting.painter.paintTown;
+  lighting.painter.paintTown = function (...args) { painted.push({ frame, level }); return paint.apply(this, args); };
+  // (all the street lamps come on in about 35 s)
+  let frame = 0, level = 0;
+  try {
+    for (; level < 1; frame++, level = frame / (35 * 60)) lighting.update(world, player, { enabled: false }, { lamps: level });
+    for (let i = 1; i < painted.length; i++) {
+      const wait = painted[i].frame - painted[i - 1].frame, step = painted[i].level - painted[i - 1].level;
+      // (a lamp's whole start is .06 of the level: a tenth of it at a time at most)
+      assert.ok(wait >= 4 && step < .006, `${step.toFixed(4)} after ${wait} frames`);
+    }
+    assert.ok(painted.length > 200, `${painted.length} paintings`);
+    assert.equal(lighting.painter.townLevels.value.w, 1, 'steadily, whatever the lamps near by do'); assert.ok(lighting.painter.townLevels.value.x > .99);
+    // Steady again, it is left alone until a cell's lights come on
+    let count = painted.length;
+    for (let i = 0; i < 60; i++, frame++) lighting.update(world, player, { enabled: false }, { lamps: 1 });
+    assert.ok(painted.length <= count + 1); count = painted.length;
+    lights.litRevision++; for (let i = 0; i < 6; i++, frame++) lighting.update(world, player, { enabled: false }, { lamps: 1 });
+    assert.equal(painted.length, count + 1);
+    // (128 m off, inside the span its glow comes up over)
+    assert.equal(lighting.signals.length, 1); assert.equal(lighting.halos.geometry.instanceCount, 1);
+  } finally { lighting.dispose(); }
 });

@@ -1,38 +1,27 @@
 // Screenshots around the generated city for checking the world by eye:
 // harbor, river and bridge, a park, downtown, a junction, a taxi pickup,
-// autodrive and night. Starts its own dev server.
-// node scripts/city-tour.mjs [seed] [outDir]
+// autodrive and night.
+// npm run review:tour [-- seed outDir]
 import { mkdir } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { chromium } from '@playwright/test';
-import { createServer } from 'vite';
+import { launch, openGame, serve } from './browser.mjs';
 
 const seed = process.argv[2] ?? '4817', out = process.argv[3] ?? '.artifacts/tour';
 await mkdir(out, { recursive: true });
-const server = await createServer({ server: { port: 0, host: '127.0.0.1' } });
-await server.listen();
-const executablePath = [process.env.CHROME_PATH, '/opt/pw-browsers/chromium'].find(candidate => candidate && existsSync(candidate));
-const browser = await chromium.launch({ ...(executablePath ? { executablePath } : {}), args: ['--enable-webgl', '--ignore-gpu-blocklist', '--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-const errors = [];
+const server = await serve(), browser = await launch(), errors = [];
 try {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 }, deviceScaleFactor: 1 });
-  page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-  page.setDefaultTimeout(120000);
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?seed=${seed}`);
-  await page.waitForFunction(() => document.querySelector('#loading.loaded') && window.__citydriver);
+  const page = await openGame(browser, server.url, { seed, errors, query: '' });
   await page.click('#free-drive');
   await page.waitForTimeout(500);
   // Teleport the car and settle the world around it
-  const place = (pose, view = 2) => page.evaluate(({ pose, view }) => {
+  const place = pose => page.evaluate(pose => {
     const g = window.__citydriver, v = g.vehicle;
     v.s = pose.s; v.u = pose.u; v.heading = pose.heading ?? v.heading; v.speed = 0; v.update(0, {});
     g.world.update(v.s, v.u); while (g.world.pending.length || g.world.distantPending.length) g.world.update(v.s, v.u); g.world.far.buildAll(); g.world.update(v.s, v.u);
-    g.rendering.setView(view); g.rendering.snap();
+    g.rendering.setView('third'); g.rendering.snap();
     v.render(0, g.world.origin); g.rendering.update(v.car, 1, g.world.origin);
     g.traffic.reset(v.route, v.s, 'city', v.u);
     return { s: v.s, u: v.u, chunks: g.world.chunks.size };
-  }, { pose, view });
+  }, pose);
   const shot = async name => { await page.waitForTimeout(700); await page.screenshot({ path: `${out}/${name}.png` }); console.log('shot', name); };
   const poses = await page.evaluate(() => {
     const g = window.__citydriver, city = g.city, nav = g.nav;
@@ -52,7 +41,7 @@ try {
   console.log('poses', JSON.stringify(poses));
   for (const [name, pose] of Object.entries(poses)) {
     if (!pose) continue;
-    console.log(name, JSON.stringify(await place(pose, 4)));
+    console.log(name, JSON.stringify(await place(pose)));
     await shot(`${name}-chase`);
     if (name === 'harbor' || name === 'downtown') { await page.evaluate(() => { const g = window.__citydriver; g.rendering.setView('overhead'); g.rendering.update(g.vehicle.car, 1, g.world.origin); }); await shot(`${name}-far`); }
   }

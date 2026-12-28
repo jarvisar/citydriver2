@@ -2,24 +2,13 @@
 // pointers. CDP dispatches physical touches, including compatibility clicks.
 import assert from 'node:assert/strict';
 import { mkdir } from 'node:fs/promises';
-import { chromium } from '@playwright/test';
-import { createServer } from 'vite';
+import { launch, openGame, serve } from './browser.mjs';
 
-const out = process.argv[2] ?? '.scratch/touch-camera';
+const out = process.argv[2] ?? '.artifacts/touch-camera';
 await mkdir(out, { recursive: true });
-const server = await createServer({ server: { port: 0, host: '127.0.0.1', watch: null, hmr: false }, logLevel: 'error' });
-await server.listen();
-let browser;
+const server = await serve(), browser = await launch(), errors = [];
 try {
-  // The headless shell, not full Chrome, which takes the computer's real cursor when the page locks the pointer
-  browser = await chromium.launch({ ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH } : {}), args: [...(process.platform === 'win32' ? ['--use-angle=d3d11', '--enable-gpu'] : []), '--ignore-gpu-blocklist'] });
-  const page = await browser.newPage({ viewport: { width: 390, height: 844 }, isMobile: true, hasTouch: true });
-  const errors = [];
-  page.setDefaultTimeout(120000);
-  page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?seed=4817&ao=0`);
-  await page.waitForFunction(() => window.__citydriver && document.querySelector('#loading.loaded'));
+  const page = await openGame(browser, server.url, { width: 390, height: 844, touch: true, errors });
   await page.tap('#free-drive');
   await page.waitForFunction(() => window.__citydriver.started && !window.__citydriver.paused && !window.__citydriver.changingJourney);
   await page.evaluate(() => { const g = window.__citydriver; g.traffic.setEnabled(false); g.graphics.setMode('basic'); });
@@ -258,4 +247,4 @@ try {
   await touch('touchCancel', []);
   console.log('on foot: first-person strafe and independent camera drag passed');
   assert.deepEqual(errors, []);
-} finally { await browser?.close(); await server.close(); }
+} finally { await browser.close(); await server.close(); }

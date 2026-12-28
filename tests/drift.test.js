@@ -11,6 +11,7 @@ import { DriftEffects, STAGE_COLOURS } from '../src/drift-effects.js';
 import { TaxiRun, TIPS } from '../src/taxi-run.js';
 import { taxiHudModel } from '../src/run-hud-model.js';
 import { cueNotes } from '../src/audio/cues.js';
+import { thirdPersonDrivingInput } from '../src/touch-stick.js';
 
 const STEP = 1 / 120, GROUND = 24;
 // A flat open road, and a ramp in it `at` meters north for the jumps
@@ -315,10 +316,29 @@ test('sparks fly in the stage\'s color, a burst at each stage, flames while a tu
     effects.sparks.getColorAt(older, colour);
     assert.ok(older >= 0 && colour.b > colour.r && new THREE.Color(STAGE_COLOURS[1]).b > .9, 'cooled to blue');
     input = {}; frame(.1);
-    assert.equal(effects.flames.count, 4, 'flames from the back');
+    assert.equal(effects.flames.count, 8, 'flames from the back');
+    // Seen from the chase camera's side of the car they have a length to them, and they flicker one by one
+    const lengths = () => Array.from({ length: 8 }, (_, i) => { effects.flames.getMatrixAt(i, matrix); return new THREE.Vector3().setFromMatrixColumn(matrix, 2).length(); }), matrix = new THREE.Matrix4(), first = lengths();
+    assert.ok(Math.max(...first) > .8, `${Math.max(...first)} m`);
+    frame(.03);
+    const change = lengths().map((length, i) => length / first[i]); assert.ok(Math.max(...change) - Math.min(...change) > .05, 'each at its own pace');
     frame(1);
     assert.equal(effects.flames.count, 0, 'out when the turbo is');
     assert.equal(effects.warmupObjects().length, 4);
+  } finally { effects.dispose(); c.disposeModel(); }
+});
+
+test('tire marks are laid end to end, none over the last, on a straight and round a bend', () => {
+  const scene = new THREE.Scene(), c = car(), effects = new DriftEffects(scene, () => .5);
+  scene.add(c.car);
+  try {
+    for (let i = 0; i < 90; i++) { c.speed = 18; c.update(1 / 60, { right: 1, handbrake: true }); c.render(1, 0); effects.update(c, 1 / 60); }
+    const { count, geometry } = effects.marks, p = geometry.attributes.position.array, edge = (i, k) => [0, 1, 2, 3, 4, 5].map(j => p[i * 12 + k * 6 + j]);
+    assert.ok(count > 20); assert.equal(geometry.drawRange.count, count * 6);
+    let joined = 0;
+    // (the two wheels lay by turns: each length begins on the very edge an earlier one ended on)
+    for (let i = 2; i < count; i++) joined += [1, 2, 3].some(back => i >= back && edge(i, 0).every((value, j) => value === edge(i - back, 1)[j]));
+    assert.ok(joined >= count - 4, `${joined} of ${count}`);
   } finally { effects.dispose(); c.disposeModel(); }
 });
 
@@ -343,4 +363,31 @@ test('every car\'s flames start on its back, low down, both sides', () => {
 test('each stage chimes a step higher', () => {
   const tops = [1, 2, 3].map(stage => Math.max(...cueNotes('drift', { stage }).map(note => note.step)));
   assert.ok(tops[0] < tops[1] && tops[1] < tops[2]);
+});
+
+test('a Crazy stop takes a drift or the handbrake: the touch stick let go stops as hard, and is none', () => {
+  // Into a ring at 15 m/s, `input(t)` the seconds since. Ends with someone aboard.
+  const stop = input => {
+    const c = car('taxi', 15), run = new TaxiRun(); c.arcade = true; run.start(c);
+    const fare = { ...run.customers.find(customer => customer.passengers === 1), s: 24 + 9, u: 0, id: 'here' };
+    run.customers = [fare]; run.blockedPickup = null;
+    try {
+      let t = 0;
+      for (let i = 0; i < 120 * 6 && run.status === 'pickup'; i++) {
+        const inside = Math.abs(c.s - fare.s) < 8; if (inside) t += STEP;
+        c.update(STEP, inside ? input(t) : { forward: .3 }); run.update(STEP, c);
+      }
+      assert.equal(run.status, 'driving', 'stopped in the ring');
+      return run.crazyStops;
+    } finally { c.disposeModel(); }
+  };
+  assert.equal(stop(t => thirdPersonDrivingInput({ x: 0, y: 0 }, t)), 0, 'the thumb lifted');
+  assert.equal(stop(() => ({ brake: 1 })), 0, 'the brake');
+  assert.equal(stop(t => ({ brake: 1, handbrake: t < .3, right: t < .3 ? 1 : 0 })), 1, 'drifting in');
+  assert.equal(stop(t => ({ ...thirdPersonDrivingInput({ x: 0, y: 0 }, t), handbrake: true })), 1, 'the Drift button held as the thumb lifts');
+});
+
+test('the glow at the back wheels pulses at the same pace at any frame rate', () => {
+  const phase = hz => { const effects = new DriftEffects(new THREE.Scene()), c = car('taxi', 18); try { for (let i = 0; i < hz * 2; i++) { c.update(1 / hz, { forward: 1, right: 1, handbrake: true }); effects.update(c, 1 / hz, true); } return effects.flicker; } finally { effects.dispose(); c.disposeModel(); } };
+  assert.ok(Math.abs(phase(60) / phase(240) - 1) < .1);
 });

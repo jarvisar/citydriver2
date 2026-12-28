@@ -36,4 +36,4 @@ npm run pwa:screenshots
 npm run test:pwa
 ```
 
-These generate the icons, capture desktop and mobile screenshots, and test installing, offline driving and cache updates from both the root and a subdirectory. Set `CHROME_PATH` if Chrome isn't in the default location.
+These generate the icons, capture the desktop and mobile screenshots and the README's pictures, and test installing, offline driving and cache updates from both the root and a subdirectory.

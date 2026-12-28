@@ -1,6 +1,7 @@
 import { CityMapCache, drawParkedCar } from './city-map.js';
 import { CITY_PLACES, PLACE_TYPES } from './world/city-places.js';
 import { CityExploration, cityPlaces } from './city-exploration.js';
+import { lengthText, onUnitsChange, scaleBar } from './units.js';
 import { taxiRoute, STOP_RADIUS } from './taxi-run.js';
 import { goalProgress } from './taxi-goals.js';
 import { contractProgress, CONTRACT_SECONDS } from './demolition-run.js';
@@ -12,15 +13,12 @@ const MAP_SCALE = .36, SMALL_MAP = 180, MAP_KEY = 'citydriver-street-map';
 // A ramp, for the notebook's jumps
 const RAMP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18V9Z" fill="currentColor"/></svg>';
 const EMPTY = [];
-// What a place found pays into the fleet balance, the first of its kind more
-export const PLACE_PAY = 50, KIND_PAY = 100;
-export const placePay = found => found.reduce((sum, { first }) => sum + (first ? KIND_PAY : PLACE_PAY), 0);
 export class CityGuide {
   constructor(notify, position) {
     // Discoveries last only for the visit: clear any an older build saved
     try { localStorage.removeItem('citydriver-city-notebook-v1'); } catch { /* Optional storage. */ }
     this.exploration = new CityExploration(); this.notify = notify; this.position = position;
-    // (the places found since a run began, for its results)
+    // (what was found since a run began, for its results: { place, first })
     this.lately = [];
     this.mapCache = new CityMapCache();
     this.canvas = $('city-map'); this.ctx = this.canvas.getContext('2d');
@@ -37,6 +35,7 @@ export class CityGuide {
     this.setExpanded(shown);
     $('city-notebook').innerHTML = PLACE_TYPES.map((type, index) => { const kind = CITY_PLACES[type]; return `<div class="notebook-place" data-place-type="${type}" title="${kind.description}" style="--place-color:${kind.color}"><span class="notebook-stamp">${index + 1}</span><span><strong>${kind.label}</strong><small>${kind.short}</small></span><span class="notebook-check" aria-hidden="true">○</span></div>`; }).join('');
     pressOnRelease($('city-map-toggle'), () => this.toggle());
+    onUnitsChange(() => { this.shown = null; this.refreshJumps(); });
     this.refreshNotebook();
   }
   // The arrow button, N, or the Street map setting: kept for later visits
@@ -63,7 +62,7 @@ export class CityGuide {
   refreshNotebook() {
     const e = this.exploration, total = PLACE_TYPES.length;
     $('city-stamps').textContent = `${e.found.size} / ${total}`;
-    $('city-notebook-progress').textContent = e.found.size === total ? `All ${total} found.` : `${e.found.size} / ${total} found. Drive past a place, or drop a fare there, to stamp it.`;
+    $('city-notebook-progress').textContent = e.found.size === total ? `All ${total} found.` : `${e.found.size} / ${total} found. Drive past a place or drop off a fare there to find it.`;
     for (const row of document.querySelectorAll('[data-place-type]')) {
       const kind = CITY_PLACES[row.dataset.placeType], all = cityPlaces().filter(place => place.type === row.dataset.placeType);
       const names = all.filter(place => e.seen.has(place.id)).map(place => place.name), more = all.length - names.length;
@@ -84,14 +83,14 @@ export class CityGuide {
       const site = sites.find(each => each.id === Number(row.dataset.jump)), best = book.best.get(site.id), stars = book.stars(site);
       const where = site.kind === 'river' ? `The unfinished bridge by ${site.where}` : `By ${site.where}`;
       row.dataset.found = String(best !== undefined);
-      row.querySelector('small').textContent = best === undefined ? where : `${where} · best ${best} m`;
+      row.querySelector('small').textContent = best === undefined ? where : `${where} · best ${lengthText(best)}`;
       row.querySelector('.notebook-check').textContent = starText(stars);
-      row.setAttribute('aria-label', `${site.name}, ${where}: ${best === undefined ? 'not jumped yet' : `best ${best} meters, ${stars} of 3 stars`}`);
+      row.setAttribute('aria-label', `${site.name}, ${where}: ${best === undefined ? 'not jumped yet' : `best ${lengthText(best)}, ${stars} of 3 stars`}`);
     }
-    $('city-jumps-progress').textContent = sites.length ? `${book.landed} / ${sites.length} landed. Take a run at a ramp: stars for how far you fly.` : 'This city has no named jumps.';
+    $('city-jumps-progress').textContent = sites.length ? `${book.landed} / ${sites.length} landed. Longer jumps earn more stars.` : 'This city has no named jumps.';
     const r = book.records, records = $('city-jump-records');
     records.hidden = !r.longest;
-    records.textContent = r.longest ? ['Best ever', `${r.longest} m`, `${r.air.toFixed(1)} s in the air`, r.turns ? `${r.turns * 360} spin` : ''].filter(Boolean).join(' · ') : '';
+    records.textContent = r.longest ? ['Best ever', lengthText(r.longest), `${r.air.toFixed(1)} s in the air`, r.turns ? `${r.turns * 360} spin` : ''].filter(Boolean).join(' · ') : '';
   }
   // Every new place is news: the first of a kind stamps the notebook, and
   // another of a kind says how many there are
@@ -105,7 +104,7 @@ export class CityGuide {
     if (found.some(each => each.first)) count = e.found.size === total ? `all ${total} found` : `${e.found.size} / ${total}`;
     else if (one) { const all = cityPlaces().filter(place => place.type === one.type); count = `${all.filter(place => e.seen.has(place.id)).length} of ${all.length}`; }
     this.notify(['Found ' + list, kind, count].filter(Boolean).join(' · '), found);
-    this.lately.push(...found.map(({ place }) => place));
+    this.lately.push(...found);
     this.refreshNotebook();
   }
   // The places found so far, for the maps
@@ -293,7 +292,8 @@ export class CityGuide {
     ctx.fillText('N', 21 - sin * 13, 22 - cos * 13); ctx.restore();
     // (a small map has no room for its scale)
     if (width < SMALL_MAP) return;
-    ctx.fillStyle = '#b3c4ba'; ctx.font = '8px sans-serif'; ctx.fillText('100 m', width - 37, height - 9);
-    ctx.fillRect(width - 43, height - 19, 100 * scale, 1);
+    const bar = scaleBar(), length = bar.meters * scale;
+    ctx.fillStyle = '#b3c4ba'; ctx.font = '8px sans-serif'; ctx.textAlign = 'center'; ctx.fillText(bar.text, width - 7 - length / 2, height - 9); ctx.textAlign = 'start';
+    ctx.fillRect(width - 7 - length, height - 19, length, 1);
   }
 }

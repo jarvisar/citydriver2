@@ -36,7 +36,8 @@ test('HUD pointer presses free keyboard focus while keyboard activation keeps it
 const directions = [[0, 1], [0, -1], [1, 0], [-1, 0], [1, 1], [-1, 1], [1, -1], [-1, -1]];
 
 test('touch travel follows screen direction across city cameras and distant coordinates', () => {
-  for (const route of [citydriverRoute]) {
+  // (some cities have no street as far out as this goes, and a car sinks in the sea: dry land here)
+  for (const route of [{ ...citydriverRoute, water: null }]) {
     for (const offset of [[-220, 245, 260], [260, 245, 220]]) {
       for (const aspect of [390 / 844, 844 / 390]) {
         const camera = cameraAt(offset, aspect);

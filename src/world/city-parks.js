@@ -10,11 +10,13 @@ import { difference, solids } from '../mapgen/booleans.js';
 // on its own, as one of the city's open-air places (see city-places.js): walks
 // in from its corners and the middles of its long sides to a paved circle,
 // and in the circle and round it what the square is for. A fountain square
-// has its fountain and a cafe's tables, a clocktower square its tower, a
+// has its fountain and a cafe's tables, a clocktower square its tower in the
+// middle of a great dial, flower beds at its foot and a kiosk's tables, a
 // sculpture garden its sculptures, a botanical garden a glasshouse among
 // flower beds, and a market square rows of stalls. Trees line every square's
 // edge. A paved square has a promenade under two rows of them all round,
-// and lawns between its walks; a lawn has its trees in groves. Trees, lamps
+// lawns between its walks, and planters and flower beds beside those; a lawn
+// has its trees in groves. Trees, lamps
 // and benches ask `parkClear` where they may stand.
 export const SQUARE_WALK = 1.8;
 // The square designs that are paved
@@ -163,6 +165,35 @@ function assignDesigns(entries) {
   return designs;
 }
 
+// How wide a paved square's promenade is, between its edge and its lawns, by
+// how far its middle is from its edge: 0 where there is no room for lawns
+const promenadeWidth = d => d > 40 ? 17 : d > 24 ? 13 : d > 14 ? 8.5 : 0;
+// The gaps between the walks round a square's circle, widest first
+function walkGaps(walks, centre) {
+  const angles = walks.filter(walk => walk.length === 2).map(([p]) => Math.atan2(p.y - centre.y, p.x - centre.x)).sort((a, b) => a - b);
+  return angles.map((a, i) => { const wide = (angles[i + 1] ?? angles[0] + Math.PI * 2) - a; return { at: a + wide / 2, wide }; }).sort((a, b) => b.wide - a.wide);
+}
+
+// On one side of a walk, a planter where it comes to the lawns (`panels`) and a
+// flower bed past that, clear of its lanterns and benches: those stand 9 m
+// along it and every 26 m from there, and 22 and every 40 (see placeStreetFurniture)
+function walkPlanting([a, b], side, panels, index) {
+  const length = Math.hypot(b.x - a.x, b.y - a.y), tx = (b.x - a.x) / length, ty = (b.y - a.y) / length, planting = [];
+  const beside = (t, across) => ({ x: a.x + tx * t - ty * side * across, y: a.y + ty * t + tx * side * across });
+  const lawn = t => { const p = beside(t, SQUARE_WALK + 3.4); return panels.some(panel => insidePolygon(p, panel.outer)); };
+  const free = (t, half) => ![[9, 26], [22, 40]].some(([from, every]) => Math.abs((t - from) - every * Math.max(0, Math.round((t - from) / every))) < half + 1.4);
+  let start = 4;
+  while (start < length && !lawn(start)) start += .5;
+  if (start + 4 > length) return planting;
+  const flank = [start - 1, start + .5, start - 2.5].find(t => t > 6 && free(t, 1.2));
+  if (flank) planting.push({ kind: 'planter', ...beside(flank, SQUARE_WALK + 2), r: 1.4 });
+  for (let t = Math.max(start, flank ?? 0) + 4; t < length - 4; t += 1) if (free(t, 2.3) && lawn(t - 2) && lawn(t + 2)) {
+    planting.push({ kind: 'bed', ...beside(t, SQUARE_WALK + 1.6), yaw: Math.atan2(ty, tx), w: 4.6, d: 2.2, colour: BED_COLOURS[(index + Math.round(t) + (side > 0 ? 1 : 0)) % BED_COLOURS.length], r: 2.6 });
+    break;
+  }
+  return planting;
+}
+
 // A point `along` the square's axis and `across` it from (x, y)
 const onAxis = (x, y, angle, along, across) => ({ x: x + Math.cos(angle) * along - Math.sin(angle) * across, y: y + Math.sin(angle) * along + Math.cos(angle) * across });
 
@@ -183,10 +214,12 @@ export function squareLayout(park, design, index) {
   if (design === 'farmersmarket') radius = clamp(d * .5, 15, 26);
   else if (design === 'garden') radius = clamp(d * .5, 11, 19);
   else if (design === 'art') radius = clamp(d * .26, 8, 12);
+  else if (design === 'clock' && !circus) radius = clamp(d * .36, 10.5, 15);
   else radius = clamp(d * .3, 9, circus ? 11 : 15);
   radius = Math.min(radius, d - 4);
   const walks = circus ? circusWalks(ring, centre, radius) : squareWalks(ring, centre, radius, d > 22);
-  const inner = radius - SQUARE_WALK;
+  const inner = radius - SQUARE_WALK, gaps = walkGaps(walks, centre), promenade = PAVED.has(design) && !circus ? promenadeWidth(d) : 0;
+  let terrace = null;
   if (design === 'plaza') {
     // A cafe's tables on the paving, on the side away from the busiest walk,
     // their parasols 3.9 m apart and a meter clear of the fountain's rim
@@ -201,10 +234,22 @@ export function squareLayout(park, design, index) {
     }
   } else if (design === 'clock') {
     features.push({ kind: 'clocktower', x: centre.x, y: centre.y, yaw: axis, height: circus ? 14 : 17, r: 4.6 });
-    // Four clipped trees in planters on the diagonals round it
-    if (!circus && inner > 9) for (let k = 0; k < 4; k++) {
-      const p = onAxis(centre.x, centre.y, axis + Math.PI / 4 + k * Math.PI / 2, inner - 2.6, 0);
-      features.push({ kind: 'planter', x: p.x, y: p.y, r: 1.4 });
+    // Four flower beds round its steps, inside the dial (see squareInlay),
+    // and across the circle from it a kiosk with a cafe's tables either side,
+    // on a terrace of its own between two walks
+    if (!circus) for (let k = 0; k < 4; k++) {
+      const angle = axis + Math.PI / 4 + k * Math.PI / 2, p = onAxis(centre.x, centre.y, angle, 7.6, 0);
+      features.push({ kind: 'bed', x: p.x, y: p.y, yaw: angle + Math.PI / 2, w: 5.5, d: 2.2, colour: BED_COLOURS[(index + k % 2) % BED_COLOURS.length], r: 3 });
+    }
+    const spots = circus ? [] : gaps.filter(gap => gap.wide > 1.1).map(gap => ({ ...gap, ...onAxis(centre.x, centre.y, gap.at, radius + 5.9, 0) }));
+    const spot = spots.map(p => ({ ...p, room: insidePolygon(p, ring) ? Math.min(distanceToRing(p, ring), 16) + p.wide : 0 })).sort((a, b) => b.room - a.room)[0];
+    if (spot?.room > 9.5) {
+      terrace = spot;
+      features.push({ kind: 'kiosk', x: spot.x, y: spot.y, yaw: spot.at, r: 3.2 });
+      [-8.8, -5.2, 5.2, 8.8].forEach((across, k) => {
+        const p = onAxis(spot.x, spot.y, spot.at, -.6, across);
+        features.push({ kind: 'cafe', x: p.x, y: p.y, yaw: spot.at, r: 1.8, colour: k % 3 ? '#f1e6cc' : STALL_COLOURS[index % STALL_COLOURS.length] });
+      });
     }
   } else if (design === 'art') {
     // The centerpiece stands in a round pool; smaller works line the walks
@@ -248,23 +293,45 @@ export function squareLayout(park, design, index) {
       features.push({ kind: 'cafe', x: p.x, y: p.y, yaw: axis, r: 1.8, colour: '#f1e6cc' });
     }
   }
-  // Nothing out on the lawn stands in the way of another walk
+  // A paved square's lawns: inside its promenade, between its walks and
+  // clear of the circle
   const straight = walks.filter(walk => walk.length === 2);
+  let panels = [];
+  if (promenade) {
+    const inset = offsetPolygon(ring, -promenade), onTerrace = terrace && [-8.5, 8.5].map(across => onAxis(terrace.x, terrace.y, terrace.at, .4, across));
+    if (inset.length >= 3) panels = difference([inset], solids([...straight.map(walk => bufferPolyline(walk, SQUARE_WALK + 2.6)), ...(terrace ? [bufferPolyline(onTerrace, 4.4)] : []),
+      circle(centre.x, centre.y, radius + SQUARE_WALK + 4, 32)])).filter(piece => calcPolygonArea(piece.outer) > 90 && (deepestPoint(piece.outer)?.distance ?? 0) > 2.2);
+    // Clipped trees in planters round the circle, between the walks, and the
+    // planting beside those
+    for (const { at, wide } of gaps) if (at !== terrace?.at) for (const k of wide > 1.7 ? [-1, 1] : wide > .75 ? [0] : []) {
+      const p = onAxis(centre.x, centre.y, at + k * wide / 6, radius + 4.1, 0);
+      features.push({ kind: 'planter', x: p.x, y: p.y, r: 1.4 });
+    }
+    for (const walk of straight) for (const side of [-1, 1]) features.push(...walkPlanting(walk, side, panels, index));
+  }
+  // Nothing out on the lawn stands in the way of another walk, nor two pieces in one spot
   for (let i = features.length - 1; i >= 0; i--) {
     const f = features[i];
     if (Math.hypot(f.x - centre.x, f.y - centre.y) < inner) continue;
     const half = f.kind === 'bed' ? f.d / 2 : f.kind === 'sculpture' ? 1.2 : 1.5;
     if (straight.some(walk => distanceToPolyline(f, walk) < SQUARE_WALK + half + .4)) features.splice(i, 1);
+    else if (PAVED.has(design) && (distanceToRing(f, ring) < f.r + 2 || features.some((other, k) => k < i && Math.hypot(f.x - other.x, f.y - other.y) < f.r + other.r))) features.splice(i, 1);
   }
-  // A paved square's lawns: inside its promenade, between its walks and
-  // clear of the circle
-  let panels = [];
-  if (PAVED.has(design) && !circus && d > 24) {
-    const inset = offsetPolygon(ring, -(d > 40 ? 17 : 13));
-    if (inset.length >= 3) panels = difference([inset], solids([...walks.filter(walk => walk.length === 2).map(walk => bufferPolyline(walk, SQUARE_WALK + 2.6)),
-      circle(centre.x, centre.y, radius + SQUARE_WALK + 4, 32)])).filter(piece => calcPolygonArea(piece.outer) > 90);
+  return { design, walks, plaza: { x: centre.x, y: centre.y, radius: inner, kind: design }, features, panels, paved: PAVED.has(design), promenade, axis, circus };
+}
+
+// What is set in the paving of a square's circle, whose edge is `reach` from
+// its middle: a band round its edge, and round a clocktower a dial's twelve
+// hours between that and a second. Rings of points, apart from each other; a band has its inside as a hole.
+export function squareInlay({ plaza, axis, circus }, reach) {
+  const band = (r, wide) => ({ outer: circle(plaza.x, plaza.y, r, 48), holes: [circle(plaza.x, plaza.y, r - wide, 48).reverse()] }), inlay = [band(reach, .5)];
+  if (plaza.kind !== 'clock' || circus) return inlay;
+  inlay.push(band(reach - 3.7, .3));
+  for (let hour = 0; hour < 12; hour++) {
+    const quarter = hour % 3 === 0, angle = axis + hour * Math.PI / 6, half = quarter ? .55 : .28, from = reach - (quarter ? 3.4 : 2.5);
+    inlay.push({ outer: [[from, -half], [reach - 1, -half], [reach - 1, half], [from, half]].map(([along, across]) => onAxis(plaza.x, plaza.y, angle, along, across)), holes: [] });
   }
-  return { design, walks, plaza: { x: centre.x, y: centre.y, radius: inner, kind: design }, features, panels, paved: PAVED.has(design), axis, circus };
+  return inlay;
 }
 
 let parks = null;

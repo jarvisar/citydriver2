@@ -1,10 +1,10 @@
 import * as THREE from 'three';
 import { ROAD_LEVEL, PAVEMENT_LEVEL } from './world/city-route.js';
-import { LAMP_LIGHT, LANTERN_LIGHT, lampMoment, lampTint } from './world/city-lights.js';
+import { LAMP_FADE, LAMP_LIGHT, LAMP_SIZE, LANTERN_LIGHT, LANTERN_SIZE, airGlow, lampMoment, lampTint } from './world/city-lights.js';
 import { shopColour, shopGroup } from './world/city-glass.js';
 import { ALWAYS, LIGHT_ON, LightMapPainter, lampOn, lightLevels, sendRows, shopHour, shopTurn } from './surface/light-map.js';
 import { streetMap } from './surface/street-map.js';
-import { HAZE_AMOUNT } from './player-fog.js';
+import { HAZE_AMOUNT, hazeUniforms } from './player-fog.js';
 
 // The lights near the player: what they light (painted into a map every
 // surface reads, see surface/light-map.js), the glow round each, and by wet
@@ -12,7 +12,7 @@ import { HAZE_AMOUNT } from './player-fog.js';
 // none by day.
 const STREET_LIMIT = 112, SHOP_LIMIT = 72, SIGNAL_LIMIT = 24, CAR_LIMIT = 30;
 // How far off each kind is drawn (m). Past it the city's points take over (see CityLights).
-const RANGE = 145, SHOP_RANGE = 100, SIGNAL_RANGE = 110, CAR_RANGE = 130;
+const RANGE = LAMP_FADE[1], SHOP_RANGE = 100, CAR_RANGE = 130;
 // A knocked lamp or a new block aside, what stands still is gathered again after this much driving (m)
 const MOVED = 6;
 // How strong each light is on what it falls on
@@ -43,7 +43,8 @@ ${LIGHT_ON}
 float shining( vec3 toEye ) {
 	vec3 offset = spot.xyz - hazeOrigin;
 	float faces = dot( aim.xy, aim.xy ) > 0.0 ? smoothstep( 0.0, 0.85, dot( aim.xy, normalize( toEye.xz ) ) ) : 1.0;
-	return lightOn( glow.w ) * faces * ( 1.0 - smoothstep( 95.0, ${RANGE.toFixed(1)}, length( offset.xz ) ) ) * ( 1.0 - hazeAmount( offset, hazeRange, hazeHeight, hazeMist ) );
+	float reach = aim.z > 0.45 ? ${SHOP_RANGE.toFixed(1)} : ${RANGE.toFixed(1)};
+	return lightOn( glow.w ) * faces * ( 1.0 - smoothstep( reach * ${(LAMP_FADE[0] / RANGE).toFixed(4)}, reach, length( offset.xz ) ) ) * ( 1.0 - hazeAmount( offset, hazeRange, hazeHeight, hazeMist ) );
 }`;
 // A glow round each lamp: a tight core and a wide skirt, which rain, mist and
 // snow in the air spread. It faces each eye, a little nearer than the lamp so
@@ -131,14 +132,15 @@ void main() {
 }`;
 const ADDED = { transparent: true, blending: THREE.AdditiveBlending, depthTest: true, depthWrite: false, toneMapped: false, fog: false };
 
-// Where a car's lamps are on its model, two heads and two tails, from the
-// marks on its body (see markedBody): the middle of each side's. A special
-// model has none, and gets them by its size.
+// Where a car's lamps are on `car` (`scale` of the street's meters: the player's
+// body, which rocks on its wheels, is in its model's own), two heads and two
+// tails, from the marks on its body (see markedBody): the middle of each
+// side's. A Formula car has none, and gets them by its size.
 const lampPlaces = new Map();
-function carLamps(car, spec, key, heads) {
+function carLamps(car, { width, length }, key, heads, scale = 1) {
   let lamps = lampPlaces.get(key);
   if (lamps) return lamps;
-  const sums = [0, 1, 2, 3].map(() => [0, 0, 0, 0]);
+  const sums = [0, 1, 2, 3].map(() => [0, 0, 0, 0]), long = length / scale;
   car.updateMatrixWorld(true); matrix.copy(car.matrixWorld).invert();
   car.traverse(mesh => {
     const part = mesh.geometry?.attributes.part, position = mesh.geometry?.attributes.position;
@@ -148,12 +150,12 @@ function carLamps(car, spec, key, heads) {
       if (kind < .5 || kind > 2.5) continue;
       corner.fromBufferAttribute(position, i).applyMatrix4(mesh.matrixWorld).applyMatrix4(matrix);
       // (a cab's roof sign is lit as a headlamp is)
-      if (kind < 1.5 ? corner.z > -spec.length * .3 : corner.z < spec.length * .3) continue;
+      if (kind < 1.5 ? corner.z > -long * .3 : corner.z < long * .3) continue;
       const sum = sums[(kind < 1.5 ? 0 : 2) + (corner.x > 0 ? 1 : 0)];
       sum[0] += corner.x; sum[1] += corner.y; sum[2] += corner.z; sum[3]++;
     }
   });
-  lamps = sums.map(([x, y, z, n], i) => n ? [x / n, y / n, z / n + (i < 2 ? -.05 : .05)] : [(i % 2 ? .36 : -.36) * spec.width, .72, (i < 2 ? -.5 : .5) * spec.length]);
+  lamps = sums.map(([x, y, z, n], i) => n ? [x / n, y / n, z / n + (i < 2 ? -.05 : .05)] : [(i % 2 ? .36 : -.36) * width / scale, .72 / scale, (i < 2 ? -.5 : .5) * long]);
   lamps.heads = heads;
   lampPlaces.set(key, lamps);
   return lamps;
@@ -185,7 +187,6 @@ export class NightLighting {
     this.transform = new THREE.Object3D(); this.color = new THREE.Color();
     this.lamps = []; this.shops = []; this.signals = []; this.walls = [];
     this.lastX = this.lastZ = Infinity; this.turn = 0; this.clock = 0; this.beat = 0; this.lampLevel = -1;
-    this.brakes = new Float32Array(CAR_LIMIT * 2); this.speeds = new Float32Array(CAR_LIMIT * 2);
     this.townKey = new Float64Array(3).fill(-9); this.townWait = 0; this.townRevision = -1;
     // The lit underside of each street lamp's head
     this.lenses = new THREE.InstancedMesh(new THREE.BoxGeometry(.72, .065, .30), new THREE.MeshBasicMaterial({ color: '#ffffff', toneMapped: false }), STREET_LIMIT);
@@ -193,14 +194,14 @@ export class NightLighting {
     // The glows and the reflections read the same rows: spot, glow and aim
     this.most = STREET_LIMIT + SHOP_LIMIT + SIGNAL_LIMIT + CAR_LIMIT * 4;
     this.rows = new THREE.InstancedInterleavedBuffer(new Float32Array(this.most * 12), 12).setUsage(THREE.DynamicDrawUsage);
-    const quad = new THREE.PlaneGeometry(2, 2), haze = { hazeOrigin: { value: new THREE.Vector3() }, hazeRange: { value: new THREE.Vector4(1e9, 0, 1e9, 2e9) }, hazeHeight: { value: new THREE.Vector2(0, 1) }, hazeMist: { value: new THREE.Vector3(0, 1, 0) } };
+    const quad = new THREE.PlaneGeometry(2, 2), haze = hazeUniforms();
     const lights = (name, vertexShader, fragmentShader, uniforms) => {
       const geometry = new THREE.InstancedBufferGeometry(); geometry.index = quad.index; geometry.setAttribute('position', quad.attributes.position);
       ['spot', 'glow', 'aim'].forEach((attribute, i) => geometry.setAttribute(attribute, new THREE.InterleavedBufferAttribute(this.rows, 4, i * 4)));
       geometry.instanceCount = 0;
       return new THREE.Mesh(geometry, new THREE.ShaderMaterial({ name, vertexShader, fragmentShader, uniforms: { ...haze, lightLevels, ...uniforms }, ...ADDED }));
     };
-    this.halos = lights('LampGlows', glowVertex, glowFragment, { air: { value: new THREE.Vector3(1, 1, .3) } });
+    this.halos = lights('LampGlows', glowVertex, glowFragment, { air: airGlow });
     this.streaks = lights('WetReflections', wetVertex, wetFragment, { wet: { value: new THREE.Vector4(0, .12, 0, 0) } });
     // (the street's reflections before anything that hangs over it)
     this.halos.renderOrder = 3; this.streaks.renderOrder = 2; this.streaks.material.side = THREE.DoubleSide;
@@ -208,17 +209,13 @@ export class NightLighting {
     for (const mesh of [this.lenses, this.halos, this.streaks]) {
       mesh.frustumCulled = false; mesh.matrixAutoUpdate = false; mesh.userData.ambientOcclusion = false; mesh.visible = false; this.group.add(mesh);
     }
-    this.haze = haze; this.halos.onBeforeRender = this.streaks.onBeforeRender = (renderer, scene) => this.bind(scene.fog);
+    this.halos.onBeforeRender = this.streaks.onBeforeRender = (renderer, { fog }) => {
+      if (fog?.isPlayerFog && fog.bind(haze)) this.halos.material.uniformsNeedUpdate = this.streaks.material.uniformsNeedUpdate = true;
+    };
     this.detail = 'high';
     // (a lost context takes the town's map with it)
     this.restored = () => this.townKey.fill(-9);
     renderer?.domElement?.addEventListener?.('webglcontextrestored', this.restored);
-  }
-  // The haze the scene is drawn with, whose own objects these then are
-  bind(fog) {
-    if (!fog?.isPlayerFog || this.haze.hazeRange.value === fog.range) return;
-    this.haze.hazeOrigin.value = fog.origin; this.haze.hazeRange.value = fog.range; this.haze.hazeHeight.value = fog.height; this.haze.hazeMist.value = fog.mist;
-    this.halos.material.uniformsNeedUpdate = this.streaks.material.uniformsNeedUpdate = true;
   }
   // The graphics level's id: the lowest paints a smaller map and mirrors only the lamps and signals
   setDetail(id) { this.detail = id; this.painter.setDetail(id); this.lastX = Infinity; }
@@ -254,10 +251,10 @@ export class NightLighting {
       this.cars = 0;
       // Formula cars have only a rear rain light, a helicopter only its
       // beacon, and up in the air a plane's landing lights reach no street
-      if (player.nightLights.length > (player.pilot ? 1 : 0) && !player.airborne) { if (this.addCar(player.car, player.spec, `own:${player.carId}`, player.nightLights.length > 1, 0, player.speed ?? 0, dt, headlights, x, z, origin, traffic, row, splash)) { row += 4; splash++; } }
+      if (player.nightLights.length > (player.pilot ? 1 : 0) && !player.airborne) { if (this.addCar(player.car, player.spec, `own:${player.carId}`, player.nightLights.length > 1, 0, player.brakeLamp?.value ?? 0, headlights, x, z, origin, traffic, row, splash, player.body, player.modelScale)) { row += 4; splash++; } }
       if (traffic.enabled) for (let i = 0; i < traffic.vehicles.length && this.cars < CAR_LIMIT; i++) {
         const car = traffic.vehicles[i];
-        if (this.addCar(car.car, car.spec, car.spec.name, true, i + 1, car.speed ?? 0, dt, headlights, x, z, origin, traffic, row, splash)) { row += 4; splash++; }
+        if (this.addCar(car.car, car.spec, car.spec.name, true, i + 1, car.brakeLamp?.value ?? 0, headlights, x, z, origin, traffic, row, splash)) { row += 4; splash++; }
       }
     }
     // (on foot, a little light of their own: in the middle of a wide junction no lamp reaches them)
@@ -270,7 +267,7 @@ export class NightLighting {
     if (warm) { this.lenses.count ||= 1; this.halos.geometry.instanceCount = this.streaks.geometry.instanceCount = Math.max(1, row); for (const mesh of this.group.children) mesh.visible = true; }
     // (drops and mist in the air spread a glow, and take some of its core)
     const spread = Math.min(1, mist + rain * .55 + snow * .4);
-    this.halos.material.uniforms.air.value.set(.85 + .25 * spread, 1 + 1.5 * spread, .2 + .16 * spread);
+    airGlow.value.set(.85 + .25 * spread, 1 + 1.5 * spread, .2 + .16 * spread);
     // (added up, not the time multiplied by the rain, which would race as the rain changed. Both waves come round in RIPPLES)
     if (!this.calm) this.beat = (this.beat + dt * 4 * rain) % RIPPLES;
     this.streaks.material.uniforms.wet.value.set(wet * .9, .085 + .03 * rain, this.beat, 0);
@@ -287,7 +284,7 @@ export class NightLighting {
     for (const chunk of world.chunks.values()) {
       for (const lamp of chunk.features.lamps ?? []) if (!lamp.item?.render?.hidden) near(lamps, lamp, RANGE);
       for (const shop of chunk.features.shopLights ?? []) near(shops, shop, SHOP_RANGE);
-      for (const signal of this.signalsOf(chunk)) near(signals, signal, SIGNAL_RANGE);
+      for (const signal of this.signalsOf(chunk)) near(signals, signal, RANGE);
       const bounds = walls && chunk.collisionBounds;
       if (bounds && x + RANGE > bounds.minX && x - RANGE < bounds.maxX && z + RANGE > bounds.minZ && z - RANGE < bounds.maxZ) {
         for (const wall of chunk.features.colliders) if (wall.corners && !wall.parked && !wall.shape && wall.top > ROAD_LEVEL + 4 && (wall.x - x) ** 2 + (wall.z - z) ** 2 < (RANGE + wall.reach) ** 2) this.walls.push(wall);
@@ -301,7 +298,7 @@ export class NightLighting {
       lamp.tint ??= lampTint(-lamp.z, lamp.x, lamp.kind); lamp.shown ??= shown(lamp.tint); lamp.moment ??= lampMoment(lamp.x, lamp.z);
       const { tint } = lamp;
       splashes.set(i, lamp.x, lamp.z + origin, size || 14, size || 18, Math.sin(lamp.yaw), Math.cos(lamp.yaw), 0, lantern ? 8 : 13, tint.r * strength, tint.g * strength, tint.b * strength, lamp.moment);
-      this.row(i, lamp.x, lamp.y - .04, lamp.z + origin, lantern ? 3 : 4.4, ...lamp.shown, lamp.moment, 0, 0, .25, lamp.seen ?? 0);
+      this.row(i, lamp.x, lamp.y - .04, lamp.z + origin, lantern ? LANTERN_SIZE : LAMP_SIZE, ...lamp.shown, lamp.moment, 0, 0, .25, lamp.seen ?? 0);
       const t = this.transform; t.position.set(lamp.x, lamp.y, lamp.z + origin); t.rotation.set(0, lamp.yaw, 0); t.updateMatrix(); this.lenses.setMatrixAt(i, t.matrix);
     });
     this.lenses.count = this.lamps.length; this.lenses.instanceMatrix.needsUpdate = true;
@@ -357,21 +354,20 @@ export class NightLighting {
     for (let i = 0; i < 3; i++) { const o = lenses[i].index; if (c[o * 3] + c[o * 3 + 1] + c[o * 3 + 2] > .6 && m[o * 16] * m[o * 16] + m[o * 16 + 2] * m[o * 16 + 2] > 0) return i; }
     return -1;
   }
-  // One car's lamps: their glows (four rows) and its splash on the street
-  addCar(car, spec, key, heads, id, speed, dt, level, x, z, origin, traffic, row, splash) {
+  // One car's lamps: their glows (four rows) and its splash on the street.
+  // (`body`: what the lamps are on, where that rocks apart from the car)
+  addCar(car, spec, key, heads, id, brake, level, x, z, origin, traffic, row, splash, body = car, scale = 1) {
     const { position } = car, px = position.x, pz = position.z, distance = Math.hypot(px - x, pz - origin - z);
     if (distance >= CAR_RANGE || !car.visible && id) return false;
     this.cars++;
-    const lamps = carLamps(car, spec, key, heads), { quaternion } = car;
-    // (its brake lamps: while it slows, and while it stands)
-    if (dt > 0) { const slowing = (this.speeds[id] - speed) / dt > 1.6 || Math.abs(speed) < .4 ? 1 : 0; this.brakes[id] += (slowing - this.brakes[id]) * Math.min(1, dt * 9); this.speeds[id] = speed; }
-    const brake = this.brakes[id], near = 1 - THREE.MathUtils.smoothstep(distance, 95, CAR_RANGE);
-    forward.set(0, 0, -1).applyQuaternion(quaternion); forward.y = 0; forward.normalize();
+    body.updateWorldMatrix(true, false);
+    const lamps = carLamps(body, spec, key, heads, body === car ? 1 : scale), near = 1 - THREE.MathUtils.smoothstep(distance, 95, CAR_RANGE);
+    forward.set(0, 0, -1).applyQuaternion(car.quaternion); forward.y = 0; forward.normalize();
     const fx = forward.x, fz = forward.z, head = heads ? level * near : 0, tail = car.userData.flies ? 0 : level * near * (.4 + .5 * brake), mirrored = this.detail === 'basic' ? 0 : 1;
     for (let i = 0; i < 4; i++) {
       const lamp = lamps[i], front = i < 2, [r, g, b] = front ? HEAD_SHOWN : TAIL_SHOWN, k = front ? head : tail, way = front ? 1 : -1;
-      corner.set(lamp[0], lamp[1], lamp[2]).applyQuaternion(quaternion);
-      this.row(row + i, px + corner.x, position.y + corner.y, pz + corner.z, front ? 2 : .8 + .4 * brake, r * k, g * k, b * k, ALWAYS, fx * way, fz * way, .16, k > 0 ? mirrored : 0);
+      corner.set(lamp[0], lamp[1], lamp[2]).applyMatrix4(body.matrixWorld);
+      this.row(row + i, corner.x, corner.y, corner.z, front ? 2 : .8 + .4 * brake, r * k, g * k, b * k, ALWAYS, fx * way, fz * way, .16, k > 0 ? mirrored : 0);
     }
     const reach = this.clear(px, pz, fx, fz, spec, id, traffic, origin), deep = (spec.length + 53) / 2;
     this.painter.splashes.set(splash, px + fx * 19.5, pz + fz * 19.5, 8, deep, fx, fz, 2 + spec.length, head * (id ? TRAFFIC_BEAM : BEAM_LIGHT), TAIL_COLOUR.r * TAIL_LIGHT * tail * 2, TAIL_COLOUR.g * TAIL_LIGHT * tail * 2, TAIL_COLOUR.b * TAIL_LIGHT * tail * 2, reach);
@@ -393,9 +389,11 @@ export class NightLighting {
     const town = world.lights;
     if (!town?.splashes) return;
     const levels = lightLevels.value, last = this.townKey, turn = shopTurn(levels.z), change = Math.abs(levels.x - last[0]) + Math.abs(levels.y - last[1]) + Math.min(2, Math.abs(turn - last[2]) * 2);
-    this.townWait++;
-    const grown = this.townRevision !== town.townRevision;
-    if (!warm && change < .25 && !(this.townWait > 14 && change > .02) && !(this.townWait > 40 && change > .002) && !(this.townWait > 90 && grown)) return;
+    // (every fourth frame at most, or at once after a jump of the clock. In
+    // steps any bigger a street's pools were seen to switch on in blocks)
+    const grown = this.townRevision !== town.townRevision, eased = this.townLit !== town.litRevision;
+    if (!warm && change < .25 && !(++this.townWait > 3 && (change > .0015 || grown || eased))) return;
+    this.townLit = town.litRevision;
     if (grown) { this.townRevision = town.townRevision; this.townBounds = town.splashes(this.painter.townSplashes); }
     this.townWait = 0; last[0] = levels.x; last[1] = levels.y; last[2] = turn;
     if (this.townBounds) this.painter.paintTown(this.renderer, this.townBounds, origin);

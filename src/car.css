@@ -48,16 +48,12 @@
 .paint-custom[data-active=true] .paint-custom-chip { background: var(--swatch); }
 .paint-custom:hover .paint-custom-chip { transform: scale(1.1); }
 .paint-note { margin: 11px 0 0; font-size: 11px; line-height: 1.6; opacity: .62; }
-.paint-note b { font-weight: 650; opacity: .85; }
 .garage-subheading { margin: 0 0 10px; font-size: 9px; font-weight: 700; letter-spacing: 2.1px; text-transform: uppercase; opacity: .72; }
 body[data-journey=city] .paint-shop { background: #fff6; }
 
 .car-card { --car-paint: #d96143; }
 .car-card .chooser-card-copy { padding: 12px 14px 11px; }
 .car-card .chooser-card-title { font-size: 13px; font-weight: 600; letter-spacing: -.1px; }
-.car-card-plain { grid-column: 1 / -1; display: flex; align-items: center; justify-content: space-between; gap: 14px; padding: 15px 16px; }
-.car-card-plain .chooser-card-title { display: block; font-size: 13px; font-weight: 600; }
-.car-card-plain .chooser-current { margin-top: 0; }
 /* A fixed label column keeps the bars in one line down the card, and a capped
    width stops them stretching across a wide phone row. */
 .car-meters { display: block; margin-top: 10px; max-width: 232px; }
@@ -70,7 +66,6 @@ body[data-journey=city] .paint-shop { background: #fff6; }
   .paint-shop-heading { flex-direction: column; align-items: flex-start; gap: 2px; margin-bottom: 10px; }
   .paint-current { text-align: left; }
   .paint-swatches { gap: 6px; }
-  .car-card-plain { display: flex; padding: 13px 14px; }
   .car-meter { grid-template-columns: 72px minmax(0, 1fr); gap: 8px; font-size: 11px; margin-top: 4px; }
   .car-meters { margin-top: 6px; }
 }
@@ -164,8 +159,8 @@ body[data-journey=city] .paint-shop { background: #fff6; }
   0% { --car-paint: #ff4d4d; } 17% { --car-paint: #ffd84d; } 33% { --car-paint: #5ee05e; } 50% { --car-paint: #4dd8ff; }
   67% { --car-paint: #6a5cff; } 83% { --car-paint: #ff4dd2; } 100% { --car-paint: #ff4d4d; }
 }
-#car-dialog[data-rainbow=true] :is(.car-card, .garage-offer) { animation: rainbow-paint 2.8s linear infinite; }
-@media (prefers-reduced-motion: reduce) { #car-dialog[data-rainbow=true] :is(.car-card, .garage-offer) { animation: none; } }
+#car-dialog[data-rainbow=true] :is(.car-options:not([data-group=Cabs]) > .car-card, .garage-offer:not([data-group=Cabs])) { animation: rainbow-paint 2.8s linear infinite; }
+@media (prefers-reduced-motion: reduce) { #car-dialog[data-rainbow=true] :is(.car-options:not([data-group=Cabs]) > .car-card, .garage-offer:not([data-group=Cabs])) { animation: none; } }
 /* Gear says what it does where a car has its meters */
 .gear-about { display: block; margin-top: 8px; max-width: 260px; font-size: 12px; line-height: 1.5; color: var(--city-muted); }
 .offer-copy .gear-about { max-width: none; margin-top: 10px; }

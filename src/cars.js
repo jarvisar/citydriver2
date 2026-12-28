@@ -5,6 +5,7 @@ import { HELICOPTER_SHAPE } from './helicopter.js';
 import { PLANE_SHAPE } from './plane-model.js';
 import { EXOTIC_MODEL } from './exotic-model.js';
 import { CAR_SCALE, modeled, sized } from './vehicle-scale.js';
+import { lengthText } from './units.js';
 
 // The player's original car, as modeled (see vehicle-scale.js for the size it
 // is built). The extra fields only describe it for the chooser's artwork.
@@ -178,8 +179,9 @@ export const CARS = {
 
 // The demolition contractor's truck: the garage's in site-work orange. It
 // isn't sold. One drives about in the traffic, and getting into it (or
-// Demolition on the menus) puts a demolition run on standby.
-CARS.demolition = { ...CARS.rig, name: 'Demolition truck', job: 'demolition', paint: '#e27a24' };
+// Demolition on the menus) puts a demolition run on standby. Its amber
+// beacons turn while it is driven (`amber`: see EmergencyGear).
+CARS.demolition = { ...CARS.rig, name: 'Demolition truck', job: 'demolition', amber: true, paint: '#e27a24', shape: sized({ ...SPECIAL_SHAPES.rig, demolition: true }) };
 
 // The wheeled fleet, which the handling is built for, and the garage, which
 // has the flying machines too. Neither has the demolition truck, a copy of the Truck.
@@ -207,7 +209,7 @@ export const carPrice = id => typeof id === 'string' && Object.hasOwn(GARAGE_PRI
 // What the garage sells that isn't a vehicle, in its own section. The
 // jetpack works on foot (see Walker): until it is bought, a held jump in
 // the air does nothing more. The parachute stays free.
-export const GEAR = { jetpack: { name: 'Jetpack', about: 'Hold jump in the air to fly, up to 90 m over the street. Let go to drop, and land on your feet.' } };
+export const GEAR = { jetpack: { name: 'Jetpack', get about() { return `Hold Jump in the air to fly, up to ${lengthText(90, 10)} over the street. Let go to drop and land on your feet.`; } } };
 export const SHOP_IDS = [...GARAGE_IDS, ...Object.keys(GEAR)];
 export const shopName = id => GEAR[id]?.name ?? carEntry(id).name;
 // A test drive lasts this long. The first of each car is free, and each

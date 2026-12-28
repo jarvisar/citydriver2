@@ -1,28 +1,16 @@
 // Repeatable driving-camera survey, with the same poses before and after edits.
-// node scripts/city-polish-review.mjs [outDir] [seed ...]
+// npm run review:city [-- outDir seed ...]
 import { mkdir, readFile, writeFile } from 'node:fs/promises';
-import { existsSync } from 'node:fs';
-import { chromium } from '@playwright/test';
-import { createServer } from 'vite';
+import { launch, openGame, serve } from './browser.mjs';
 
 const out = process.argv[2] ?? '.artifacts/city-polish';
 const seeds = process.argv.slice(3).length ? process.argv.slice(3) : ['4817', '1', '2', '3', '1065425237', '90210'];
-const server = await createServer({ server: { port: 0, host: '127.0.0.1', watch: null }, logLevel: 'error' });
-await server.listen();
-const executablePath = process.env.CHROME_PATH;
-const browser = await chromium.launch({ ...(executablePath && existsSync(executablePath) ? { executablePath } : {}),
-  args: process.platform === 'win32' ? ['--use-angle=d3d11', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'] });
-const errors = [];
+const server = await serve(), browser = await launch(), errors = [];
 try {
   for (const [seedIndex, seed] of seeds.entries()) {
     const dir = `${out}/${seed}`;
     await mkdir(dir, { recursive: true });
-    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-    page.setDefaultTimeout(180000);
-    page.on('pageerror', e => errors.push(`${seed}: ${e.message}`));
-    page.on('console', m => { if (m.type() === 'error') errors.push(`${seed}: ${m.text()}`); });
-    await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?seed=${seed}`);
-    await page.waitForFunction(() => document.querySelector('#loading.loaded') && window.__citydriver);
+    const page = await openGame(browser, server.url, { seed, errors, query: '' });
     await page.click('#free-drive');
     let poses = await page.evaluate(async seedIndex => {
       const g = window.__citydriver;

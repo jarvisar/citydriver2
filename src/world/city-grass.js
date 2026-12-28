@@ -21,6 +21,10 @@ export const grassGeometry = new THREE.BufferGeometry();
 grassGeometry.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
 grassGeometry.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
 grassGeometry.computeVertexNormals();
+// How much paler than its lawn a tuft is painted: its blades stand nearly
+// upright and take a third of the light the lawn does, and in the lawn's own
+// color they were dark spikes all over it
+export const BLADE_TINT = 1.9;
 export const MAX_GRASS_TUFTS = 64;
 // and on the parks', squares' and islands' lawns, placed with the furniture
 export const MAX_LAWN_TUFTS = 320;
@@ -107,7 +111,7 @@ export function* buildGrassFringeSteps(c) {
       // A fringe in maintained city lawns, not knee-high weeds. Keep its
       // simple silhouette subordinate to the curb and the planted trees.
       const width = .65 + random() * .3, height = .4 + random() * .25;
-      tint.set(area.color).multiplyScalar(.92 + random() * .35);
+      tint.set(area.color).multiplyScalar((.92 + random() * .35) * BLADE_TINT);
       c.item('grass-fringe', grassGeometry, c.materials.props, [x, area.y, -s], [width, height, width], `#${tint.getHexString()}`, random() * Math.PI * 2);
       taken.push(u, v);
     }

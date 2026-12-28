@@ -1,26 +1,13 @@
 // Fixed street-level night/storm comparisons, including the basic graphics tier.
-// node scripts/lighting-review.mjs [output directory]
+// npm run review:lighting [-- output directory]
 import { mkdir, writeFile } from 'node:fs/promises';
-import { chromium } from '@playwright/test';
-import { createServer } from 'vite';
+import { launch, openGame, serve } from './browser.mjs';
 
 const out = process.argv[2] ?? '.artifacts/lighting-review';
 await mkdir(out, { recursive: true });
-const server = await createServer({ server: { port: 0, host: '127.0.0.1', watch: null }, logLevel: 'error' });
-await server.listen();
-const browser = await chromium.launch({
-  ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH }
-    : process.platform === 'win32' ? { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' } : {}),
-  args: process.platform === 'win32' ? ['--use-angle=d3d11', '--ignore-gpu-blocklist'] : ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-});
-const errors = [], metrics = [];
+const server = await serve(), browser = await launch(), errors = [], metrics = [];
 try {
-  const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
-  page.setDefaultTimeout(180000);
-  page.on('pageerror', error => errors.push(error.message));
-  page.on('console', message => { if (message.type() === 'error') errors.push(message.text()); });
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?seed=4817`);
-  await page.waitForFunction(() => document.querySelector('#loading.loaded') && window.__citydriver);
+  const page = await openGame(browser, server.url, { errors, query: '' });
   await page.click('#free-drive');
   const poses = await page.evaluate(async () => {
     const g = window.__citydriver;

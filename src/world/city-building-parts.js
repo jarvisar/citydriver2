@@ -77,11 +77,13 @@ export function edgeFacade(c, a, b) {
   // A piece of the wall's face from x0 to x1 along it and y0 to y1 up it
   function place(x0, x1, y0, y1, outward, d, color, kind) {
     const middle = (x0 + x1) / 2, pw = x1 - x0, ph = y1 - y0, py = (y0 + y1) / 2;
-    if (kind === 'inlay') {
-      // Opaque inserts share the body's draw and need just two faces.
+    if (kind === 'inlay' || kind === 'trim') {
+      // Opaque inserts share the body's draw and need just two faces. (Trim
+      // is a skyline block's own: see Bodies in chunk-batches.js)
+      const bodies = (kind === 'trim' && c.bodies.trims) || c.bodies;
       const out = outward + d / 2, lx = mx + tx * x0 + nx * out, ls = my + ty * x0 + ny * out, rx = mx + tx * x1 + nx * out, rs = my + ty * x1 + ny * out;
-      c.bodies.face(lx, y0, -ls, rx, y0, -rs, rx, y1, -rs, color);
-      c.bodies.face(lx, y0, -ls, rx, y1, -rs, lx, y1, -ls, color);
+      bodies.face(lx, y0, -ls, rx, y0, -rs, rx, y1, -rs, color);
+      bodies.face(lx, y0, -ls, rx, y1, -rs, lx, y1, -ls, color);
       return;
     }
     const px = mx + tx * middle + nx * outward, ps = my + ty * middle + ny * outward;
@@ -176,7 +178,7 @@ export function edgeWindows(c, b, f, bottom, floors, random) {
     if (modern) for (const [at, length] of courses(.1)) f.add(at, y - 1.42, .1, length, .28, .3, '#b6c9c8', 'solid', true);
     if (b.type === 'deco' && floor === floors - 1) for (const [at, length] of courses(.4)) f.add(at, y + 1.55, .2, length, .35, .5, '#ded2b8', 'solid', true);
     for (const { bay, offset } of bays) {
-      const occupancy = random(), lit = occupancy < .1;
+      const occupancy = random(), lit = occupancy < .15;
       if (offset === null || windowWidth < .6) continue;
       // Balconies stack over one another, with a glazed door down to the
       // deck. The other bays keep their ordinary windows and sills.
@@ -186,9 +188,9 @@ export function edgeWindows(c, b, f, bottom, floors, random) {
       if (f.clear.length && f.blocked(offset, y - .3, windowWidth + 1.2, h + 1.2)) continue;
       // (a frame high over the street is a flat surround in the body's own
       // draw: its depth is not to be seen from down there, and a tower has
-      // hundreds of them)
-      if (floor < FLAT_FRAMES) f.add(offset, centre, .075, windowWidth + .25, height + .25, .11, frame);
-      else if (!c.distant) f.add(offset, centre, .075, windowWidth + .25, height + .25, .11, frame, 'inlay');
+      // hundreds of them. So is every frame and sill of a skyline block)
+      if (c.distant) f.add(offset, centre, .13, windowWidth + .25, height + .25, 0, frame, 'trim');
+      else f.add(offset, centre, .075, windowWidth + .25, height + .25, .11, frame, floor < FLAT_FRAMES ? 'solid' : 'inlay');
       // Quiet changes of glazing and partly lowered blinds break the repeated
       // black grid. Reuse this window's existing draw, never the city's stream.
       const palette = modern ? OFFICE_GLASS : DOMESTIC_GLASS;
@@ -199,7 +201,7 @@ export function edgeWindows(c, b, f, bottom, floors, random) {
       f.add(offset, centre - blind / 2, .17, windowWidth, height - blind, .09, lit ? '#e3c38d' : glass, lit ? 'lit' : 'glass');
       if (blind) f.add(offset, centre + (height - blind) / 2, .17, windowWidth, blind, c.distant ? 0 : .09, modern ? '#a5b3ad' : '#c5baa3', 'inlay');
       if (loft || b.variation === 1) { if (floor < FLAT_FRAMES) f.add(offset, y, .25, .09, h, .07, frame); else if (!c.distant) f.add(offset, y, .25, .09, h, .07, frame, 'inlay'); }
-      if (!modern && !balcony) f.add(offset, y - h / 2 - .14, .25, windowWidth + .44, .14, .48, frame);
+      if (!modern && !balcony) f.add(offset, y - h / 2 - .14, c.distant ? .3 : .25, windowWidth + .44, .14, c.distant ? 0 : .48, frame, c.distant ? 'trim' : 'solid');
       if (b.type === 'townhouse') {
         // (down to the top of the sill they flank, not hanging just above it)
         for (const sign of [-1, 1]) f.add(offset + sign * (windowWidth / 2 + .4), y - .035, .2, .5, h + .07, .15, b.accent, 'solid', true);
@@ -226,16 +228,17 @@ export function edgeWindows(c, b, f, bottom, floors, random) {
   // cap the wall, rather than meeting its faces)
   const rise = floors * 3.6 - .12;
   const pilaster = PIER_PILASTERS[b.type];
-  if (b.type === 'deco') for (const pier of piers) f.add(pier, bottom + rise / 2, pilaster[0], pilaster[1], rise, pilaster[2], '#cfbea2', 'solid', true);
+  // (and stand on the ground, or over a door on its hood, where the wall says
+  // so: `f.foot`. They ended in mid-air over a bare ground floor)
+  const pierAt = (pier, colour) => { const foot = f.foot?.(pier) ?? bottom; f.add(pier, (foot + bottom + rise) / 2, pilaster[0], pilaster[1], bottom + rise - foot, pilaster[2], colour, 'solid', true); };
+  if (b.type === 'deco') for (const pier of piers) pierAt(pier, '#cfbea2');
   if (b.type === 'loft' || b.type === 'townhouse') for (let floor = 1; floor < floors; floor++) for (const [at, length] of courses(.2)) {
     f.add(at, bottom + floor * 3.6 - .12, .16, length, b.type === 'loft' ? .4 : .22, .3, '#d6c1a0', 'solid', true);
   }
   // (a pavilion's fins are its own wall in a paler render: a fixed timber
   // brown stood out as stripes on blue and green walls)
   const fin = b.type === 'pavilion' ? paleFin(b.wall) : '#d5d9bd';
-  if (b.type === 'atrium' || b.type === 'pavilion') for (const pier of piers) {
-    f.add(pier, bottom + rise / 2, pilaster[0], pilaster[1], rise, pilaster[2], fin, 'solid', true);
-  }
+  if (b.type === 'atrium' || b.type === 'pavilion') for (const pier of piers) pierAt(pier, fin);
 }
 
 export function shopAwning(c, f, offset, width, accent, variation) {
@@ -246,6 +249,16 @@ export function shopAwning(c, f, offset, width, accent, variation) {
     bodies.face(ax, ay, az, bx, by, bz, dx, dy, dz, colour); bodies.face(ax, ay, az, dx, dy, dz, ex, ey, ez, colour);
     bodies.face(dx, dy, dz, bx, by, bz, ax, ay, az, colour); bodies.face(ex, ey, ez, dx, dy, dz, ax, ay, az, colour);
   };
+  // (a striped one's valance and its closed ends are one color, darker than
+  // the fascia behind: striped too, and open at the ends, it read from the
+  // pavement as loose cream blocks)
+  const edge = stripes > 1 ? new THREE.Color(accent).multiplyScalar(.75) : accent, half = width / 2;
+  if (!c.distant) for (const side of [-1, 1]) {
+    const at = offset + side * half, a = f.position(at, back, .2), b = f.position(at, front, reach), d = f.position(at, front - .2, reach), e = f.position(at, front - .2, .2);
+    quad(a, b, d, e, edge);
+  }
+  quad(f.position(offset - half, front, reach), f.position(offset + half, front, reach), f.position(offset + half, front - .2, reach), f.position(offset - half, front - .2, reach),
+    c.distant && variation % 2 === 0 ? new THREE.Color(accent).lerp(new THREE.Color('#e6d8b8'), .5) : edge);
   // At a distance a cream-striped canopy keeps its average color.
   const plain = c.distant && variation % 2 === 0 ? new THREE.Color(accent).lerp(new THREE.Color('#e6d8b8'), .5) : accent;
   for (let stripe = 0; stripe < stripes; stripe++) {
@@ -254,10 +267,13 @@ export function shopAwning(c, f, offset, width, accent, variation) {
     const a = f.position(left, back, .2), b = f.position(right, back, .2);
     const d = f.position(right, front, reach), e = f.position(left, front, reach);
     quad(a, b, d, e, colour);
-    quad(e, d, f.position(right, front - .2, reach), f.position(left, front - .2, reach), colour);
   }
 }
 
+// How high a building's walls go: far off, where the cornice's thin band may
+// be left out (see city-far.js), to the deck over it, or the sky showed
+// between the two
+export const wallTop = (c, top) => c.distant ? top + .18 : top;
 // The flat top between two rings of the same size
 function cap(bodies, a, b, y, colour) {
   for (let i = 0; i < a.length; i++) {
@@ -272,8 +288,8 @@ function cap(bodies, a, b, y, colour) {
 // cornice reaches past its lot (`within`) at all. (The reach alone let two
 // neighbors' cornices overlap where a wall stood nearer its lot line than
 // the district's setback, their tops flickering through each other.) Far off
-// (`distant`) the deck runs out to the cornice's edge and the parapet is its
-// outside alone: the band's top under the deck was a fifth of a flat roof.
+// (`distant`) the deck runs out to the cornice's edge and the parapet's
+// inside and top are trim: the band's top under the deck was a fifth of a flat roof.
 export function cornice(bodies, ring, top, trim, roofColour, wall, parapet, courts = [], reach = null, within = null, distant = false) {
   let band = (reach && signedArea(ring) > 0 && offsetPolygonMapped(ring, (p, q, k) => reach(k))?.points) || offsetPolygon(ring, .32);
   if (within?.length >= 3 && band.length >= 3) band = intersection([ccw(band)], [ccw(within)]).sort((p, q) => calcPolygonArea(q.outer) - calcPolygonArea(p.outer))[0]?.outer ?? band;
@@ -281,12 +297,17 @@ export function cornice(bodies, ring, top, trim, roofColour, wall, parapet, cour
   if (distant && !courts.length) {
     const deck = band.length >= 3 ? band : ring;
     bodies.prism(deck, top - .3, top + .18, trim); bodies.prism(ring, top + .18, top + .12 + parapet, wall); bodies.polygon(deck, top + .18, roofColour);
+    const trims = bodies.trims ?? bodies;
+    if (inner.length >= 3) trims.wall(ccw(inner), top + .12 + parapet, top + .18, wall, true);
+    if (inner.length === ring.length) cap(trims, ring, inner, top + .12 + parapet, wall);
     return { deck: inner.length >= 3 ? inner : ring, holes: [] };
   }
   if (band.length >= 3) { bodies.prism(band, top - .3, top + .12, trim); bodies.polygon(band, top + .12, trim, null, true, courtBands); }
   else bodies.polygon(ring, top + .12, trim, null, true, courtBands);
   for (const courtBand of courtBands) bodies.wall(ccw(courtBand), top + .12, top - .3, trim, true);
-  bodies.prism(ring, top + .12, top + .12 + parapet, wall);
+  // (from where the wall stops, inside the band: the sun shone in through a
+  // gap there and out under the band, a ladder of light in the roof's shadow)
+  bodies.prism(ring, top, top + .12 + parapet, wall);
   if (inner.length >= 3) {
     bodies.wall(ccw(inner), top + .12 + parapet, top + .12, wall, true);
     if (inner.length === ring.length) cap(bodies, ring, inner, top + .12 + parapet, wall);
@@ -294,7 +315,7 @@ export function cornice(bodies, ring, top, trim, roofColour, wall, parapet, cour
   const holes = [];
   for (const court of courts) {
     const outer = offsetPolygon(court, .32);
-    bodies.wall(ccw(court), top + .12 + parapet, top + .12, wall, true);
+    bodies.wall(ccw(court), top + .12 + parapet, top, wall, true);
     if (outer.length >= 3) {
       bodies.prism(outer, top + .12, top + .12 + parapet, wall);
       if (outer.length === court.length) cap(bodies, court, outer, top + .12 + parapet, wall);

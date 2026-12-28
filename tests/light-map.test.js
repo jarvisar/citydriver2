@@ -1,8 +1,8 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import * as THREE from 'three';
-import { LIGHT_MAP, LIGHT_ON, LAMPS_AT, LightMapPainter, Splashes, lampOn, lightMap, sendRows, shopHour, shopOpen, shopTurn } from '../src/surface/light-map.js';
-import { ROOM_LIGHT, createGlassMaterial, daylight, isLamp, isMast, lightOf, mastLamp, nightLit, roomColour, roomLit, roomNumber, roomOn, roomShare, shopGroup, shopKind } from '../src/world/city-glass.js';
+import { LIGHT_MAP, LIGHT_ON, LAMPS_AT, PLAIN_LIGHT, LightMapPainter, Splashes, lampOn, lightMap, sendRows, shopHour, shopOpen, shopTurn } from '../src/surface/light-map.js';
+import { EMPTY, HALL_COOL, HALL_DARK, HALL_WARM, ROOM_LIGHT, SHUT, createGlassMaterial, daylight, isLamp, isMast, lightOf, mastLamp, nightLit, roomColour, roomLit, roomNumber, roomOn, roomShare, shopColour, shopGroup, shopKind } from '../src/world/city-glass.js';
 import { lampTint } from '../src/world/city-lights.js';
 import { patchSurfaceShader } from '../src/surface/shading.js';
 import { stillState } from '../src/world/city-weather.js';
@@ -42,6 +42,13 @@ test('a pane keeps its shop\'s number and its color by day in one instance color
     const r = stored[0] - 1, plain = new THREE.Color(colour);
     assert.ok(r >= 0 && r < 1 && Math.abs(r - plain.r) < .002, `${r} for ${plain.r}`);
     assert.equal(shopKind(light), light % 3); assert.equal(shopGroup(light), Math.floor(light / 3));
+  }
+  // (a hall is lit all night, and a shut or empty shop and a dark hall never are)
+  for (const light of [HALL_COOL, HALL_WARM, SHUT, EMPTY, HALL_DARK]) {
+    const lit = nightLit('#345660', light);
+    assert.equal(lightOf(...new Float32Array([lit.r, lit.g, lit.b])), light);
+    assert.equal(daylight(lit), '#345660'); assert.equal(shopGroup(light), 0);
+    assert.equal(shopColour(light).r > 0, light === HALL_COOL || light === HALL_WARM);
   }
   assert.equal(lightOf(.2, .3, .4), -1);
 });
@@ -83,6 +90,8 @@ test('a mast\'s lamp blinks slowly, or not at all', () => {
 test('every surface reads one map or the other, and the shaders go by the same numbers', () => {
   assert.equal(LIGHT_MAP.split('texture2D(').length - 1, 3, 'one read in lampsAt, and one of two in lampLight');
   assert.match(LIGHT_MAP, /if \( near \) lamps = texture2D\( lampMap[^;]+;\s+\/\/[^\n]+\s+else lamps = vec4\( texture2D\( townMap/);
+  // (and the plain surfaces too: a phone's streets were dark under every lamp past 70 m)
+  assert.match(PLAIN_LIGHT, /\) lamps = texture2D\( lampMap[^;]+;\s+else lamps = vec4\( texture2D\( townMap/);
   // (rain and snow bind these two alone)
   assert.deepEqual([...LAMPS_AT.matchAll(/uniform \w+ ?\w* (\w+);/g)].map(m => m[1]).filter(name => !(name in lightMap.uniforms)), []);
   assert.ok(!LAMPS_AT.includes('townMap'));
@@ -91,7 +100,7 @@ test('every surface reads one map or the other, and the shaders go by the same n
   assert.match(LIGHT_ON, /float share = group \/ 32\.0/); assert.match(ROOM_LIGHT, /1\.70703125/);
   const glass = { uniforms: {}, vertexShader: '#include <common>\n#include <begin_vertex>', fragmentShader: '#include <common>\n#include <color_fragment>\n#include <emissivemap_fragment>\n#include <tonemapping_fragment>' };
   createGlassMaterial().onBeforeCompile(glass);
-  for (const name of ['shopGlow', 'roomGlow', 'roomShare', 'mastLamp', 'lightLevels']) assert.ok(glass.uniforms[name] && glass.fragmentShader.includes(`${name}`), name);
+  for (const name of ['shopGlow', 'shopDay', 'roomGlow', 'roomShare', 'mastLamp', 'lightLevels']) assert.ok(glass.uniforms[name] && glass.fragmentShader.includes(`${name}`), name);
 });
 
 test('the maps lie where the shaders look for them, on a grid that does not swim', () => {

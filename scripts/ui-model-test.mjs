@@ -1,23 +1,11 @@
 // Shared menu commands and HUD data through the real page, including a page
 // whose labels, attributes and styles no longer describe the game at all.
 import assert from 'node:assert/strict';
-import { chromium } from '@playwright/test';
-import { createServer } from 'vite';
+import { launch, openGame, serve } from './browser.mjs';
 
-const server = await createServer({ server: { port: 0, host: '127.0.0.1', watch: null, hmr: false }, logLevel: 'silent' });
-await server.listen();
-const browser = await chromium.launch({
-  ...(process.env.CHROME_PATH ? { executablePath: process.env.CHROME_PATH }
-    : process.platform === 'win32' ? { executablePath: 'C:/Program Files/Google/Chrome/Application/chrome.exe' } : {}),
-  args: ['--use-angle=swiftshader', '--enable-unsafe-swiftshader'],
-});
-const errors = [], page = await browser.newPage({ viewport: { width: 1440, height: 960 } });
-page.setDefaultTimeout(90000);
-page.on('pageerror', error => errors.push(error.message));
-await page.addInitScript(() => localStorage.setItem('citydriver.graphics', JSON.stringify({ mode: 'basic', ambientOcclusion: false })));
+const server = await serve(), browser = await launch(), errors = [];
 try {
-  await page.goto(`http://127.0.0.1:${server.httpServer.address().port}/?seed=4817&ao=0`);
-  await page.waitForFunction(() => window.__citydriver && !window.__citydriver.changingJourney);
+  const page = await openGame(browser, server.url, { width: 1440, height: 960, errors, level: 'basic' });
   await page.click('#free-drive'); await page.click('#pause');
   assert.equal(await page.evaluate(() => window.__citydriver.currentMenuModel().id), 'pause');
   const checks = await page.evaluate(async () => {
@@ -83,7 +71,7 @@ try {
       const garageShut = closed('car-dialog'); game.currentMenuModel().items.find(item => item.id === 'back').activate(); await garageShut;
       check(game.paused && game.currentMenuModel().id === 'pause', 'and Back goes back to the pause menu');
       // (the cabs are the garage's too)
-      await row('taxi').activate(); await game.action('pause'); await row('garage').activate();
+      await row('switchMode').activate(); await game.action('pause'); await row('garage').activate();
       const saved = game.taxi.fleet.balance; game.taxi.fleet.credit(10000);
       document.querySelector('#garage-wallet').textContent = '$999999';
       document.querySelector('[data-car="taxiGT"]').disabled = true;
@@ -111,7 +99,9 @@ try {
       document.querySelector('#taxi-timer-fill').style.width = '99%';
       check(JSON.stringify(headsetHudModel(model)) === JSON.stringify(before), 'HUD ignores desktop corruption');
       // Demolition puts the truck on standby, and its first hit starts the run
-      await row('demolition').activate();
+      // (asked twice from a shift, which goes unrecorded)
+      await row('otherRun').activate(); check(game.gameMode === 'taxi' && row('otherRun').label === 'Leave shift?', 'another mode in a shift is asked twice');
+      await row('otherRun').activate();
       check(game.gameMode === 'free' && game.demolition.status === 'standby' && game.vehicle.carId === 'demolition', 'Demolition puts the truck on standby');
       game.props.onSmash(['bin'], { x: 0, y: 0, z: 0 });
       while (game.gameMode !== 'demolition' || game.demolition.chain) await new Promise(requestAnimationFrame);
@@ -128,5 +118,10 @@ try {
   });
   assert.deepEqual(checks, []);
   assert.deepEqual(errors, []);
+  // An error in every frame is reported once, and the player is told instead of being left with a still picture
+  await page.evaluate(() => { window.__citydriver.audio.update = () => { throw new Error('a frame that fails'); }; });
+  await page.locator('#error').waitFor({ state: 'visible' });
+  assert.match(await page.locator('#error').textContent(), /The game stopped.*Money and cars are saved/);
+  assert.deepEqual(errors, ['a frame that fails']); assert.equal(await page.evaluate(() => window.__citydriver.paused), true);
   console.log('Shared menu commands, chooser transitions, HUD and results are independent of desktop text, attributes, styles and clicks.');
 } finally { await browser.close(); await server.close(); }

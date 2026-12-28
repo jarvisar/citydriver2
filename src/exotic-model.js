@@ -9,7 +9,6 @@ import { SLEEK_SCALE } from './vehicle-scale.js';
 // (as modeled, and built a little smaller: see vehicle-scale.js)
 export const EXOTIC_MODEL = { name: 'exotic', scale: SLEEK_SCALE, width: 2.06, length: 4.5, cabin: [1.3, .36, 1.9], cabinZ: -.2, eye: [0, 1.1, -.6] };
 const GLASS = '#19292c', CARBON = '#1d282f', MESH = '#141a1e', CHROME = '#bcc1b8', COVER = '#20282c', PAINT = '#ffffff';
-export const EXOTIC_CARBON = CARBON, EXOTIC_GLASS = GLASS;
 // Below the first height the sides tuck under; above the second they lean in
 const BELT = [.5, .86];
 

@@ -1,7 +1,7 @@
 import * as THREE from 'three';
 import { clamp } from './world/route.js';
 import { passesUnder, roofSurface, shapeSlope, surfacesUnder } from './collision.js';
-import { propTop } from './loose-props.js';
+import { propTop, solidTop } from './loose-props.js';
 
 // A car on its wheels, up and down (see ActorMotion): it keeps to the ground
 // while it can, leaves it where the ground falls away faster than it can fall
@@ -65,6 +65,8 @@ const SOAR = 12, SOAR_SHARE = .3;
 const EXTEND = .09, SPRING = 170, DAMP = 11, SQUAT = .3, NOD = .045;
 // A landing kicks up dust from this hard (m/s), more the harder
 const DUST = 5;
+// Come down across a hedge or a garden wall it slides off it, this far a step
+const SLIDE = .1;
 // In the water it sinks, and after SINK seconds it is fished out (see main.js)
 const SINK = 1.6;
 // A trick (see Drift): the nose wags one way and the other and back, FLAIR
@@ -84,6 +86,8 @@ export class CarAir {
     this.limits = new Float64Array(5); this.heights = new Float64Array(5); this.solids = new Array(5).fill(null);
     this.floors = new Float64Array(5); this.ground = new Float64Array(5); this.last = new Float64Array(5);
     this.slope = { x: 0, z: 0 }; this.bearer = 4;
+    // The hedges and walls it was over, or sliding off, a step ago, and those it is now (see passes)
+    this.above = new Set(); this.onto = new Set();
     this.reset();
   }
   // Where the wheels are on this model (see createCar): its outermost axles
@@ -104,6 +108,7 @@ export class CarAir {
   reset() {
     const m = this.motion;
     m.y = NaN; m.vy = 0; m.aloft = false; m.air = 0; m.lift = 0; m.liftRate = 0; m.sinking = null;
+    this.above.clear(); this.onto.clear();
     this.turn = 0; this.spinRate = 0; this.spinning = 0; this.flair = -1; this.free = 0; this.flight = null; this.settle = SETTLE; this.hopping = false;
     this.pitchRate = 0; this.rollRate = 0; this.stomped = STOMP_GAP;
     this.water = false; this.splashed = false; this.under = null; this.over = null; this.floor = NaN; this.held = NaN; this.rate = 0; this.street = true; this.last.fill(NaN);
@@ -178,7 +183,9 @@ export class CarAir {
   }
   // What each wheel stands on: the street, or a roof, a ramp, a mound or a
   // car it could climb onto from where it is, which for a car means coming
-  // down on it (`put` down somewhere, the highest there)
+  // down on it. `put` down somewhere, it stands no more than a step over the
+  // street or the height it was at: a truck picked with its nose in a
+  // building's wall was held up by the roof.
   sample(put = false) {
     const m = this.motion, route = m.route, cos = Math.cos(m.heading), sin = Math.sin(m.heading);
     const sp = Math.sin(m.pitch), sr = Math.sin(m.roll), placed = Number.isFinite(m.y) && !put;
@@ -187,15 +194,17 @@ export class CarAir {
       const p = route.position(s, u, 0);
       this.points[i].x = p.x; this.points[i].z = p.z;
       this.ground[i] = route.height(s, u);
-      this.limits[i] = put ? Infinity : (placed ? m.y + along * sp + across * sr : this.ground[i]) + STEP;
+      this.limits[i] = (placed ? m.y + along * sp + across * sr : put && m.y > this.ground[i] ? m.y : this.ground[i]) + STEP;
     }
     // (a car put down is never put on another)
-    if (m.scenery) surfacesUnder(m.scenery.values(), this.points, this.limits, this.heights, this.solids, !put);
+    if (m.scenery) surfacesUnder(m.scenery.values(), this.points, this.limits, this.heights, this.solids, put);
     else { this.heights.fill(-Infinity); this.solids.fill(null); }
     if (!put) m.traffic?.roofsUnder(this.points, this.limits, this.heights, this.solids);
     for (let i = 0; i < 5; i++) this.floors[i] = Math.max(this.ground[i], this.heights[i]);
     this.water = Boolean(route.water?.(m.s, m.u)) && this.heights[4] === -Infinity;
   }
+  // Whether no wheel has the quay under it
+  afloat() { return this.floors.every((floor, i) => i === 4 || floor <= this.ground[4] + .05); }
   // The height the car's wheels hold it at, pitched and rolled as it is
   // (`bearer`: the wheel that holds it there, or 4 for its belly)
   support() {
@@ -229,7 +238,11 @@ export class CarAir {
     // (a step of no time is a car put down somewhere: on the ground there)
     if (!dt) { m.sinking = null; m.aloft = false; this.flight = null; this.turn = this.spinRate = 0; this.hopping = false; }
     const placed = Number.isFinite(m.y) && dt > 0;
+    const above = this.onto; this.onto = this.above; this.above = above; this.onto.clear();
     this.sample(!placed);
+    // (put down on the water, it goes on sinking: a run that ended over the
+    // river, or a car changed there, left one that drove about on it)
+    if (!placed && this.water && this.afloat()) { m.sinking = { time: 0, from: null }; if (!(m.y < this.ground[4])) m.y = this.ground[4]; }
     if (m.sinking) { this.sink(dt); return; }
     // (put down, it sits as the ground under it tilts it)
     if (!placed) { const tilt = this.groundTilt(0); m.pitch = tilt.pitch; m.roll = tilt.roll; }
@@ -284,7 +297,7 @@ export class CarAir {
     // lip, its back wheels still on it, a car is falling for a third of a second)
     if (this.flight) { if (!contact) this.flight.time += dt; this.flight.peak = Math.max(this.flight.peak, y); }
     // (down in the water only if no wheel has the quay under it)
-    this.splashed = contact && this.water && this.floors.every((floor, i) => i === 4 || floor <= this.ground[4] + .05);
+    this.splashed = contact && this.water && this.afloat();
     if (landing >= 0) { this.touch(landing); if (this.flight) this.flight.blow = Math.max(this.flight.blow, landing); }
     // A jump is over once the car is down on its wheels. (A truck with its
     // front wheels out past a ramp's lip and its back axle still on it has
@@ -427,7 +440,14 @@ export class CarAir {
     if (solid.base !== undefined) return bottom >= solid.base + (solid.height ?? 1.2);
     if (solid.prop) return bottom >= propTop(solid);
     if (solid.parked) return bottom >= street + (solid.parked.height ?? 2) || this.on(solid);
-    return bottom - street > AIRBORNE;
+    if (solid.tall === undefined) return bottom - street > AIRBORNE;
+    if (bottom >= solidTop(solid)) { this.onto.add(solid); return true; }
+    // (come down across a hedge, it was put out the whole way in a step. Only
+    // one it was over: hopping off a curb at speed, it drove into it.)
+    if (!this.above.has(solid) || !(contact?.depth > SLIDE * 2)) return false;
+    this.onto.add(solid);
+    m.shift(contact.x * SLIDE, contact.z * SLIDE); m.placeAfterCollision();
+    return true;
   }
   // Whether a wheel stands on `solid` (a ramp, a mound, a car's roof). A
   // parked car woken under it (see CityTraffic.stomp) is the one it stood on.

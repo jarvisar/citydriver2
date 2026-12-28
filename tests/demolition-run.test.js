@@ -73,7 +73,7 @@ test('a cafe is paid for whole, a tree is counted, and nothing is paid outside a
   const run = started();
   assert.equal(run.smash(['table', 'chair', 'chair', 'chair', 'chair']), PRICES.table + PRICES.chair * 4);
   assert.equal(run.last.label, 'Cafe terrace');
-  run.smash(['tree']); assert.equal(run.trees, 1); assert.equal(run.smashed, 2);
+  run.smash(['tree']); assert.equal(run.tally.tree, 1); assert.equal(run.smashed, 2);
   assert.equal(run.smash(['person']), 0, 'people are not property');
 });
 
@@ -116,7 +116,7 @@ test('running someone over costs a fine and the chain\'s pot; hitting them with 
   for (let i = 0; i < CHAIN_STEP * 2; i++) run.smash(['bench']);
   const pending = run.pending;
   run.pedestrian({ x: 1, y: 2, z: 3 }, 'player');
-  assert.equal(run.chain, 0); assert.equal(run.pot, 0); assert.equal(run.score, -FINE); assert.equal(run.people, 1);
+  assert.equal(run.chain, 0); assert.equal(run.pot, 0); assert.equal(run.score, -FINE); assert.equal(run.fineCount, 1);
   const penalty = run.drainEvents().find(event => event.kind === 'penalty');
   assert.equal(penalty.lost, pending); assert.equal(penalty.fine, FINE); assert.deepEqual([penalty.x, penalty.y, penalty.z], [1, 2, 3]);
   run.update(CHAIN_SECONDS * 2);
@@ -137,10 +137,10 @@ test('running someone over costs a fine and the chain\'s pot; hitting them with 
 test('one mishap is one fine: a pair hit together, or someone a body is thrown into', () => {
   const run = started();
   run.pedestrian(null, 'player'); run.pedestrian(null, 'player');
-  assert.equal(run.people, 2); assert.equal(run.score, -FINE);
+  assert.equal(run.score, -FINE);
   run.update(FINE_GAP);
   run.pedestrian(null, 'piece', 'person');
-  assert.equal(run.people, 3); assert.equal(run.score, -FINE, 'a thrown body hitting someone is the same mishap'); assert.equal(run.fineCount, 1);
+  assert.equal(run.score, -FINE, 'a thrown body hitting someone is the same mishap'); assert.equal(run.fineCount, 1);
   run.pedestrian(null, 'piece', 'bin');
   assert.equal(run.score, -2 * FINE);
   assert.equal(run.drainEvents().filter(event => event.kind === 'penalty').length, 2);
@@ -285,6 +285,12 @@ test('ratings climb by about double, and each names the next', () => {
   assert.equal(demolitionRank(DEMOLITION_RANKS[3].min - 1).next.id, DEMOLITION_RANKS[3].id);
   assert.equal(demolitionRank(1e9).next, null);
   assert.equal(money(-5000), '−$5,000'); assert.equal(money(1234567), '$1,234,567');
+});
+
+test('a reset costs five seconds, but nothing once the clock has run out', () => {
+  const run = started(); run.timeLeft = 40; assert.equal(run.penalize(5), 5); assert.equal(run.timeLeft, 35);
+  run.smash(['lamp']); run.timeLeft = .01; run.update(.02); assert.equal(run.overtime, true);
+  assert.equal(run.penalize(5), 0); assert.equal(run.timeLeft, 0);
 });
 
 test('boost is metered, and smashing fills it', () => {

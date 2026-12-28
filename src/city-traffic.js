@@ -1,26 +1,35 @@
 import * as THREE from 'three';
 import { randomAt, clamp } from './world/route.js';
 import { navGraph } from './world/nav-graph.js';
-import { createTrafficModels, TRAFFIC_MODELS, TRAFFIC_COLORS, BUS_PAINT, BUS_ROADS } from './traffic-models.js';
+import { createTrafficModels, easeBrake, TRAFFIC_MODELS, TRAFFIC_COLORS, BUS_PAINT, BUS_ROADS } from './traffic-models.js';
 import { collisionImpulse, contactPoint, footprintMass, heft, rock, rockFrom, skid, LOOSE_GRIP, HANDBRAKE_GRIP, SCENERY_SURFACE } from './impact.js';
 import { trafficContact, sceneryContacts } from './collision.js';
 import { carProfile, profileHeight } from './car-profile.js';
 import { Actor } from './actors.js';
 import { CARS } from './cars.js';
 import { cabGeometry } from './car-models.js';
+import { scaleOf } from './vehicle-scale.js';
+import { sweep } from './emergency.js';
 import { specialGeometry, SPECIAL_SHAPES, PARKED_SPECIALS } from './special-models.js';
-import { JunctionTraffic, approachControl } from './city-junctions.js';
+import { JunctionTraffic, approachControl, SHARE, ANOTHER_WAY, BACKED_UP, BY_PLAYER, IN_THE_WAY, NO_ROOM } from './city-junctions.js';
 import { turnPath, approachSpeed, wayOn, bendSpeed, hasTurnPath, turnPathSteps, bendSpeedSteps, isLink, HAIRPIN } from './world/lane-paths.js';
 const up = new THREE.Vector3(0, 1, 0), tilt = new THREE.Euler(0, 0, 0, 'YXZ');
-const SPAWN_CLEARANCE = 150, RECYCLE_BEHIND = 190, LOCAL_RADIUS = 380;
+const SPAWN_CLEARANCE = 150, RECYCLE_BEHIND = 190, BESIDE = 260, LOCAL_RADIUS = 380;
+// A car turns up where the player cannot see it (see `sees`), behind the
+// houses mostly. From the air next to nothing is hidden: there it is up to
+// AIR_RADIUS away, and in plain view only from FAR_OFF, a few pixels long,
+// near enough to the way they are flying (AIR_SIDE) to pass under them.
+// Whatever turns up in view all the same grows to its size over GROW s.
+const FAR_OFF = 330, AIR_RADIUS = 430, AIR_SIDE = 130, GROW = .5;
 // Following: braking for what is in the way, and the room left behind it
 const FOLLOW_DECEL = 5, FOLLOW_GAP = 2.2;
 // Loose furniture lying in its lane (see LooseProps.lying) is kept this far
 // off (m, beyond the car's side); a driver held up by it this many seconds
-// edges on at this pace (m/s), shoving it aside, if it weighs no more than
-// EDGE_MOST (t: a lamp post, not a fallen tree). Nobody drives into someone
-// lying in the road: they wait for them to get up.
-const LYING_CLEAR = .3, EDGE_AFTER = 3, EDGE = 1.5, EDGE_MOST = .5;
+// edges on at this pace (m/s), shoving it aside. Anything over EDGE_MOST (t:
+// a fallen tree, a bus shelter, not a lamp post) is driven round if there is
+// a way (see stuck), and shoved only after EDGE_LAST. Nobody drives into
+// someone lying in the road: they wait for them to get up.
+const LYING_CLEAR = .3, EDGE_AFTER = 3, EDGE = 1.5, EDGE_MOST = .5, EDGE_LAST = 12;
 // and dropping back to let in a car that must get over for its turn (see think)
 const LET_IN = 2.5;
 // A blow along a car's lane is only speed. One that knocks it across its lane
@@ -54,9 +63,12 @@ const PIN = .1;
 // goes straight on instead. Something standing in its way (see stuck) is
 // waited behind for AROUND_WAIT seconds, far enough back to pull out round
 // it (see runUp), then driven round at AROUND_SPEED at most. The player gets
-// a longer wait: the horn first.
+// a longer wait: the horn first. The pass ends LINE_CLEAR short of the stop
+// line, or for a driver kept there AROUND_LATE seconds only LINE_LATE, or on
+// its own half of the road wherever it does (most streets are under 100 m,
+// and nobody went round a car stopped in the last 45).
 const SWERVE = .45, THINK = .4, SETTLE = 3, MERGE_BY = 12, MISS = 4;
-const AROUND_WAIT = 1.2, AROUND_WAIT_PLAYER = 3.6, AROUND_SPEED = 4;
+const AROUND_WAIT = 1.2, AROUND_WAIT_PLAYER = 3.6, AROUND_SPEED = 4, LINE_CLEAR = 14, LINE_LATE = 3, AROUND_LATE = 10;
 // Working out turns ahead (see warm): up to WARM_SLICE ms and WARM_MOST pieces a step
 const WARM_SLICE = .1, WARM_MOST = 64;
 // The bus keeps to the main roads (see BUS_ROADS). Once out of the fleet's
@@ -116,6 +128,10 @@ const meets = (claim, theirs) => {
   for (let k = 0; k < nodes.length; k++) if (theirs.nodes.includes(nodes[k])) return true;
   return false;
 };
+// How hard a car slows to light its brake lamps, and to keep them lit (m/s2,
+// over the last tenth of a second or so: feeling its way up to another car, it
+// blinked them), and how fast it is going, on its lane or steering back to it
+const BRAKING = 1.6, STILL_BRAKING = .4, paceOf = car => car.recover ? car.recover.speed : car.speed;
 // Whoever has waited longest at a stop line first (see update)
 const byWait = (a, b) => (b.stopWait ?? 0) - (a.stopWait ?? 0) || a.index - b.index;
 // Every field a traffic car gets while it drives, declared up front as
@@ -124,7 +140,7 @@ const byWait = (a, b) => (b.stopWait ?? 0) - (a.stopWait ?? 0) || a.index - b.in
 // hash lookup. That made the whole update about twice as slow.
 const DRIVER = Object.fromEntries(['pending', 'leaving', 'claim', 'edge', 'direction', 'along', 'lane', 'next', 'turn', 'after', 'stopWait', 'loose', 'recover', 'rock',
   'dazed', 'shoved', 'bumped', 'tries', 'stranded', 'laneTo', 'laneOn', 'slope', 'around', 'merging', 'mergeWait', 'stood', 'laneTime', 'pace', 'cruiseSpeed', 'speed',
-  's', 'u', 'laneHeading', 'heading', 'held', 'waited', 'blocker', 'think', 'targetSpeed', 'moved', 'dropBack', 'waiting', 'service', 'job', 'duty', 'yielding', 'giving'].map(key => [key, undefined]));
+  's', 'u', 'laneHeading', 'heading', 'held', 'waited', 'blocker', 'think', 'targetSpeed', 'moved', 'dropBack', 'waiting', 'balked', 'refused', 'since', 'service', 'job', 'duty', 'yielding', 'giving'].map(key => [key, undefined]));
 // Cars with a job, after the bus: two cabs and the demolition truck. Getting
 // into one on foot puts its job on standby (see main.js). Like the bus they
 // come by now and then, off duty in between (see retire), and coming the
@@ -200,7 +216,9 @@ export class CityTraffic {
     this.route = route; this.enabled = true; this.time = 0; this.nav = navGraph();
     this.group = new THREE.Group(); this.group.name = 'city-traffic'; scene.add(this.group);
     this.models = createTrafficModels();
-    for (const { spec, parts } of Object.values(JOB_MODELS)) this.models.add(spec, parts);
+    // (the truck's beacons its own: see show)
+    this.beacons = { value: new THREE.Vector2() };
+    for (const [job, { spec, parts }] of Object.entries(JOB_MODELS)) this.models.add(spec, parts, job === 'demolition' ? { beacons: this.beacons } : {});
     // (and the specials that stand parked, for their stand-ins: see wake)
     for (const spec of PARKED_SPECIALS) this.models.add(spec, () => specialGeometry(SPECIAL_SHAPES[spec.name]));
     this.junctions = new JunctionTraffic(this.nav);
@@ -220,6 +238,9 @@ export class CityTraffic {
     // The bus stops (see BusStops), when there is a city with them: without,
     // the bus just drives
     this.stops = null;
+    // Whether the player would see a car turn up at (s, u), when there is a
+    // view to ask (see main.js), and whether they are up in the air
+    this.sees = null; this.high = false;
     // Whether the player's siren is sounding, set every step (see main.js),
     // and when it was last heard (see giveWay)
     this.siren = false; this.sirenAt = -Infinity;
@@ -266,7 +287,8 @@ export class CityTraffic {
     this.junctions.reset();
     for (const car of this.woken) this.release(car);
     for (const car of this.vehicles) {
-      car.claim = car.leaving = car.pending = null;
+      // (a car held for the player was told by the same clock: see OnFoot.hold)
+      car.claim = car.leaving = car.pending = null; car.waiting = car.since = undefined; car.car.scale.setScalar(1);
       // (the bus turns up any time within a rest)
       if (car.service || car.duty) this.retire(car, true);
       else this.spawn(car, s, u, true);
@@ -291,17 +313,21 @@ export class CityTraffic {
     // Only the streets around the car are worth trying (for the bus, the main
     // roads). (By the squares, with hypot deciding within a hair of the
     // radius, so the list is as before.)
-    const { edges: streets, middles } = this.spawnable(Boolean(car.service)), edges = [], r2 = LOCAL_RADIUS * LOCAL_RADIUS;
+    const radius = this.high ? AIR_RADIUS : LOCAL_RADIUS, { edges: streets, middles } = this.spawnable(Boolean(car.service)), edges = [], r2 = radius * radius;
     for (let k = 0; k < streets.length; k++) {
       const ds = middles[k * 2 + 1] - centreS, du = middles[k * 2] - centreU, d2 = ds * ds + du * du;
-      if (d2 < r2 * (1 - 1e-9) || (!(d2 > r2 * (1 + 1e-9)) && Math.hypot(ds, du) <= LOCAL_RADIUS)) edges.push(streets[k]);
+      if (d2 < r2 * (1 - 1e-9) || (!(d2 > r2 * (1 + 1e-9)) && Math.hypot(ds, du) <= radius)) edges.push(streets[k]);
     }
-    for (let attempt = 0; attempt < 60 && edges.length; attempt++) {
-      const edge = edges[Math.floor(r(10 + attempt * 3) * edges.length)];
-      const direction = r(11 + attempt * 3) < .5 ? 1 : -1, along = 12 + r(12 + attempt * 3) * (edge.length - 24);
+    // (the furthest off of those in view, if none is out of it)
+    let shown = null, furthest = 0;
+    for (let attempt = 0; attempt <= 60 && edges.length; attempt++) {
+      const last = attempt === 60;
+      if (last && !shown) break;
+      const edge = last ? shown.edge : edges[Math.floor(r(10 + attempt * 3) * edges.length)];
+      const direction = last ? shown.direction : r(11 + attempt * 3) < .5 ? 1 : -1, along = last ? shown.along : 12 + r(12 + attempt * 3) * (edge.length - 24);
       const pose = this.nav.pose(edge, along, direction, edge.profile.lane);
       const ds = pose.s - s, du = pose.u - u, distance = Math.hypot(ds, du);
-      if (distance < (initial ? 25 : SPAWN_CLEARANCE) || distance > LOCAL_RADIUS) continue;
+      if (distance < (initial ? 25 : SPAWN_CLEARANCE) || distance > radius) continue;
       // (the bus comes the player's way: going off the other way, it was
       // mostly recycled before anyone saw it)
       if ((car.service || car.duty) && Math.sin(pose.heading) * du + Math.cos(pose.heading) * ds > 0) continue;
@@ -310,7 +336,15 @@ export class CityTraffic {
       // and never over a stop line, in a junction it has not claimed
       const control = approachControl(this.nav, edge, direction);
       if (control?.kind && edge.length - along < control.stopDistance + 6) continue;
-      Object.assign(car, { edge, direction, along, lane: edge.profile.lane, next: null, turn: null, after: null, stopWait: 0, loose: null, recover: null, rock: null, dazed: 0, shoved: false, bumped: 0, tries: 0, stranded: 0 });
+      if (!last && !initial && this.sees) {
+        // (nor so far to one side that it would be sent round again at once: see update)
+        if (Math.abs(du * this.travelS - ds * this.travelU) > (this.high && this.lookAhead > 60 ? AIR_SIDE : BESIDE)) continue;
+        if (!(this.high && distance >= FAR_OFF) && this.sees(pose.s, pose.u)) {
+          if (distance > furthest) { furthest = distance; shown = { edge, direction, along }; }
+          continue;
+        }
+      }
+      Object.assign(car, { edge, direction, along, lane: edge.profile.lane, next: null, turn: null, after: null, stopWait: 0, loose: null, recover: null, rock: null, dazed: 0, shoved: false, bumped: 0, tries: 0, stranded: 0, balked: 0, refused: 0, waiting: undefined, since: last || (this.high && !initial) ? this.time : undefined });
       this.settle(car, edge.profile.lane);
       // Each driver keeps their own pace, a share of every street's speed (the bus a steady one)
       car.pace = car.service ? .8 + r(4) * .06 : car.job === 'taxi' ? .92 + r(4) * .08 : .75 + r(4) * .25; car.cruiseSpeed = edge.profile.speed * car.pace; car.speed = car.cruiseSpeed;
@@ -336,7 +370,7 @@ export class CityTraffic {
         car.speed = Math.min(car.speed, Math.sqrt((other.speed ?? 0) ** 2 + 2 * FOLLOW_DECEL * Math.max(0, room)));
       }
       this.pose(car); car.previousPosition.copy(car.position); car.previousQuaternion.copy(car.quaternion);
-      car.car.visible = true;
+      car.car.visible = true; car.car.scale.setScalar(1);
       return true;
     }
     // Nowhere free just now: a car with no street waits out of sight and tries again later
@@ -652,6 +686,7 @@ export class CityTraffic {
     if (at < 0) return false;
     if (car.service) this.leaveStop(car);
     this.vehicles.splice(at, 1); this.junctions.release(car);
+    car.since = undefined; car.car.scale.setScalar(1);
     car.claim = car.leaving = car.pending = null; car.car.visible = false;
     car.actor.transfer('player');
     return true;
@@ -669,7 +704,7 @@ export class CityTraffic {
     const edge = hit.road.edge, along = edge.cumulative[hit.segment.index] + hit.t * hit.segment.length;
     const direction = Math.sin(pose.heading) * hit.tx + Math.cos(pose.heading) * hit.ty >= 0 ? 1 : -1;
     Object.assign(car, { s: pose.s, u: pose.u, heading: pose.heading, edge, direction, along: direction > 0 ? along : edge.length - along, lane: edge.profile.lane,
-      next: null, turn: null, after: null, stopWait: 0, loose: { vx: 0, vz: 0, spin: 0 }, recover: null, rock: null, dazed: 0, shoved: false, bumped: 0, tries: 0, stranded: 0, speed: 0, held: 0 });
+      next: null, turn: null, after: null, stopWait: 0, loose: { vx: 0, vz: 0, spin: 0 }, recover: null, rock: null, dazed: 0, shoved: false, bumped: 0, tries: 0, stranded: 0, speed: 0, held: 0, balked: 0, refused: 0, waiting: undefined });
     this.settle(car, edge.profile.lane);
     car.cruiseSpeed = edge.profile.speed * (car.pace ?? 1);
     this.choose(car); this.pose(car);
@@ -884,12 +919,39 @@ export class CityTraffic {
     const next = car.next;
     return Boolean(next && !next.via && next.edge !== car.edge && Math.abs(next.turn) < .35 && next.edge.profile.divider);
   }
+  // Another way on for a driver kept at its line by something standing in the
+  // junction, or by a way out that is backed up (see JunctionTraffic.grant):
+  // the straightest that is clear of both, or the one it has if there is
+  // none. (The bus keeps to its roads.)
+  turnElsewhere(car, player) {
+    const { nav, junctions } = this, from = this.ahead(car, 0), before = car.next, bend = car.turn, inLane = Math.abs(car.lane - car.edge.profile.lane) < .3;
+    for (const next of nav.choices(car.edge, car.direction)) {
+      if (next.edge === before?.edge || next.edge === car.edge || next.edge.kind === 'path' || Math.abs(next.turn) >= HAIRPIN || isLink(nav, next.edge)) continue;
+      // (out of the curb lane, straight on or left)
+      if ((car.service && !BUS_ROADS.has(next.edge.kind)) || (!inLane && next.turn > .35)) continue;
+      const turn = turnPath(nav, car.edge, car.direction, next);
+      if (turn.radius < 3) continue;
+      const movement = junctions.movement(car.edge, car.direction, next, turn);
+      if (junctions.backedUp(movement, car, this.vehicles) || (!player.airborne && junctions.inTheWay(movement, player, car)) || junctions.standing.some(other => junctions.inTheWay(movement, other, car))) continue;
+      // (at the line it may be a meter or two into either turn: it steers over from where it stands)
+      car.next = next; car.turn = turn; car.after = null;
+      const at = this.ahead(car, 0), cos = Math.cos(at.heading), sin = Math.sin(at.heading), du = from.u - at.u, ds = from.s - at.s, across = du * cos - ds * sin, off = wrap(from.heading - at.heading);
+      if (Math.abs(across) > 1.5 || Math.abs(off) > .5) { car.next = before; car.turn = bend; continue; }
+      const lane = next.turn < -.35 ? car.edge.profile.lane : this.aim(car), slope = Math.tan(Math.atan(car.slope ?? 0) + off);
+      this.settle(car, car.lane + across); car.laneTo = lane; car.slope = slope; car.along += du * sin + ds * cos;
+      break;
+    }
+    // (asked again only after as long, on whichever way it has now)
+    car.balked = SHARE;
+  }
   // Whether something in a car's way is standing there, not just queueing:
   // the player stopped, the car they left, a parked car or a car knocked into
-  // the road, or one turning about. A car that is steering back or waiting
-  // at a junction is waited for.
+  // the road, one turning about, or a tree or a shelter lying there (see
+  // LooseProps.lying). A car that is steering back or waiting at a junction
+  // is waited for, as is someone knocked down.
   stuck(other, player) {
     if (!other) return false;
+    if (other.lies) return !other.person && other.mass > EDGE_MOST;
     if (other === player) return Math.abs(player.speed ?? 0) < .5;
     const loose = other.loose, resting = !loose || (Math.hypot(loose.vx, loose.vz) < .5 && Math.abs(loose.spin) < .3);
     if (this.playerCars.includes(other)) return resting;
@@ -970,8 +1032,10 @@ export class CityTraffic {
         let hit = false;
         for (let j = 0; j < piece.count * 2 && !hit; j += 2) hit = within(px - discs[j], py - discs[j + 1], clear);
         if (!hit) continue;
-        let allowed = Math.sqrt(2 * FOLLOW_DECEL * Math.max(0, PATH[k] - car.spec.length / 2 - FOLLOW_GAP));
-        if (!piece.person && piece.mass <= EDGE_MOST && car.waited > EDGE_AFTER) allowed = Math.max(allowed, EDGE);
+        const heavy = this.stuck(piece, player), side = heavy && !car.around ? this.passSides(car, piece).sides[0] : undefined;
+        const gap = side === undefined ? FOLLOW_GAP : Math.max(FOLLOW_GAP, runUp(side - car.lane) - car.spec.length / 2 + 1);
+        let allowed = Math.sqrt(2 * FOLLOW_DECEL * Math.max(0, PATH[k] - car.spec.length / 2 - gap));
+        if (!piece.person && car.waited > (heavy ? EDGE_LAST : EDGE_AFTER)) allowed = Math.max(allowed, EDGE);
         if (allowed < limit) { limit = allowed; blocker = piece; }
         break;
       }
@@ -1029,10 +1093,12 @@ export class CityTraffic {
     if (car.laneOn !== car.edge) this.settle(car, car.lane);
     // (a bus at a stop, or pulling in or out of one, has its lane from serve)
     if (car.service?.state) return;
+    if (((car.refused === BY_PLAYER || car.refused === IN_THE_WAY) && car.balked > ANOTHER_WAY) || (car.refused === NO_ROOM && car.balked > BACKED_UP)) this.turnElsewhere(car, player);
     const profile = car.edge.profile, lanes = lanesOf(profile), to = car.laneTo, speed = car.speed;
     car.merging = false;
     if (car.around) {
-      const { obstacle, home } = car.around;
+      // (a loose piece as it lies now, its records being used again: see LooseProps.lying)
+      const { lies, home } = car.around, obstacle = lies ? this.lying.find(piece => piece.lies === lies) : car.around.obstacle;
       const passed = !this.stuck(obstacle, player) || this.discs(obstacle, car).every(([dl]) => dl < -car.spec.length / 2 - 1.5);
       if (passed && to !== home && this.clearFor(car, home, player)) { this.steerFor(car, home); car.around.back = true; }
       if (to === home && car.lane === home) car.around = null;
@@ -1045,7 +1111,7 @@ export class CityTraffic {
       const lane = this.aroundPlan(car, blocker, player);
       if (lane !== null) {
         const home = lanes.length > 1 && Math.abs(to - lanes[1]) < Math.abs(to - lanes[0]) ? lanes[1] : lanes[0];
-        car.around = { obstacle: blocker, home }; this.steerFor(car, lane); car.stood = 0;
+        car.around = { obstacle: blocker.lies ? null : blocker, lies: blocker.lies ?? null, home }; this.steerFor(car, lane); car.stood = 0;
         return;
       }
     }
@@ -1110,8 +1176,14 @@ export class CityTraffic {
     else { const v = other.recover ? other.recover.speed : other.speed ?? 0; vu = Math.sin(other.heading) * v; vs = Math.cos(other.heading) * v; }
     return [du * fx + ds * fy, du * fy - ds * fx, vu * fx + vs * fy];
   }
-  // Three points down another's length (as following sees it), along and across from this car
+  // Three points down another's length (as following sees it), along and
+  // across from this car, or those of something lying in the road
   discs(other, car) {
+    if (other.lies) {
+      const h = car.laneHeading ?? car.heading, fx = Math.sin(h), fy = Math.cos(h), out = [];
+      for (let j = 0; j < other.count * 2; j += 2) { const du = other.discs[j] - car.u, ds = other.discs[j + 1] - car.s; out.push([du * fx + ds * fy, du * fy - ds * fx]); }
+      return out;
+    }
     const length = other.spec?.length ?? 4.4, reach = length / 2 * .62, hx = Math.sin(other.heading) * reach, hy = Math.cos(other.heading) * reach;
     const h = car.laneHeading ?? car.heading, fx = Math.sin(h), fy = Math.cos(h);
     return [[other.u, other.s], [other.u + hx, other.s + hy], [other.u - hx, other.s - hy]].map(([u, s]) => [(u - car.u) * fx + (s - car.s) * fy, (u - car.u) * fy - (s - car.s) * fx]);
@@ -1140,11 +1212,19 @@ export class CityTraffic {
   // is nearer, on the road (and never across a median), the pass ended well
   // short of the junction, and the way clear. Null if there is none.
   aroundPlan(car, obstacle, player) {
-    const { sides, near, far } = this.passSides(car, obstacle);
-    if (far < 0 || car.along + far + car.spec.length + 14 > this.lineAt(car)) return null;
-    const reach = far + car.spec.length + 10, time = reach / AROUND_SPEED + 2;
+    const { sides, near, far } = this.passSides(car, obstacle), left = this.lineAt(car) - car.along - far - car.spec.length;
+    if (far < 0 || (left < LINE_CLEAR && !(car.stood > AROUND_LATE))) return null;
+    const reach = far + car.spec.length + 10, time = reach / AROUND_SPEED + 2, half = car.spec.width / 2 + .3;
+    // (close to the junction, over into the other half only with nobody about to turn out of it into the street)
+    const fits = lane => left >= LINE_CLEAR || lane > half || (left >= LINE_LATE && !this.junctions.entering(car.edge, -car.direction));
     // (with room to steer out before reaching it)
-    return sides.find(lane => runUp(lane - car.lane) < near - .5 && this.clearFor(car, lane, player, { obstacle, reach, time })) ?? null;
+    return sides.find(lane => fits(lane) && runUp(lane - car.lane) < near - .5 && this.clearFor(car, lane, player, { obstacle, reach, time }) && !this.littered(car, lane, obstacle, reach)) ?? null;
+  }
+  // Whether something else lies in `lane` within `reach` of a car
+  littered(car, lane, except, reach) {
+    const clear = car.spec.width / 2 + LYING_CLEAR + .2;
+    return this.lying.some(piece => piece !== except && Math.abs(piece.u - car.u) < reach + 5 && Math.abs(piece.s - car.s) < reach + 5
+      && this.discs(piece, car).some(([dl, dt]) => dl > 0 && dl < reach && Math.abs(dt + car.lane - lane) < clear));
   }
   // The lanes just clear of `obstacle` either side, on the road and not
   // across a median, nearer first; and how far on its nearest and furthest
@@ -1153,7 +1233,7 @@ export class CityTraffic {
     const profile = car.edge.profile, width = car.spec.width, discs = this.discs(obstacle, car);
     let lo = Infinity, hi = -Infinity, near = Infinity, far = -Infinity;
     for (const [dl, dt] of discs) { lo = Math.min(lo, dt + car.lane); hi = Math.max(hi, dt + car.lane); near = Math.min(near, dl); far = Math.max(far, dl); }
-    const clear = (width + (obstacle.spec?.width ?? 2)) / 2 + .55;
+    const clear = obstacle.lies ? width / 2 + LYING_CLEAR + .35 : (width + (obstacle.spec?.width ?? 2)) / 2 + .55;
     const kerb = (profile.parking || profile.halfWidth - .5) - width / 2 - .2, median = profile.divider ? profile.median + width / 2 + .4 : -profile.lane;
     const sides = [lo - clear, hi + clear].filter(lane => lane >= median && lane <= kerb).sort((a, b) => Math.abs(a - car.lane) - Math.abs(b - car.lane));
     return { sides, near, far };
@@ -1273,17 +1353,25 @@ export class CityTraffic {
   // `chunks` are the world's, for cars knocked loose to run into (see slide).
   update(dt, player, chunks = null) {
     this.chunks = chunks;
-    if (!this.enabled) return;
+    // (the signals keep the traffic's time, on the road or not)
+    if (!this.enabled) { this.time += dt; return; }
     this.lying = this.props?.lying() ?? [];
     if (Math.hypot(player.s - this.lastS, player.u - this.lastU) > 130) this.reset(this.route, player.s, 'city', player.u);
     const ds = player.s - this.lastS, du = player.u - this.lastU, moved = Math.hypot(ds, du);
     const speed = dt > 0 ? moved / dt : 0;
     this.travelS = speed > 2 ? ds / moved : 0; this.travelU = speed > 2 ? du / moved : 0;
     this.lookAhead = Math.min(180, speed > 2 ? speed * 3.5 : 0);
+    this.high = Boolean(player.airborne && player.groundedPosition?.y > this.route.height(player.s, player.u) + 12);
     this.lastS = player.s; this.lastU = player.u; this.time += dt;
     if (this.siren) this.sirenAt = this.time;
     const hearing = this.time - this.sirenAt < YIELD_LINGER;
     this.junctions.tick(this.time);
+    // (what is left standing in the streets, for the junctions: see JunctionTraffic.grant)
+    const standing = this.junctions.standing;
+    standing.length = 0;
+    for (const car of this.playerCars) if (car.perch === undefined && this.stuck(car, player)) standing.push(car);
+    this.junctions.theirs = standing.length;
+    for (const car of this.woken) if (car.parked && this.stuck(car, player)) standing.push(car);
     // Whoever has waited longest at a stop line asks for the junction first
     // (sorted from the fleet's own order each step, into one array)
     const order = this.order ??= [];
@@ -1299,8 +1387,8 @@ export class CityTraffic {
       if (!car.edge && !this.spawn(car, player.s, player.u)) { car.targetSpeed = 0; if (duty) duty.rest = 4; continue; }
       const ds = car.s - player.s, du = car.u - player.u, far = Math.hypot(ds, du);
       const behind = ds * this.travelS + du * this.travelU < -RECYCLE_BEHIND;
-      const beside = Math.abs(du * this.travelS - ds * this.travelU) > 260;
-      if (far > LOCAL_RADIUS || behind || beside || (off && far > OUT_OF_SIGHT)) {
+      const beside = Math.abs(du * this.travelS - ds * this.travelU) > BESIDE;
+      if (far > (this.high ? AIR_RADIUS : LOCAL_RADIUS) || behind || beside || (off && far > OUT_OF_SIGHT)) {
         // (the bus goes off to rest instead: see retire)
         if (duty) { this.retire(car); car.targetSpeed = 0; continue; }
         this.spawn(car, player.s, player.u);
@@ -1320,7 +1408,7 @@ export class CityTraffic {
       // road), not a light or the traffic: the driver sounds the horn (see
       // DriveAudio.horn)
       const theirs = this.blocker === player || this.playerCars.includes(this.blocker);
-      car.held = theirs && car.speed < .5 && follow < Math.min(target, after) - .5 ? (car.held || 0) + dt : 0;
+      car.held = car.speed < .5 && (car.refused === BY_PLAYER || (theirs && follow < Math.min(target, after) - .5)) ? (car.held || 0) + dt : 0;
       // (and standing held up by something lying in the road, and then
       // edging on through it: see following)
       const lying = this.lying.includes(this.blocker);
@@ -1348,6 +1436,7 @@ export class CityTraffic {
     }
     for (const car of this.vehicles) {
       if (!car.edge) continue;
+      const before = paceOf(car);
       if (car.dazed > 0) car.dazed = Math.max(0, car.dazed - dt);
       if (car.loose) this.slide(car, dt, chunks);
       else if (car.recover) { this.rejoin(car, dt); if (chunks && car.recover) this.hitScenery(car, chunks); }
@@ -1375,6 +1464,7 @@ export class CityTraffic {
       }
       if (car.rock && !rock(car.rock, dt)) car.rock = null;
       if (car.bumped > 0) car.bumped = Math.max(0, car.bumped - dt);
+      this.show(car, before, dt);
       this.pose(car);
       this.collidePlayer(car, player);
     }
@@ -1390,6 +1480,15 @@ export class CityTraffic {
     for (const car of this.vehicles) if ((car.edge || car.parked) && (car.loose || car.recover || car.bumped > 0)) this.knockOn(car);
     for (const car of this.woken) if ((car.edge || car.parked) && (car.loose || car.recover || car.bumped > 0)) this.knockOn(car);
     this.warm();
+  }
+  // What its driver's feet do, to be seen: its brake lamps, on while it slows
+  // and while it stands (or slides, its wheels locked), and its wheels turning
+  show(car, before, dt) {
+    const speed = paceOf(car), { value } = car.rolling, k = scaleOf(car.spec), lamp = car.brakeLamp;
+    if (dt > 0) lamp.slowing += (clamp((before - speed) / dt, 0, 4) - lamp.slowing) * Math.min(1, dt * 9);
+    easeBrake(lamp, Boolean(car.loose) || speed < .4 || lamp.slowing > (lamp.value > .5 ? STILL_BRAKING : BRAKING), dt);
+    value.y = car.loose ? 0 : speed / k; value.x = (value.x + value.y * dt) % 4096;
+    if (car.job === 'demolition') this.beacons.value.set(sweep(this.time), sweep(this.time + .625));
   }
   // Turn paths, bend speeds and junction movements are worked out the first
   // time a driver needs them, then kept. A car joining a street nobody had
@@ -1489,6 +1588,11 @@ export class CityTraffic {
       if (car.actor.control === 'player') continue;
       car.car.position.lerpVectors(car.previousPosition, car.position, clamp(alpha, 0, 1));
       car.car.quaternion.slerpQuaternions(car.previousQuaternion, car.quaternion, clamp(alpha, 0, 1));
+      // (one that turned up in view: see GROW)
+      if (car.since !== undefined) {
+        const grown = Math.max(.05, Math.min(1, (this.time - car.since) / GROW));
+        car.car.scale.setScalar(grown); if (grown === 1) car.since = undefined;
+      }
     }
   }
   dispose() {

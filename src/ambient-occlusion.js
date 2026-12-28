@@ -2,9 +2,9 @@
 // render targets out of their startup path, and release its GPU resources when
 // it is switched off.
 export class AmbientOcclusion {
-  constructor(renderer, scene, camera, { onReady = () => {}, onFail = () => {}, load = () => import('./ambient-occlusion-pass.js') } = {}) {
+  constructor(renderer, scene, camera, { frame = null, onReady = () => {}, onFail = () => {}, load = () => import('./ambient-occlusion-pass.js') } = {}) {
     this.renderer = renderer; this.scene = scene; this.camera = camera;
-    this.onReady = onReady; this.onFail = onFail; this.load = load; this.quality = 'high';
+    this.frame = frame; this.onReady = onReady; this.onFail = onFail; this.load = load; this.quality = 'high';
     this._enabled = false; this.effect = null; this.ready = null; this.disposed = false; this.failed = false;
   }
   get enabled() { return this._enabled; }
@@ -19,7 +19,7 @@ export class AmbientOcclusion {
     if (!this.enabled || this.effect || this.failed || this.disposed) return null;
     this.ready ??= this.load().then(({ AmbientOcclusion: Effect }) => {
       if (this.disposed || !this.enabled) return;
-      this.effect = new Effect(this.renderer, this.scene, this.camera);
+      this.effect = new Effect(this.renderer, this.scene, this.camera, this.frame);
       this.effect.setQuality(this.quality);
       this.onReady();
     }).catch(error => {
@@ -33,7 +33,7 @@ export class AmbientOcclusion {
   }
   render(camera) {
     if (this.disposed) return;
-    this.camera = camera;
+    this.camera = camera; this.frame?.renew();
     if (this.enabled && this.effect) this.effect.render(camera);
     else {
       this.renderer.render(this.scene, camera);

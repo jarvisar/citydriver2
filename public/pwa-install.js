@@ -1,7 +1,8 @@
 (() => {
   const appDisplay = window.matchMedia('(display-mode: standalone), (display-mode: fullscreen)');
   let installed = false;
-  const isInstalled = () => installed || appDisplay.matches || navigator.standalone === true;
+  // (a tab in fullscreen matches as well, whether the page or the browser put it there)
+  const isInstalled = () => installed || navigator.standalone === true || (appDisplay.matches && !document.fullscreenElement);
   const parent = document.querySelector('#pause-overlay .pause-footer');
   if (isInstalled() || !parent) return;
 
@@ -46,11 +47,9 @@
     help.hidden = true;
     button.setAttribute('aria-expanded', 'false');
   });
-  function hideInstalledControls() {
-    installed = true;
-    installPrompt = undefined;
-    container.hidden = true;
-  }
-  window.addEventListener('appinstalled', hideInstalledControls);
-  appDisplay.addEventListener('change', () => { if (isInstalled()) hideInstalledControls(); });
+  // Only an install is for good. The display mode comes and goes with fullscreen.
+  const show = () => { container.hidden = isInstalled(); };
+  window.addEventListener('appinstalled', () => { installed = true; installPrompt = undefined; show(); });
+  appDisplay.addEventListener('change', show);
+  document.addEventListener('fullscreenchange', show);
 })();

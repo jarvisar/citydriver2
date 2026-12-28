@@ -20,7 +20,7 @@ export const PAINTS = [
 
 // The one swatch that is not a color: it clears whatever the garage is wearing.
 export const DEFAULT_PAINT = 'default';
-export const DEFAULT_PAINT_NAME = 'Each car’s own color';
+export const DEFAULT_PAINT_NAME = 'Each car\'s own color';
 // The Konami code's paint: the car runs through every hue (see
 // ActorMotion.updatePaint). Its swatch is a wheel of them.
 export const RAINBOW_PAINT = 'rainbow', RAINBOW_NAME = 'Rainbow';

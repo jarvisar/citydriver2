@@ -1,15 +1,14 @@
 import { STOP_RADIUS, STOP_SECONDS, MOODS, taxiRoute, fareBand, arrivalRating, insideStop } from './taxi-run.js';
 import { routeDistance } from './world/nav-graph.js';
 import { money as damageMoney, contractProgress, CONTRACT_SECONDS } from './demolition-run.js';
+import { distanceText, mileageText, speedNumber, speedUnit } from './units.js';
 
 const compactCash = new Intl.NumberFormat('en-US', { style: 'currency', currency: 'USD', notation: 'compact', maximumFractionDigits: 1 });
 const money = value => `$${Math.round(value ?? 0).toLocaleString('en-US')}`;
 const compact = (value, format = money) => Math.abs(value) >= 1000 ? compactCash.format(value) : format(value);
-const distanceLabel = meters => meters >= 1000 ? `${(meters / 1000).toFixed(1)} km` : `${Math.round(meters / 10) * 10} m`;
 // (a chain's pot, in full until it is too long for its strip)
 const pot = (value, format = money) => value >= 1e6 ? compactCash.format(value) : format(value);
 const countUp = (shown, total, step) => total < shown ? total : Math.min(total, shown + Math.max(step, (total - shown) * .35));
-const mileageFormat = new Intl.NumberFormat('en-US', { minimumFractionDigits: 1, maximumFractionDigits: 1 });
 // What the Drift button says through a drift, as its sparks change (see Drift)
 const DRIFT_STATES = ['Drifting', 'Blue', 'Orange', 'Pink'];
 
@@ -22,7 +21,7 @@ function baseHud(run, vehicle, free = false) {
     driftState: charging ? DRIFT_STATES[drift.stage] : turbo ? 'Turbo' : null, turbo,
     boost: run.boost, boostState: run.running ? run.boostActive ? 'Boosting' : run.boost < .1 ? 'Release to fill' : 'Hold'
       : vehicle.boosting ? vehicle.walker ? 'Sprinting' : 'Boosting' : 'Hold',
-    speed: Math.round(Math.abs(vehicle.speed) * 2.23694), navigation: null, timer: null, stopProgress: null,
+    speed: speedNumber(vehicle.speed), speedUnit: speedUnit(), navigation: null, timer: null, stopProgress: null,
     combo: '', party: '', band: '', nextStop: '', mood: '', detail: '', info: '', fareStatus: '', arriving: false, taskUrgent: false, overtime: false,
     strip: null, multiplier: '', pot: '', note: null, tag: '', meter: '' };
 }
@@ -52,12 +51,12 @@ function pickupCard(model, run, vehicle, nearby) {
   const band = nearby && fareBand(nearby.length), mood = MOODS[nearby?.mood];
   model.arriving = Boolean(run.boarding);
   model.title = nearby ? `To ${nearby.destination.name}` : '';
-  model.party = band ? `${nearby.passengers > 1 ? `${nearby.passengers} riders` : nearby.name} · ${band.label} · ${distanceLabel(nearby.length)}` : '';
+  model.party = band ? `${nearby.passengers > 1 ? `${nearby.passengers} riders` : nearby.name} · ${band.label} · ${distanceText(nearby.length)}` : '';
   model.band = band?.id ?? '';
   model.nextStop = mood ? `${mood.label} · ${mood.rule}` : nearby?.passengers > 1 ? `${nearby.stops.length} stops · paid at the last` : '';
   model.mood = nearby?.mood ?? '';
   const inRing = nearby && nearby.id !== run.blockedPickup?.id && Math.hypot(nearby.s - vehicle.s, nearby.u - vehicle.u) < STOP_RADIUS;
-  model.detail = run.boarding ? 'Boarding…' : inRing ? 'Stop to pick up' : '';
+  model.detail = run.boarding ? 'Boarding...' : inRing ? 'Stop to pick up' : '';
   // (a special rider's rule matters more than the band, and the fare is on the line above)
   model.info = mood ? 'next' : 'party';
   const fare = nearby && money(nearby.fare + nearby.groupBonus);
@@ -89,8 +88,8 @@ export function taxiHudModel(run, vehicle, { free = false, shownCash = 0, hint =
     return model;
   }
   const length = routeDistance(taxiRoute(vehicle, run.approach(vehicle))), nearStop = insideStop(stop, vehicle);
-  model.navigation = { distance: nearStop ? 'Here' : `${Math.max(10, Math.round(length / 10) * 10)} m`,
-    label: `Drop-off ${Math.round(length)} meters by road; the green arrow points directly to the destination` };
+  model.navigation = { distance: nearStop ? 'Here' : distanceText(length),
+    label: `Drop-off ${distanceText(length)} by road; the green arrow points directly to the destination` };
   model.title = stop.name;
   const remaining = run.legRemaining, rating = arrivalRating(remaining), seconds = Math.ceil(run.ratingSeconds);
   model.timer = { text: `${rating.label} ${seconds}s`, tone: rating.id, fraction: remaining,
@@ -101,9 +100,10 @@ export function taxiHudModel(run, vehicle, { free = false, shownCash = 0, hint =
   const mood = MOODS[run.fare.mood];
   model.party = run.fare.passengers > 1 ? `${run.onboard} aboard` : mood ? run.shaken ? `${mood.label} · no bonus now` : `${mood.label} · ${mood.rule}` : '';
   const next = run.fare.stops[run.stopIndex + 1];
-  model.nextStop = next ? `Next · ${next.destination.name} · ${Math.round(next.length / 10) * 10} m` : run.fare.passengers > 1 ? 'Last stop' : '';
-  const key = run.tips > 0 ? 'tips' : run.fare.passengers > 1 ? 'group' : 'drive';
-  model.detail = nearStop ? Math.abs(vehicle.speed) >= 2.5 ? 'Stop to drop off' : 'Dropping off…' : hint(!run.overtime && key);
+  model.nextStop = next ? `Next · ${next.destination.name} · ${distanceText(next.length)}` : run.fare.passengers > 1 ? 'Last stop' : '';
+  // (the way there first: a tip at the pickup used to put the stunts' hint in its place)
+  model.detail = nearStop ? Math.abs(vehicle.speed) >= 2.5 ? 'Stop to drop off' : 'Dropping off...'
+    : run.overtime ? '' : hint(run.fare.passengers > 1 ? 'group' : 'drive') || hint(run.tips > 0 && 'tips');
   model.info = model.nextStop ? 'next' : 'party';
   model.arriving = nearStop;
   model.strip = 'fare'; model.tag = run.fare.stops.length > 1 ? `${run.stopIndex + 1} / ${run.fare.stops.length}` : '';
@@ -150,8 +150,8 @@ function testCard(model, test) {
   const seconds = Math.ceil(test.left);
   return Object.assign(model, { task: true, status: 'test', stage: test.stage ?? (test.over ? 'Test drive over' : 'Test drive'), fareStatus: test.price,
     timer: { text: test.clock, tone: seconds <= 15 ? 'slow' : 'chain', fraction: test.fraction, label: `${seconds} seconds of test drive left` },
-    title: test.over ? test.landing ? 'Landing…' : 'Stopping…' : test.label, taskUrgent: !test.over && seconds <= 15,
-    party: test.over ? `Back to your ${test.own}` : test.note, info: 'party', strip: 'test', note: say(`test ${test.label}`, test.over) });
+    title: test.over ? test.landing ? 'Landing...' : 'Stopping...' : test.label, taskUrgent: !test.over && seconds <= 15,
+    party: test.over ? `Back to the ${test.own}` : test.note, info: 'party', strip: 'test', note: say(`test ${test.label}`, test.over) });
 }
 
 // Free drive's HUD, in the runs' panels. The task card only shows when it
@@ -162,7 +162,8 @@ export function freeHudModel(stunts, vehicle, { taxi = null, demolition = null, 
   const model = Object.assign(baseHud({ running: false }, vehicle, true), { task: false, status: 'free' });
   if (test?.over) return testCard(model, test);
   if (stunts.shown) {
-    const tip = hint('chain');
+    // (a jump's name and stars are worth more than the tip, which waits for the next stunt)
+    const tip = stunts.last?.named ? '' : hint('chain');
     return Object.assign(model, { strip: 'chain', multiplier: `×${stunts.multiplier}`, pot: pot(stunts.pot),
       // (a jump or a flying stunt is worth a name. The rest are felt as they happen)
       note: tip ? say('hint', true) : stunts.last?.named ? say(stunts.last) : null, task: true, status: 'chain', stage: `Chain ×${stunts.multiplier}`, fareStatus: money(stunts.pot),
@@ -173,7 +174,7 @@ export function freeHudModel(stunts, vehicle, { taxi = null, demolition = null, 
   const nearby = taxi?.waiting ? nearbyFare(taxi, vehicle) : null;
   if (nearby) {
     pickupCard(model, taxi, vehicle, nearby);
-    return Object.assign(model, { task: true, status: 'pickup', stage: 'Fare',
+    return Object.assign(model, { task: true, status: 'pickup', stage: 'Pick up',
       stopProgress: { visible: taxi.hold > 0, label: 'Passenger boarding', fraction: Math.min(1, taxi.hold / STOP_SECONDS) } });
   }
   if (test) return testCard(model, test);
@@ -192,17 +193,18 @@ export function freeHudModel(stunts, vehicle, { taxi = null, demolition = null, 
   return model;
 }
 
-export function locationHudModel(vehicle, district, weather, cash = '') {
+export function locationHudModel(vehicle, district, cash = '') {
   const degrees = ((vehicle.heading * 180 / Math.PI) % 360 + 360) % 360;
-  return { distance: mileageFormat.format(vehicle.distance / 1609.344),
-    heading: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(degrees / 45) % 8], place: district, weather, cash };
+  return { distance: mileageText(vehicle.distance),
+    heading: ['N', 'NE', 'E', 'SE', 'S', 'SW', 'W', 'NW'][Math.round(degrees / 45) % 8], place: district, cash };
 }
 
 export function headsetHudModel(run, location, hint = '') {
   // (free drive's card, when it has one, between the heading and the cash)
   if (!run?.running && run?.task) return { free: true, heading: location.heading, place: location.place, cash: location.cash,
     stage: [run.stage, run.fareStatus].filter(Boolean).join(' · '), title: run.title, distance: run.navigation?.distance ?? '',
-    detail: run.detail || [run.party, run.nextStop].filter(Boolean).join(' · '),
+    // (a fare's line is the one the page shows: both were too long for it)
+    detail: run.detail || (run.status === 'pickup' ? run.info === 'next' ? run.nextStop : run.party : [run.party, run.nextStop].filter(Boolean).join(' · ')),
     timer: run.timer && { text: run.timer.text, tone: run.timer.tone, fraction: run.timer.fraction === null ? null : Math.round(run.timer.fraction * 100) / 100 }, hint };
   if (!run?.running) return { ...location, hint };
   const pickup = run.status === 'pickup', contract = run.status === 'demolition' && run.timer?.fraction === null;

@@ -104,8 +104,8 @@ test('a weak machine gets the plain surfaces, chosen before anything is compiled
   try {
     const road = make(ROAD_SURFACE), wall = make({ snow: [.15, .6, .88], wet: .25 });
     assert.equal(new Set([rich.key, road.key, wall.key]).size, 3);
-    // (no puddles, housefronts, town map or cloud map to look up; still snow, wet, lamps and the sky in the road)
-    for (const { fragment } of [road, wall]) { for (const name of ['streetMirror', 'streetAt', 'townMap', 'cloudShadeMap']) assert.ok(!fragment.includes(name), name); for (const name of ['void groundWeather(', 'vec3 lampLight(', 'float cloudShade(']) assert.equal(fragment.split(name).length, 2, name); }
+    // (no puddles, housefronts or cloud map to look up; still snow, wet, lamps and the sky in the road)
+    for (const { fragment } of [road, wall]) { for (const name of ['streetMirror', 'streetAt', 'cloudShadeMap']) assert.ok(!fragment.includes(name), name); for (const name of ['void groundWeather(', 'vec3 lampLight(', 'float cloudShade(']) assert.equal(fragment.split(name).length, 2, name); }
     assert.ok(road.fragment.includes('= skyMirror(') && !wall.fragment.includes('= skyMirror('), 'a wall mirrors nothing');
   } finally { setSurfaceDetail(true); }
 });

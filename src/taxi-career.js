@@ -2,6 +2,8 @@
 // records a shift can beat, and a rank that grows with career earnings. Each
 // rank unlocks a livery for the cab, so a long-serving driver's taxi looks
 // the part, and the results screen always has a next milestone to name.
+import { Save } from './save.js';
+
 export const CAREER_KEY = 'citydriver-taxi-career';
 export const DRIVER_RANKS = [
   { id: 'rookie', name: 'Rookie', earnings: 0 },
@@ -42,51 +44,41 @@ const validCount = value => Number.isSafeInteger(value) && value >= 0;
 
 export class TaxiCareer {
   constructor(storage = null) {
-    this.storage = storage; this.saved = Boolean(storage);
+    this.store = new Save(storage, CAREER_KEY, 1);
     this.shifts = 0; this.fares = 0; this.riders = 0; this.groups = 0; this.earnings = 0; this.tips = 0; this.goals = 0; this.goalCash = 0;
     this.records = Object.fromEntries(RECORDS.map(record => [record.id, 0]));
-    // The save as this tab last read or wrote it (see TaxiFleet.sync)
-    this.seen = null;
-    try {
-      this.seen = storage?.getItem(CAREER_KEY) ?? null;
-      this.load(JSON.parse(this.seen ?? 'null'));
-    } catch { /* Corrupt or unavailable storage starts a fresh career. */ }
+    this.sync();
   }
-  load(data) {
-    if (data?.version !== 1) return;
+  get saved() { return this.store.kept; }
+  // Picks up a save made since this tab's last, by another tab, as the fleet does
+  sync() {
+    const data = this.store.read();
+    if (!data) return;
+    if (data.version !== 1) { this.store.damaged = true; return; }
     for (const key of ['shifts', 'fares', 'riders', 'groups', 'earnings', 'tips', 'goals', 'goalCash']) if (validCount(data[key])) this[key] = data[key];
     for (const record of RECORDS) if (validCount(data.records?.[record.id])) this.records[record.id] = data.records[record.id];
-  }
-  // Picks up another tab's save before a change, as the fleet does
-  sync() {
-    if (!this.saved) return;
-    let text;
-    try { text = this.storage.getItem(CAREER_KEY); } catch { return; }
-    if (text === this.seen) return;
-    this.seen = text;
-    try { this.load(JSON.parse(text ?? 'null')); } catch { /* Keep this tab's career. */ }
   }
   get rank() { return driverRank(this.earnings); }
   unlocked(liveryId) { return rankIndex(liveryById(liveryId).rank) <= this.rank.index; }
   get liveries() { return LIVERIES.filter(livery => this.unlocked(livery.id)); }
   save() {
-    try {
-      if (!this.storage) throw new Error('Storage unavailable');
-      const text = JSON.stringify({ version: 1, shifts: this.shifts, fares: this.fares, riders: this.riders, groups: this.groups,
-        earnings: this.earnings, tips: this.tips, goals: this.goals, goalCash: this.goalCash, records: this.records });
-      this.storage.setItem(CAREER_KEY, text);
-      this.seen = text; this.saved = true;
-    } catch { this.saved = false; }
+    this.store.write({ shifts: this.shifts, fares: this.fares, riders: this.riders, groups: this.groups,
+      earnings: this.earnings, tips: this.tips, goals: this.goals, goalCash: this.goalCash, records: this.records });
   }
   // Money made anywhere in the city (fares as they are paid, free drive's
   // stunts, a demolition run's pay, places found) counts toward the rank.
-  // Returns what to say about a promotion, or null.
+  // Returns the promotion it brought (see promotion), or null.
   earn(amount) {
     this.sync();
     if (!validCount(amount) || !amount || !Number.isSafeInteger(this.earnings + amount)) return null;
-    const before = this.rank;
+    const before = this.earnings;
     this.earnings += amount; this.save();
-    const after = this.rank;
+    return this.promotion(before);
+  }
+  // The rank reached since the career's earnings were `earnings`, with the
+  // liveries it opened and what to say about it, or null
+  promotion(earnings) {
+    const before = driverRank(earnings), after = this.rank;
     if (after.index <= before.index) return null;
     const liveries = LIVERIES.filter(livery => rankIndex(livery.rank) > before.index && rankIndex(livery.rank) <= after.index);
     return { before, after, liveries, text: [`Promoted · ${after.name}`, ...liveries.map(livery => `${livery.name} livery`)].join(' · ') };
@@ -98,8 +90,9 @@ export class TaxiCareer {
     this.sync();
     // Fares and goal bonuses counted toward the rank as they were paid
     // (`run.ranked`), so a shift left half way still counts. Only the rest is
-    // added here, and the promotion is judged over the whole shift's pay.
-    const pay = run.cash + (run.goalCash ?? 0), before = driverRank(this.earnings - Math.min(pay, run.ranked ?? 0));
+    // added here. A promotion is judged from the shift's beginning (`earnedBefore`),
+    // so one that a place found on the way tipped over is not passed by.
+    const pay = run.cash + (run.goalCash ?? 0), from = run.earnedBefore ?? this.earnings;
     this.shifts++; this.fares += run.delivered; this.riders += run.deliveredPassengers; this.groups += run.groups;
     this.earnings += Math.max(0, pay - (run.ranked ?? 0)); this.tips += run.tipsBanked;
     const done = (run.goals ?? []).filter(goal => goal.done);
@@ -112,9 +105,8 @@ export class TaxiCareer {
       if (this.shifts > 1 && value > 0) beaten.push(record.id);
       this.records[record.id] = value;
     }
-    const after = this.rank;
-    const liveries = LIVERIES.filter(livery => rankIndex(livery.rank) > before.index && rankIndex(livery.rank) <= after.index);
     this.save();
-    return { before, after, promoted: after.index > before.index, beaten, liveries };
+    const promotion = this.promotion(from);
+    return { before: driverRank(from), after: this.rank, promoted: Boolean(promotion), text: promotion?.text ?? '', beaten, liveries: promotion?.liveries ?? [] };
   }
 }

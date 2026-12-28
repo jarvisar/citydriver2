@@ -356,20 +356,18 @@ export class WalkSpace {
     }
     // Along the line where it is free, else as near it as the limits allow.
     // With no room for a pair, down the middle of what room there is
-    let worst = 0, worstAt = -1;
+    let worst = 0;
     for (let i = 0; i < count; i++) {
       const squeeze = low[i] - high[i], out = squeeze > 0 ? (low[i] + high[i]) / 2 : Math.max(low[i], Math.min(0, high[i]));
       outX[i] = px[i] + nx[i] * out; outY[i] = py[i] + ny[i] * out;
-      if (squeeze > worst) { worst = squeeze; worstAt = i; }
+      if (squeeze > worst) worst = squeeze;
     }
     // (only the points that shape it are kept, each still at its own distance round the base)
     simplify(outX, outY, count, .02, kept);
     loop.points = []; loop.cumulative = [];
     for (let i = 0; i < count; i++) {
-      if (!kept[i] && i !== worstAt) continue;
-      const point = { x: outX[i], y: outY[i] };
-      if (i === worstAt) loop.squeezedAt = point;
-      if (kept[i]) { loop.points.push(point); loop.cumulative.push(i * spacing); }
+      if (!kept[i]) continue;
+      loop.points.push({ x: outX[i], y: outY[i] }); loop.cumulative.push(i * spacing);
     }
     loop.cumulative.push(loop.perimeter + loop.cumulative[0]);
     // No room somewhere for two side by side (squeezed by less than their

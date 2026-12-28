@@ -2,7 +2,7 @@
 
 City Driver uses WebXR for VR. An Enter VR button shows on the main menu and the pause menu when the browser supports `immersive-vr` on an HTTPS page. The desktop app doesn't offer VR.
 
-The page's menus and HUD can't be seen in a headset, so `src/vr-status.js` draws its own on canvases in the scene. `src/main.js` describes them: `vrMenuModel` for the menus and `vrHudModel` for the HUD.
+The page's menus and HUD can't be seen in a headset, so `src/vr-status.js` draws its own on canvases in the scene. `src/menu-model.js` describes the menus and `headsetHudModel` in `src/run-hud-model.js` the HUD.
 
 ## Entering and Leaving
 
@@ -28,7 +28,7 @@ The page's menus and HUD can't be seen in a headset, so `src/vr-status.js` draws
 ## HUD
 
 - The HUD sits below the car, with its top edge 21° below eye level. It moves with the car like a dashboard and can't be pointed at.
-- It shows the same text as the page's HUD. In a taxi run that is the shift clock, earnings, stage, destination, distance and fare clock. In free drive it is the heading, district and weather. Messages replace the last line for two seconds.
+- It shows the same text as the page's HUD. In a taxi run that is the shift clock, earnings, stage, destination, distance and fare clock. In free drive it is the heading, district and balance. Messages replace the last line, or the title too if they need two lines, for as long as they do on the page.
 - During a fare a green arrow floats above the car and points to the drop-off. In first-person view it floats ahead of the car. The blue route guide on the road shows too, unless Route guide is off in the pause menu.
 - The controls are listed under the HUD until the player has driven for 10 seconds. On foot the list shows the walking controls.
 
@@ -45,12 +45,12 @@ The headset lowers its own quality to hold its refresh rate: first the share of 
 
 ## Controls
 
-See the [README](../README.md#vr). B pauses, and so does Y in a run, so no single button leaves VR. In free drive Y gets out of the car, or into the car the player is standing by, and X puts the car back on the road. The controllers buzz when a drift's sparks change color, for a drift boost, a crash and a hard landing. Vibration in the pause menu turns that off.
+See the [README](../README.md#vr). B pauses, and so does Y in a run, so no single button leaves VR. In free drive Y gets out of the car, or into the car the player is standing by, and X puts the car back on the road. The controllers buzz when a drift's sparks change color, for a turbo, a crash and a hard landing. Vibration in the pause menu turns that off.
 
 ## Testing
 
 - Run `npm run dev` and add `?xr` to the URL (`?xr=stereo` shows both eyes). This installs Meta's Immersive Web Emulation Runtime (IWER) as a Quest 3 and reports a Quest's user agent. It is only in development builds. `window.__xr` moves the headset and controllers, for example `__xr.controllers.right.updateButtonValue('trigger', 1)`.
-- `node scripts/vr-review.mjs [output directory]` enters VR this way, steps through every menu, gets out of the car and walks in free drive, and checks the game's state at each step. It saves the headset's view, a close-up at about a Quest 3's sharpness and each panel's canvas.
+- `npm run review:vr` enters VR this way, steps through every menu, gets out of the car and walks in free drive, and checks the game's state at each step. It saves the headset's view, a close-up at about a Quest 3's sharpness and each panel's canvas.
 - `tests/xr.test.js` covers the controls, menu layout, pointing, rig and vignette.
-- `npm run test:vr` adds stereo, interruptions without hidden frames, controller and hand switching, settings, walking, both aircraft, demolition, every weather and camera view, and repeated exit and reentry. It writes screenshots and `results.json` under `.artifacts/vr-qa`. Run `node scripts/vr-qa.mjs output-directory` to choose another destination. `SEED=2 SOFTWARE=1` selects another city and SwiftShader (set these environment variables in your shell).
+- `npm run test:vr` adds stereo, interruptions without hidden frames, controller and hand switching, settings, walking, both aircraft, demolition, every weather and camera view, and repeated exit and reentry. It writes screenshots and `results.json` under `.artifacts/vr-qa`. `SEED=2 SOFTWARE=1` selects another city and SwiftShader (set these environment variables in your shell).
 - These checks use an emulated Quest 3. They do not measure standalone headset performance, optical text clarity, physical haptics or comfort. Check those on a headset before calling VR ready for release.

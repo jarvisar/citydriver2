@@ -736,7 +736,7 @@ function wingWindows({ side, pane }, ring, sides, from, trim, rows, light = null
   }
 }
 function* grandOpera(kit, draw, w) {
-  const { D, front: F, solidBody, block, at } = kit, { near, rect, ngon, solid, slab, stack, side, pane, box, column, surround, pitched } = draw, WALL = '#dccdb0';
+  const { D, front: F, solidBody, block } = kit, { near, rect, ngon, solid, slab, stack, side, pane, box, column, surround, pitched } = draw, WALL = '#dccdb0';
   const r = Math.min(14, w * .38, (D - 23.5) / 1.6), fw = Math.min(27, w * .72), fp = F + 2.4, hall = F + 10 + r * .82, stage = hall + r * .78 + 6.5, sw = Math.min(23, w * .62), back = D / 2 - .5, H = 34;
   const foyer = out => rect(fw + 2 * out, 9 + out, 0, fp + 4.5 - out / 2), wings = out => rect(w + 2 * out, back - F - 6 + 2 * out, 0, (back + F + 6) / 2), bay = fw / 5;
   // The wings and back of the house

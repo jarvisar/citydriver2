@@ -82,6 +82,8 @@ if (options.softwareGl) {
 } else {
   // The game requires WebGL 2; prefer a blocklisted GPU over the software fallback.
   app.commandLine.appendSwitch('ignore-gpu-blocklist');
+  // With two GPUs, draw on the graphics card. (A page can only ask, and Chromium on Windows ignores it.)
+  app.commandLine.appendSwitch('force_high_performance_gpu');
 }
 protocol.registerSchemesAsPrivileged([{
   scheme: 'app',

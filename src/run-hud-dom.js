@@ -56,7 +56,7 @@ export function renderRunHud(model, paused = false) {
     text('taxi-clock-label', model.clockLabel); text('taxi-clock', model.clock);
     data('taxi-clock', 'urgent', model.urgent); data('taxi-hud', 'overtime', model.overtime);
     text('taxi-cash', model.cash); attribute($('taxi-cash'), 'aria-label', model.cashLabel);
-    text('taxi-fares', model.meter || model.fares); text('taxi-speed', model.speed); text('taxi-combo', model.combo);
+    text('taxi-fares', model.meter || model.fares); text('taxi-speed', model.speed); text('taxi-speed-unit', model.speedUnit); text('taxi-combo', model.combo);
     property('taxi-boost', '--level', Math.round(model.boost * 100) / 100);
     attribute($('taxi-boost'), 'aria-valuenow', Math.round(model.boost * 100));
     if ($('taxi-controller-boost').value !== model.boost) $('taxi-controller-boost').value = model.boost;

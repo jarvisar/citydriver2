@@ -141,11 +141,32 @@ const YIELD_SPEED = 5;  // how fast a driver giving way crosses its line, m/s
 const PATIENCE = 10;  // seconds at a stop or give-way line before the traffic lets a driver out (half on a green light)
 // How far ahead of the player's car, along the way it points, drivers look before pulling out (m)
 const PLAYER_AHEAD = 110;
+// The player standing in a junction (under STANDING m/s) has all of it for
+// SHARE seconds of a driver's wait at the line. Then the drivers whose way
+// goes BESIDE m clear of their car, or ON_FOOT of someone on foot, go by.
+// Nobody sets out through them, nor through a car left standing there (see
+// `standing`): kept at the line ANOTHER_WAY seconds by either, or BACKED_UP
+// by a street beyond with no room, a driver takes another turning if it can
+// (see CityTraffic.turnElsewhere).
+// (The player had it for as long as they stood there: every street into it
+// filled up within a minute, and nobody so much as sounded a horn.)
+const STANDING = .5, BESIDE = .4, ON_FOOT = .9;
+export const SHARE = 5, ANOTHER_WAY = 9, BACKED_UP = 14;
+// Why a driver was refused a junction (see JunctionTraffic.grant): for the
+// player or the car they left, in its very way, or something else there
+export const BY_PLAYER = 1, IN_THE_WAY = 2, NO_ROOM = 3;
+// Whether `other` stands just beyond a junction, in the lane a movement leaves it by
+const beyond = (other, movement) => other.edge === movement.out && other.direction === movement.outDirection && other.along < movement.exit + 9 && other.speed < 1.5;
+// The lane a driver is steering for, one chosen on the street it is on (see CityTraffic.aim)
+const bound = driver => driver.laneOn === driver.edge ? driver.laneTo ?? driver.lane : driver.lane;
 
 export class JunctionTraffic {
   constructor(nav = navGraph()) {
     this.nav = nav; this.time = 0;
     this.claims = new Map();  // node id -> the claims on it
+    // What has been left standing about the streets, the player's own car
+    // first (`theirs` of them): see CityTraffic.update
+    this.standing = []; this.theirs = 0;
     this.movements = new Map(); this.conflicts = new Map();
     // Movements by turn, and conflicts by the two movements, so the lookups
     // every driver makes every step build no key strings
@@ -195,7 +216,10 @@ export class JunctionTraffic {
     const kind = Math.abs(angle) < .5 ? 0 : Math.abs(angle) > 2.6 ? 3 : angle > 0 ? 1 : 2;
     // Where the lane beyond leaves the junction box: the car is through once its tail is past that
     const box = junctionGeometry(nav).get(nodes.at(-1).id)?.approaches.get(next.edge)?.clear ?? turn.end;
-    const movement = { key, edge, direction, out: next.edge, outDirection: next.direction, nodes, points, bounds, kind, exit: Math.min(turn.end, box + .5) };
+    // (and on down that lane, as far as a car stopping for something there would have its tail in the junction)
+    const after = [];
+    for (let d = exit + 1.5; d <= Math.min(next.edge.length, turn.end + 14); d += 1.5) { const p = nav.pose(next.edge, d, next.direction, next.edge.profile.lane); after.push({ x: p.u, y: p.s }); }
+    const movement = { key, edge, direction, out: next.edge, outDirection: next.direction, nodes, points, after, bounds, kind, exit: Math.min(turn.end, box + .5) };
     this.movements.set(key, movement);
     return movement;
   }
@@ -235,10 +259,14 @@ export class JunctionTraffic {
   // driver's `lane` is its offset right of the center line; the autodrive
   // has none. It says nothing of a movement claimed ahead, from a street the
   // driver is not on yet: read as if it did, a truck holding the junction
-  // past a short street kept the car before it from ever moving on.)
+  // past a short street kept the car before it from ever moving on.) They
+  // are in two lanes if they are bound for two: one just leaving the other's
+  // lane read as in it still, and the two drove through each other.
   acrossLanes(a, am, b, bm) {
-    if (a.edge !== am.edge || b.edge !== bm.edge || am.edge !== bm.edge || am.direction !== bm.direction || !Number.isFinite(a.lane) || !Number.isFinite(b.lane) || Math.abs(a.lane - b.lane) < 1) return false;
-    const [kerb, inner] = a.lane > b.lane ? [am, bm] : [bm, am];
+    if (a.edge !== am.edge || b.edge !== bm.edge || am.edge !== bm.edge || am.direction !== bm.direction || !Number.isFinite(a.lane) || !Number.isFinite(b.lane)) return false;
+    const now = a.lane - b.lane, then = bound(a) - bound(b), apart = Math.abs(then) < 1 ? now : then;
+    if (Math.abs(apart) < 1) return false;
+    const [kerb, inner] = apart > 0 ? [am, bm] : [bm, am];
     return kerb.kind >= 2 || inner.kind === 1;
   }
   // Everything a driver holds (a recycled car, a reset)
@@ -263,6 +291,7 @@ export class JunctionTraffic {
   // junction whenever it is in it or heading into it.
   limit(driver, drivers, player, dt) {
     const nav = this.nav, { edge, direction, next, turn } = driver, half = (driver.spec?.length ?? 4.5) / 2;
+    driver.refused = 0;
     // Past the line of the junction it claimed: the claim is held until the
     // car is clear of the far side of the box
     if (driver.claim) {
@@ -295,6 +324,8 @@ export class JunctionTraffic {
     if (remaining > LOOK) { if (driver.claim) this.drop(driver.claim); return Infinity; }
     // The car's front stops at the line
     const gap = remaining - control.stopDistance - half * .8, speed = driver.speed;
+    // (how long it has waited since something standing there, or a street with no room, first kept it: a red light and all)
+    if (gap > 3) driver.balked = 0; else if (driver.balked > 0) driver.balked += dt;
     const green = control.kind !== 'signal' || cityGreen(control.axis, this.time);
     if (driver.claim) {
       // A light that changes before the car reaches its line: it stops if it can
@@ -324,7 +355,9 @@ export class JunctionTraffic {
       const beyond = approachControl(nav, next.edge, next.direction);
       if (beyond?.kind && next.edge.length - beyond.stopDistance - chain[0].movement.exit < half * 2 + 3) chain.push({ movement: this.movement(next.edge, next.direction, after.next, after.turn), control: beyond, next: after.next });
     }
-    return this.grant(driver, chain, drivers, player) ? look : stopping;
+    if (this.grant(driver, chain, drivers, player)) { driver.balked = 0; return look; }
+    if (driver.refused && !(driver.balked > 0)) driver.balked = dt;
+    return stopping;
   }
   grant(driver, chain, drivers, player) {
     const nav = this.nav;
@@ -332,16 +365,26 @@ export class JunctionTraffic {
     for (const { movement } of chain) for (const node of movement.nodes) for (const claim of this.claims.get(node.id)?.values() ?? []) {
       if (claim.driver !== driver && (this.conflict(movement, claim.movement) || this.acrossLanes(driver, movement, claim.driver, claim.movement))) return false;
     }
-    if (player && chain.some(({ movement }) => this.playerIn(movement, player))) return false;
+    if (player) {
+      const standing = Math.abs(player.speed ?? 0) < STANDING, shared = standing && driver.balked > SHARE;
+      for (const { movement } of chain) {
+        if (standing && this.inTheWay(movement, player, driver)) { driver.refused = BY_PLAYER; return false; }
+        if (!shared && this.playerIn(movement, player)) { driver.refused = IN_THE_WAY; return false; }
+      }
+    }
+    for (let i = 0; i < this.standing.length; i++) for (const { movement } of chain) if (this.inTheWay(movement, this.standing[i], driver)) { driver.refused = i < this.theirs ? BY_PLAYER : IN_THE_WAY; return false; }
     for (const other of drivers) {
       if (other === driver || !other.edge) continue;
       // Room on the far side: nobody standing just beyond the junction in the
       // lane it leaves by (nor, where it cannot stop between two, anywhere between)
       const last = chain.at(-1).movement;
-      if (other.edge === last.out && other.direction === last.outDirection && other.along < last.exit + 9 && other.speed < 1.5) return false;
+      if (beyond(other, last)) { driver.refused = NO_ROOM; return false; }
+      // (nor someone coming the other way in it, round something standing in their own: see CityTraffic.aroundPlan)
+      if (other.around && other.edge === last.out && other.direction !== last.outDirection && Math.min(other.lane, bound(other)) < 1 && other.edge.length - other.along < 45) return false;
       if (chain.length > 1 && other.edge === chain[0].movement.out && other.direction === chain[0].movement.outDirection && other.speed < 1.5) return false;
-      // (a car still clearing a junction behind it gives way to nobody: it has to get out of the box)
-      if (driver.leaving || other.claim || !other.next || !other.turn || other.next.edge === other.edge) continue;
+      // (a car still clearing a junction behind it gives way to nobody: it has to get out of the box.
+      // Nor does anyone give way to a driver kept at its line, who is not coming: see limit)
+      if (driver.leaving || other.claim || other.balked > 0 || !other.next || !other.turn || other.next.edge === other.edge) continue;
       // Giving way to anyone with the right of way on a crossing path who is nearly there
       const theirControl = approachControl(nav, other.edge, other.direction);
       if (!theirControl?.kind || (theirControl.kind === 'signal' && !cityGreen(theirControl.axis, this.time))) continue;
@@ -364,6 +407,38 @@ export class JunctionTraffic {
     });
     driver.claim = claims[0]; driver.pending = claims[1] ?? null;
     return true;
+  }
+  // Whether anyone holds a junction to come out of it onto `edge`, going `direction`
+  entering(edge, direction) {
+    for (const claim of this.claims.get(this.nav.endNode(edge, -direction).id)?.values() ?? []) if (claim.movement.out === edge && claim.movement.outDirection === direction) return true;
+    return false;
+  }
+  // Whether the way out of a junction by `movement` is backed up
+  backedUp(movement, driver, drivers) { return drivers.some(other => other !== driver && other.edge && beyond(other, movement)); }
+  // Whether the player or a car, standing in or just past a junction, is really
+  // in the way of a driver taking `movement` from the lane it is in, or on its
+  // way over to another (see BESIDE)
+  inTheWay(movement, other, driver) {
+    const here = driver.edge === movement.edge && Number.isFinite(driver.lane), now = here ? driver.lane - movement.edge.profile.lane : 0, then = here ? bound(driver) - movement.edge.profile.lane : 0;
+    return this.meetsAt(movement, other, driver, now) || (Math.abs(then - now) > .3 && this.meetsAt(movement, other, driver, then));
+  }
+  meetsAt(movement, other, driver, shift) {
+    const u = other.u, s = other.s, b = movement.bounds;
+    if (u < b.minX - 16 || u > b.maxX + 16 || s < b.minY - 16 || s > b.maxY + 16) return false;
+    const room = (driver.spec?.width ?? 2) / 2 + (other.walker ? ON_FOOT : BESIDE), halfWidth = (other.spec?.width ?? 2) / 2 + room, halfLength = (other.spec?.length ?? 4.4) / 2 + room;
+    const hx = Math.sin(other.heading), hy = Math.cos(other.heading);
+    for (let k = 0; k < 2; k++) {
+      const points = k ? movement.after : movement.points;
+      for (let i = 0; i < points.length; i++) {
+        let x = points[i].x - u, y = points[i].y - s;
+        if (shift) {
+          const a = points[Math.max(0, i - 1)], b = points[Math.min(points.length - 1, i + 1)], dx = b.x - a.x, dy = b.y - a.y, d = Math.hypot(dx, dy) || 1;
+          x += dy / d * shift; y -= dx / d * shift;
+        }
+        if (Math.abs(x * hx + y * hy) < halfLength && Math.abs(x * hy - y * hx) < halfWidth) return true;
+      }
+    }
+    return false;
   }
   // The player's car on this movement's path, or heading onto it within the
   // next three seconds, as far as PLAYER_AHEAD. (It was 40 m at most, under a

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { DriveSoundModel, cityAmbience, gearRatios, trafficSound, trafficVoice } from '../src/audio/model.js';
 import { ENGINES, engineFor, sanitizeMix, MIX_PRESETS } from '../src/audio/profiles.js';
 import { cueFrequency, cueNotes } from '../src/audio/cues.js';
-import { createEngineBuffer, engineBandWeights } from '../src/audio/engine.js';
+import { createEngineBank, createEngineBuffer, engineBandWeights } from '../src/audio/engine.js';
 import { createTextureBuffer } from '../src/audio/textures.js';
 import { SoundDirector } from '../src/audio/director.js';
 import { createNoiseBuffer } from '../src/audio/synthesis.js';
@@ -368,4 +368,22 @@ test('director is silent with the environment off and never catches up a backlog
   director.update(audio, { motion: 0 }, 10000, scene);
   // (one of each at most: two crickets, a lap of water and its slap, an owl's two calls)
   assert.ok(events.length - before <= 6, 'a suspended tab does not bring back every missed chirp');
+});
+
+test('a new engine is made a little at a time while the last one plays on, and none is made on foot', () => {
+  let made = 0; const started = [];
+  const param = () => ({ value: 0, cancelScheduledValues() {}, setValueAtTime(value) { this.value = value; }, setTargetAtTime(value) { this.value = value; } });
+  const ctx = { ...bufferContext, currentTime: 0, createGain: () => ({ gain: param(), connect() {}, disconnect() {} }),
+    createBuffer(...args) { made++; return bufferContext.createBuffer(...args); },
+    createBufferSource: () => ({ playbackRate: param(), connect() {}, disconnect() { this.gone = true; }, start() { started.push(this); }, stop() { this.stopped = true; } }) };
+  const bank = createEngineBank(ctx, {}), target = (p, value) => { p.value = value; }, playing = () => started.filter(source => !source.stopped).length;
+  const finish = () => { let steps = 0; while (!bank.work(0)) assert.ok(++steps < 5000); return steps; };
+  bank.setProfile(ENGINES.taxi); assert.equal(made, 0, 'nothing in the call itself'); assert.ok(finish() > 60, 'in many short steps'); assert.equal(made, 6); assert.equal(playing(), 6);
+  bank.setProfile(ENGINES.van); bank.update(2000, .5, target); assert.equal(playing(), 6, 'the taxi is still heard'); bank.work(0);
+  // Another car before that one is ready: the van is dropped
+  bank.setProfile(ENGINES.sedan); finish(); assert.equal(playing(), 6); assert.equal(started.length, 12);
+  bank.setProfile(ENGINES.taxi); assert.equal(started.length, 18, 'one kept starts at once'); assert.equal(bank.work(5), false);
+  const before = made; bank.setProfile(ENGINES.walker); assert.equal(bank.work(5), false); assert.equal(made, before, 'on foot there is no engine to make');
+  bank.update(820, 0, target); assert.equal(playing(), 6, 'the car left behind dies away'); ctx.currentTime = 5; bank.update(820, 0, target); assert.equal(playing(), 0);
+  bank.setProfile(ENGINES.taxi); assert.equal(playing(), 6); bank.dispose();
 });

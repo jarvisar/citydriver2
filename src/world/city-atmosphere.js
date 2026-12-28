@@ -17,9 +17,11 @@ import * as THREE from 'three';
 const COLORS = ['horizon', 'away', 'zenith', 'glow', 'band', 'cloudLit', 'cloudShade', 'skyColor', 'groundColor', 'sunColor', 'townGlow'];
 const NUMBERS = ['skyLight', 'sunLight', 'moonLight', 'exposure', 'stars'];
 
+// (the ground's light by night is warm and strong for what the sky gives: it
+// is the lit streets', and all that tells the walls over them from the dark)
 const NIGHT = {
   horizon: '#1a2541', away: '#16203a', zenith: '#070c1c', glow: '#000000', band: '#000000', cloudLit: '#46536f', cloudShade: '#1a1e2e', townGlow: '#2a2026',
-  skyColor: '#8facdf', groundColor: '#4a4350', sunColor: '#8a84b8', skyLight: .9, sunLight: 0, moonLight: .8, exposure: .7, stars: 1,
+  skyColor: '#8facdf', groundColor: '#9a7a5c', sunColor: '#8a84b8', skyLight: 1.15, sunLight: 0, moonLight: .8, exposure: .7, stars: 1,
 };
 const DAY = [
   [20, { horizon: '#dcdcd2', away: '#c6d8e4', zenith: '#6fa3d8', glow: '#4c3a1e', band: '#000000', cloudLit: '#fff6e6', cloudShade: '#a5b1c6', townGlow: '#000000',
@@ -31,11 +33,11 @@ const DAY = [
 ];
 const EVENING = [
   [-18, NIGHT],
-  [-13, { ...NIGHT, horizon: '#2f3353', away: '#1c2745', zenith: '#0b1228', glow: '#04020a', skyColor: '#86a0d8', groundColor: '#4b434f', skyLight: .95, moonLight: .5, exposure: .71, stars: .8 }],
+  [-13, { ...NIGHT, horizon: '#2f3353', away: '#1c2745', zenith: '#0b1228', glow: '#04020a', skyColor: '#86a0d8', groundColor: '#98795f', skyLight: 1.24, moonLight: .5, exposure: .71, stars: .8 }],
   [-9, { horizon: '#6b5270', away: '#323d66', zenith: '#16244a', glow: '#1a0c0c', band: '#120a1a', cloudLit: '#75688c', cloudShade: '#2b2e48', townGlow: '#241a1c',
-    skyColor: '#7f92d0', groundColor: '#4d4656', sunColor: '#8a80b4', skyLight: 1.06, sunLight: 0, moonLight: 0, exposure: .75, stars: .35 }],
+    skyColor: '#7f92d0', groundColor: '#94786a', sunColor: '#8a80b4', skyLight: 1.42, sunLight: 0, moonLight: 0, exposure: .75, stars: .35 }],
   [-6, { horizon: '#b26d6a', away: '#4e5b8e', zenith: '#29406f', glow: '#38170c', band: '#3a1d34', cloudLit: '#c98b93', cloudShade: '#4d4d72', townGlow: '#1c1213',
-    skyColor: '#8a97d6', groundColor: '#574f62', sunColor: '#b48aa0', skyLight: 1.18, sunLight: .28, moonLight: 0, exposure: .79, stars: .08 }],
+    skyColor: '#8a97d6', groundColor: '#74626a', sunColor: '#b48aa0', skyLight: 1.32, sunLight: .28, moonLight: 0, exposure: .79, stars: .08 }],
   [-3, { horizon: '#e08a5e', away: '#777da9', zenith: '#405a8c', glow: '#5e270c', band: '#56293a', cloudLit: '#f2a184', cloudShade: '#75698f', townGlow: '#0c0707',
     skyColor: '#9fa6da', groundColor: '#6a5f6f', sunColor: '#f08a68', skyLight: 1.32, sunLight: .56, moonLight: 0, exposure: .82, stars: 0 }],
   [.5, { horizon: '#f4a566', away: '#a797b6', zenith: '#5876a8', glow: '#7a3a10', band: '#46252c', cloudLit: '#ffbd8f', cloudShade: '#96809c', townGlow: '#000000',
@@ -51,11 +53,11 @@ const EVENING = [
 ];
 const MORNING = [
   [-18, NIGHT],
-  [-13, { ...NIGHT, horizon: '#2a3558', away: '#1b2746', zenith: '#0b142c', glow: '#030308', skyColor: '#86a2da', groundColor: '#484552', skyLight: .95, moonLight: .46, exposure: .71, stars: .75 }],
+  [-13, { ...NIGHT, horizon: '#2a3558', away: '#1b2746', zenith: '#0b142c', glow: '#030308', skyColor: '#86a2da', groundColor: '#98795f', skyLight: 1.24, moonLight: .46, exposure: .71, stars: .75 }],
   [-9, { horizon: '#5e5a80', away: '#323f69', zenith: '#182a52', glow: '#120a10', band: '#100c1a', cloudLit: '#6e6d98', cloudShade: '#2c334f', townGlow: '#1c1518',
-    skyColor: '#8098d4', groundColor: '#4a485a', sunColor: '#8c8ec0', skyLight: 1.06, sunLight: 0, moonLight: 0, exposure: .75, stars: .3 }],
+    skyColor: '#8098d4', groundColor: '#90766c', sunColor: '#8c8ec0', skyLight: 1.42, sunLight: 0, moonLight: 0, exposure: .75, stars: .3 }],
   [-6, { horizon: '#a27a90', away: '#54618f', zenith: '#2d4a7c', glow: '#28141a', band: '#33203c', cloudLit: '#bf8fa8', cloudShade: '#50587f', townGlow: '#100b0d',
-    skyColor: '#8fa2da', groundColor: '#565468', sunColor: '#b898b4', skyLight: 1.18, sunLight: .28, moonLight: 0, exposure: .79, stars: .06 }],
+    skyColor: '#8fa2da', groundColor: '#70626e', sunColor: '#b898b4', skyLight: 1.32, sunLight: .28, moonLight: 0, exposure: .79, stars: .06 }],
   [-3, { horizon: '#dba094', away: '#8189b4', zenith: '#4a6a9e', glow: '#45221a', band: '#4a2a42', cloudLit: '#f2ab9f', cloudShade: '#7a7a9f', townGlow: '#000000',
     skyColor: '#a6b2de', groundColor: '#696476', sunColor: '#f4a08c', skyLight: 1.33, sunLight: .54, moonLight: 0, exposure: .815, stars: 0 }],
   [.5, { horizon: '#f3bd9c', away: '#a6a6c6', zenith: '#6589ba', glow: '#603418', band: '#392334', cloudLit: '#ffc8b0', cloudShade: '#9a93b2', townGlow: '#000000',
@@ -70,7 +72,7 @@ const MORNING = [
 // slate at dusk, and at night the town's own light on its underside
 const CLOSED_NIGHT = {
   horizon: '#2b2a35', away: '#282935', zenith: '#171a26', glow: '#000000', band: '#000000', cloudLit: '#3d3a45', cloudShade: '#24232e', townGlow: '#2c2220',
-  skyColor: '#8f9cc6', groundColor: '#65534a', sunColor: '#8a84b8', skyLight: 1.42, sunLight: 0, moonLight: .3, exposure: .72, stars: 0,
+  skyColor: '#8f9cc6', groundColor: '#8e7058', sunColor: '#8a84b8', skyLight: 1.42, sunLight: 0, moonLight: .3, exposure: .72, stars: 0,
 };
 const CLOSED = [
   [-18, CLOSED_NIGHT],

@@ -1,5 +1,17 @@
 import * as THREE from 'three';
 
+// A point hanging over something in the street (a fare, a car to get into),
+// four-sided with two tones round it and a light top, so that it reads as a
+// solid and is seen to turn. For a MeshBasicMaterial with vertexColors and no
+// tone mapping, whose color it shades.
+export function markerCone(radius, height) {
+  const geometry = new THREE.ConeGeometry(radius, height, 4).rotateX(Math.PI).toNonIndexed(); geometry.computeVertexNormals();
+  const { normal } = geometry.attributes, colors = new Float32Array(normal.count * 3);
+  for (let i = 0; i < normal.count; i++) colors.fill(normal.getY(i) > .5 ? 1 : normal.getX(i) * normal.getZ(i) > 0 ? .62 : .26, i * 3, i * 3 + 3);
+  geometry.setAttribute('color', new THREE.BufferAttribute(colors, 3));
+  return geometry;
+}
+
 // A tiny transparent canvas in the navigation card. Redraw only when its
 // bearing changes; the mesh needs no lights, shadows, textures or effects.
 export class DestinationArrow {

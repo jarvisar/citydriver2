@@ -3,7 +3,14 @@
 // imbalance, breath and cycle variation break up the perfectly periodic buzz.
 // Three RPM bands have separate coast/load takes so revs and pedal effort
 // change the texture as well as its pitch. All samples are generated here.
-export function createEngineBuffer(ctx, profile, rpm, loaded, seed = 0xeca17) {
+// One takes about 10 ms on a desktop and several times that on a phone, and a
+// car has six, so they are made in short steps (see createEngineBank).
+const STEP = 4095;
+export function createEngineBuffer(...args) {
+  const making = engineBufferSteps(...args);
+  for (;;) { const { done, value } = making.next(); if (done) return value; }
+}
+function* engineBufferSteps(ctx, profile, rpm, loaded, seed = 0xeca17) {
   const rate = ctx.sampleRate, cycles = Math.max(8, Math.round(rpm / 120 * 2));
   const length = Math.round(cycles * 120 / rpm * rate), overlap = Math.round(rate * .045);
   const buffer = ctx.createBuffer(1, length, rate), data = buffer.getChannelData(0);
@@ -26,6 +33,7 @@ export function createEngineBuffer(ctx, profile, rpm, loaded, seed = 0xeca17) {
   const warmup = Math.round(rate * .2);
   phase = -warmup * step;
   for (let i = -warmup; i < length + overlap; i++) {
+    if (!(i & STEP)) yield;
     phase += step;
     const next = Math.floor(phase);
     if (next !== firing) {
@@ -53,6 +61,7 @@ export function createEngineBuffer(ctx, profile, rpm, loaded, seed = 0xeca17) {
     const angle = i / (overlap - 1) * Math.PI / 2;
     data[i] = tail[i] * Math.cos(angle) + data[i] * Math.sin(angle);
   }
+  yield;
   let energy = 0;
   for (const sample of data) energy += sample * sample;
   const normalize = .2 / Math.max(.001, Math.sqrt(energy / length));
@@ -62,10 +71,11 @@ export function createEngineBuffer(ctx, profile, rpm, loaded, seed = 0xeca17) {
   // oppose; align once here instead of compensating with extra volume.
   const omega = 2 * Math.PI * cycles * cylinders / length;
   let real = 0, imaginary = 0;
-  for (let i = 0; i < length; i++) { real += data[i] * Math.cos(omega * i); imaginary += data[i] * Math.sin(omega * i); }
+  for (let i = 0; i < length; i++) { if (!(i & STEP)) yield; real += data[i] * Math.cos(omega * i); imaginary += data[i] * Math.sin(omega * i); }
   const shift = Math.atan2(imaginary, real) / omega;
   const aligned = data.slice();
   for (let i = 0; i < length; i++) {
+    if (!(i & STEP)) yield;
     const position = (i + shift + length) % length, a = Math.floor(position), fraction = position - a;
     data[i] = aligned[a] * (1 - fraction) + aligned[(a + 1) % length] * fraction;
   }
@@ -83,33 +93,70 @@ export function engineBandWeights(rpm, references) {
   return weights;
 }
 
+const REFERENCES = ({ idle, redline }) => [idle, idle + (redline - idle) * .43, redline * .9];
+// The six loops of a profile, coasting and pulling at each of the reference revs
+function* bankSteps(ctx, profile) {
+  const buffers = [];
+  for (const [band, rpm] of REFERENCES(profile).entries()) for (const loaded of [false, true]) buffers.push(yield* engineBufferSteps(ctx, profile, rpm, loaded, 0xeca17 + band * 137 + Number(loaded) * 971));
+  return buffers;
+}
+// The last few engines heard are kept, about 2.3 MB each
+const KEPT = 8;
+// How long an engine left behind goes on (s), long enough to die away (see SWAP in audio.js)
+const DYING = 2.5;
+
 export function createEngineBank(ctx, destination) {
   const cache = new Map();
   const voices = Array.from({ length: 6 }, () => { const gain = ctx.createGain(); gain.gain.value = 0; gain.connect(destination); return { gain, source: null }; });
-  let current = null, references = [], firstUpdate = true;
+  // The engine asked for, the one heard (the last one, until the next is made),
+  // the making of the next, and when one left behind is stopped
+  let wanted = null, playing = null, making = null, references = [], firstUpdate = true, stopAt = Infinity;
+  function silence() {
+    for (const voice of voices) { voice.source?.stop(); voice.source?.disconnect(); voice.source = null; }
+    playing = null; stopAt = Infinity;
+  }
+  function start(profile, buffers) {
+    silence();
+    playing = profile; references = REFERENCES(profile); firstUpdate = true;
+    // (the last used go to the end of the line)
+    cache.delete(profile); cache.set(profile, buffers);
+    if (cache.size > KEPT) cache.delete(cache.keys().next().value);
+    const startTime = ctx.currentTime + .005;
+    for (let i = 0; i < voices.length; i++) {
+      const voice = voices[i];
+      voice.gain.gain.cancelScheduledValues(ctx.currentTime); voice.gain.gain.setValueAtTime(0, ctx.currentTime);
+      const source = ctx.createBufferSource(); source.buffer = buffers[i]; source.loop = true;
+      source.connect(voice.gain); source.start(startTime); voice.source = source;
+    }
+  }
   return {
     nodeCount: 12, sourceCount: 6,
+    // An engine kept starts at once, and any other once it has been made (see
+    // `work`). On foot there is none (`silent`): the last one just dies away.
     setProfile(profile) {
-      if (profile === current) return;
-      current = profile;
-      firstUpdate = true;
-      references = [profile.idle, profile.idle + (profile.redline - profile.idle) * .43, profile.redline * .9];
-      if (!cache.has(profile)) {
-        if (cache.size >= 3) cache.delete(cache.keys().next().value);
-        cache.set(profile, references.flatMap((rpm, band) => [false, true].map(loaded => createEngineBuffer(ctx, profile, rpm, loaded, 0xeca17 + band * 137 + Number(loaded) * 971))));
-      }
-      const buffers = cache.get(profile);
-      const startTime = ctx.currentTime + .005;
-      for (let i = 0; i < voices.length; i++) {
-        const voice = voices[i];
-        voice.source?.stop(); voice.source?.disconnect();
-        voice.gain.gain.cancelScheduledValues(ctx.currentTime); voice.gain.gain.setValueAtTime(0, ctx.currentTime);
-        const source = ctx.createBufferSource(); source.buffer = buffers[i]; source.loop = true;
-        source.connect(voice.gain); source.start(startTime); voice.source = source;
-      }
+      if (profile === wanted) return;
+      wanted = profile; making = null; stopAt = Infinity;
+      if (profile.silent) stopAt = ctx.currentTime + DYING;
+      else if (cache.has(profile)) start(profile, cache.get(profile));
+      else making = bankSteps(ctx, profile);
+    },
+    // Goes on making the engine asked for, for up to `ms`. True once it starts.
+    work(ms) {
+      if (!making) return false;
+      const until = performance.now() + ms;
+      do {
+        const { done, value } = making.next();
+        if (done) { making = null; start(wanted, value); return true; }
+      } while (performance.now() < until);
+      return false;
     },
     update(rpm, load, target) {
-      if (!current) return;
+      if (playing && ctx.currentTime > stopAt) silence();
+      if (!playing) return;
+      if (playing !== wanted) {
+        if (!wanted.silent) for (const voice of voices) target(voice.gain.gain, 0, .15);
+        return;
+      }
       const weights = engineBandWeights(rpm, references);
       const coast = Math.cos(load * Math.PI / 2), power = Math.sin(load * Math.PI / 2);
       for (let i = 0; i < voices.length; i++) {
