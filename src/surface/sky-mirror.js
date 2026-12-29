@@ -9,6 +9,10 @@
 export const SKY_MIRROR = /* glsl */`
 // (0 behind a wall \`top\` m high, 1 over it)
 float overWall( float height, float top ) { return 1.0 - smoothstep( 0.0, 0.5 * top + 0.5, top - height ); }
+float roomHash( vec2 cell ) {
+	vec3 seed = fract( cell.xyx * 0.1031 ); seed += dot( seed, seed.yzx + 33.33 );
+	return fract( ( seed.x + seed.y ) * seed.z );
+}
 vec3 streetMirror( vec3 place, vec3 ray, vec3 sky ) {
 	float level = max( length( ray.xz ), 1e-4 ), climb = ray.y / level, open = 1.0;
 	vec2 way = ray.xz / level;
@@ -19,13 +23,10 @@ vec3 streetMirror( vec3 place, vec3 ray, vec3 sky ) {
 		vec2 front = place.xz + way * reach;
 		open = overWall( climb * reach, wallAt( front + way * 7.0 ) );
 		if ( groundAmount.w > 0.0 && open < 1.0 ) {
-			// (still water shows the windows, a rough film the light of each column run together)
+			// (a rough film shows the light of each column run together, still water more of the windows)
 			vec2 room = vec2( dot( front, vec2( surfaceAside.y, - surfaceAside.x ) ) / 3.4, climb * reach / 3.6 ), cell = floor( room ), at = abs( room - cell - 0.5 );
-			bool still = surfacePool > 0.5;
-			vec3 seed = fract( vec3( cell.x, still ? cell.y : 7.0, cell.x ) * 0.1031 );
-			seed += dot( seed, seed.yzx + 33.33 );
-			float many = fract( ( seed.x + seed.y ) * seed.z );
-			float lit = still ? 0.6 * step( 0.66, many ) * ( 1.0 - smoothstep( 0.16, 0.44, at.x ) ) * ( 1.0 - smoothstep( 0.2, 0.46, at.y ) ) : 0.5 * many * many * ( 1.0 - smoothstep( 0.05, 0.5, at.x ) );
+			float many = roomHash( vec2( cell.x, 7.0 ) ), lit = 0.5 * many * many * ( 1.0 - smoothstep( 0.05, 0.5, at.x ) );
+			if ( surfacePool > 0.2 ) lit = mix( lit, 0.6 * step( 0.66, roomHash( cell ) ) * ( 1.0 - smoothstep( 0.1, 0.5, at.x ) ) * ( 1.0 - smoothstep( 0.05, 0.5, at.y ) ), smoothstep( 0.2, 1.0, surfacePool ) );
 			// (inside a junction the street's direction swings round, and the columns would bend with it)
 			wall += vec3( 0.72, 0.54, 0.3 ) * groundAmount.w * groundAmount.w * mix( 0.05, 1.0, smoothstep( 2.0, 12.0, surfaceStreet.y ) ) * mix( lit, 0.11, smoothstep( 70.0, 200.0, reach ) );
 		}
@@ -61,7 +62,7 @@ vec3 skyMirror( vec3 color, vec3 place ) {
 			// (too little to see on a roof, from above or under snow: its walls are not looked up)
 			if ( amount > 0.06 ) {
 				sky = streetMirror( place, ray, sky );
-				if ( mirroredAt.z > 0.0 && abs( place.y - streetFrame.z ) < 0.4 ) sky = mirroredInStreet( sky, 1.0 - 0.8 * surfacePool );
+				if ( mirroredAt.z > 0.0 && abs( place.y - streetFrame.z ) < 0.4 ) sky = mirroredInStreet( sky, 1.0 - 0.3 * surfacePool );
 			}
 		}
 		color = mix( color, sky, ( amount + 0.22 * surfaceRing ) * ( 1.0 - surfaceSnowed ) );

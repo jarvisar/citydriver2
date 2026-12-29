@@ -21,7 +21,6 @@ import { addSurfacePolygon, faceSlabEdges } from './city-surfaces.js';
 import { buildGrassFringeSteps, grassGeometry, MAX_LAWN_TUFTS } from './city-grass.js';
 import { createWaterMaterial } from './city-water.js';
 import { cityRing, createGlassMaterial, DAY_WINDOW, mastLamp, roomShare, shopDaylight, shopsOpen } from './city-glass.js';
-import { waterWatch } from '../surface/mirrored.js';
 import { ROAD_SURFACE } from '../surface/shading.js';
 import { streetMap } from '../surface/street-map.js';
 import { CROSSWALK, junctionGeometry } from './junction-geometry.js';
@@ -964,7 +963,6 @@ export class CitydriverWorld {
         const mesh = new THREE.Mesh(geometry.attributes.flowDirection ? geometry : weld(geometry), material);
         mesh.name = `citydriver-${name}`; mesh.castShadow = castShadow; mesh.receiveShadow = receiveShadow; mesh.renderOrder = order;
         if (!ambientOcclusion) mesh.userData.ambientOcclusion = false;
-        if (surface === water) waterWatch.watch(mesh);
         stableShadowDepth(mesh); mesh.matrixAutoUpdate = false; mesh.updateMatrix();
         this.staticGroup.add(mesh); this.shadows.hold(mesh);
       }
@@ -973,7 +971,7 @@ export class CitydriverWorld {
     add(ground, this.materials.ground, { name: 'ground', tiled: true });
     add(roads, this.materials.road, { name: 'roads', tiled: true, order: 1 });
     add(paths, this.materials.ground, { name: 'paths', order: 1 });
-    // (after the ground and the far city, which hide most of it: it is dear to shade, and see WaterWatch)
+    // (after the ground and the far city, which hide most of it: it is dear to shade)
     add(water, this.materials.water, { name: 'water', ambientOcclusion: false, order: .75 });
     add(walls, this.materials.ground, { name: 'walls', castShadow: true, tiled: true });
   }

@@ -15,6 +15,10 @@ export const groundWeather = {
 export const PUDDLES = .13;
 // and are as shallow as this along their shore, of the pattern's height (about 4 m of it from low to high)
 export const SHORE = .09;
+// Seen along the street that is squashed into a line, so it widens with the
+// distance over the height of the eye, up to SHORE_MOST. (By the eye alone: by
+// each facet's own slope too, it left a crease where two of them meet.)
+const SHORE_SEEN = .0045, SHORE_MOST = .3;
 const f = value => value.toFixed(4);
 export const GROUND_WEATHER = /* glsl */`
 uniform vec4 groundAmount; // wetness, lying snow, rain, lit rooms
@@ -69,7 +73,9 @@ void groundWeather( inout vec3 color, inout float rough, inout float metal, vec3
 			float low = mix( lie.r, lie.a, 0.22 ) + 0.16 * gutter * smoothstep( 0.03, 0.4, groundAmount.x ), share = ${f(PUDDLES)} * smoothstep( 0.03, 0.55, groundAmount.x ) * takes.w * takes.w * ( 1.0 - smoothstep( 0.1, 0.5, groundAmount.y ) );
 			// (shallow along its shore: with an edge as sharp as a facet's, what it
 			// mirrors was cut off along a line from what the film round it does)
-			float deep = groundEdge( low - 1.0 + share * 1.35, max( blur, ${f(SHORE)} ) );
+			vec3 seen = place - cameraPosition;
+			float shore = clamp( ${f(SHORE_SEEN)} * dot( seen, seen ) / max( - seen.y, 0.5 ), ${f(SHORE)}, ${f(SHORE_MOST)} );
+			float deep = groundEdge( low - 1.0 + share * 1.35, max( blur, shore ) );
 			surfacePool = smoothstep( 0.985, 0.999, up ) * mix( deep * deep * ( 3.0 - 2.0 * deep ), share, merged );
 			surfaceWet = max( surfacePool, smoothstep( 0.6, 0.95, up ) * takes.w * smoothstep( 0.0, 0.85, groundAmount.x * 2.0 - 1.0 + low ) );
 			color *= 1.0 - 0.32 * surfaceWet - 0.12 * surfacePool;

@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import * as THREE from 'three';
 import { Effects } from '../src/effects/effects.js';
 import { airOf } from '../src/effects/air.js';
-import { mirrored, WaterWatch } from '../src/surface/mirrored.js';
+import { mirrored } from '../src/surface/mirrored.js';
 import { setSurfaceDetail, sharedSurfaceUniforms } from '../src/surface/shading.js';
 import { CityWeather, WEATHERS, stillState } from '../src/world/city-weather.js';
 
@@ -120,20 +120,8 @@ test('every lit surface reads the same two mirrors', () => {
   assert.equal(sharedSurfaceUniforms.mirroredStreet, mirrored.street); assert.equal(sharedSurfaceUniforms.mirroredWater, mirrored.water); assert.equal(sharedSurfaceUniforms.mirroredAt, mirrored.at);
 });
 
-test('the water counts as in view while the card says some of it came through, and a while after', () => {
-  const watch = new WaterWatch(), mesh = {}, answers = [];
-  let ready = false, asked = 0, open = 0;
-  const gl = { QUERY_RESULT_AVAILABLE: 1, QUERY_RESULT: 2, createQuery: () => ({}), isContextLost: () => false,
-    beginQuery() { asked++; assert.equal(++open, 1, 'one question at a time'); }, endQuery() { open--; }, getQueryParameter: (query, name) => name === 1 ? ready : answers.shift() };
-  const renderer = { getContext: () => gl }, picture = () => { mirrored.waterSeen = false; mesh.onBeforeRender(renderer); mesh.onAfterRender(renderer); return mirrored.waterSeen; };
-  watch.watch(mesh);
-  assert.equal(picture(), false); assert.equal(picture(), false); assert.equal(asked, 1, 'not asked again before it answers');
-  ready = true; answers.push(true); assert.equal(picture(), true);
-  let after = 0; for (let i = 0; i < 60; i++) { answers.push(false); if (picture()) after++; }
-  assert.ok(after > 10 && after < 60, `${after} pictures more`);
-  // A page whose surfaces have no mirrors never asks, and its streets need none
-  asked = 0;
-  const { effects, picture: drawn } = setup();
-  try { setSurfaceDetail(false); picture(); assert.equal(asked, 0); effects.setLevel(2); effects.set({ ...stillState('rain', 12), wetness: 1 }); drawn(); assert.deepEqual(drawn().before, []); }
+test('a page whose surfaces have no mirrors draws none for them', () => {
+  const { effects, picture } = setup();
+  try { setSurfaceDetail(false); effects.setLevel(2); effects.set({ ...stillState('rain', 12), wetness: 1 }); picture(); assert.deepEqual(picture().before, []); }
   finally { setSurfaceDetail(true); effects.dispose(); }
 });

@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { ROAD_LEVEL, WATER_LEVEL } from '../world/city-route.js';
-import { mirrored, waterWatch } from '../surface/mirrored.js';
+import { mirrored } from '../surface/mirrored.js';
 import { Air } from './air.js';
 import { Mirror } from './mirror.js';
 import { PASS, passMesh, passVertex } from './pass.js';
@@ -44,7 +44,7 @@ export class Effects {
     // (`ready`: there is a last picture to mirror, `unmirrored`: this one had need of it and there was none)
     this.wet = 0; this.ready = this.unmirrored = this.bare = false; this.subject = null;
     this.pass = (material, target) => { this.mesh.material = material; this.renderer.setRenderTarget(target); this.renderer.render(this.mesh, this.camera); };
-    this.restored = () => { this.ready = false; waterWatch.forget(); };
+    this.restored = () => { this.ready = false; };
     renderer.domElement?.addEventListener?.('webglcontextrestored', this.restored);
   }
   // The level chosen (0 for none). What it no longer needs is freed.
