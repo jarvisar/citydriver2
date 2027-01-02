@@ -191,7 +191,7 @@ async function boot() {
     }
     // Between the scene's context being lost and restored nothing can be drawn (see setPaused)
     let graphicsLost = false;
-    const GRAPHICS_LOST = 'Graphics lost. Reload to restart.';
+    const GRAPHICS_LOST = 'Graphics stopped working. Reload the game to restart.';
     window.addEventListener('resize', () => { game.needsRender = true; });
     document.addEventListener('visibilitychange', () => { if (!document.hidden) game.needsRender = true; });
     const journey = 'city';
@@ -409,7 +409,7 @@ async function boot() {
         const progress = goal.done ? goal.target : goalProgress(goal, stats);
         return `<li data-done="${goal.done}"><span class="goal-check" aria-hidden="true">${goal.done ? '✓' : '○'}</span><span class="goal-copy"><strong>${goal.text}</strong><small>${goal.done ? `+$${goal.bonus} banked` : `${progress} / ${goal.target} · $${goal.bonus}`}</small></span></li>`;
       }).join('');
-      $('#goals-summary').textContent = goals.length ? `${goals.filter(goal => goal.done).length} of ${goals.length} · Bonuses are added to the balance` : '';
+      $('#goals-summary').textContent = goals.length ? `${goals.filter(goal => goal.done).length} of ${goals.length} complete. Bonuses go directly to your balance.` : '';
     }
     // The pause screen's header names the driver's rank (from everything
     // earned, anywhere) and the fleet balance
@@ -462,7 +462,7 @@ async function boot() {
     function setDriftMode(mode) {
       vehicle.driftMode = mode === 'tap' ? 'tap' : 'hold';
       saveSetting(driftModeKey, vehicle.driftMode);
-      renderMenuControls(controls()); updateDriveUi();
+      renderMenuControls(controls()); updateDriveUi(); showControls();
     }
     vehicle.driftMode = readSetting(driftModeKey) === 'tap' ? 'tap' : 'hold';
     // Rumble in a controller, a headset's controllers or a phone (see
@@ -525,9 +525,7 @@ async function boot() {
       $('#shift-goals').setAttribute('aria-label', $('#goals-heading').textContent);
       $('#scores-panel').hidden = game.mode !== 'demolition';
       $('#taxi-clock-label').textContent = 'TIME';
-      $('#taxi-clock').setAttribute('aria-label', game.mode === 'demolition' ? 'Seconds remaining' : 'Shift seconds remaining');
-      $('#reset').title = run ? 'Reset car: −5 seconds (R)' : 'Reset car (R)';
-      $('#reset').setAttribute('aria-label', $('#reset').title);
+      $('#taxi-clock').setAttribute('aria-label', game.mode === 'demolition' ? 'Seconds remaining' : 'Seconds left in the shift');
       vrStatus.setAccent(standbyJob() ?? game.mode);
       // Residents cost a fine in a demolition run: they glow red, through props too
       world.setPeopleAlert(game.mode === 'demolition', rendering.stencil);
@@ -604,7 +602,7 @@ async function boot() {
       showFree();
     }
     // What a job on standby asks, said on getting into its car
-    const standbyText = job => job === 'taxi' ? 'Stop in a ring for a fare' : 'Hit anything to start';
+    const standbyText = job => job === 'taxi' ? 'Stop in a ring to start' : 'Cause damage to start';
     // Into a cab or the demolition truck off the street: its job
     function tellJob() {
       const job = carEntry(vehicle.carId).taxi ? 'taxi' : vehicle.carId === DEMOLITION_CAR ? 'demolition' : null;
@@ -701,7 +699,12 @@ async function boot() {
       else $('#pause').blur();
       if (refused) toast(GRAPHICS_LOST);
     }
-    function showControls() { renderControls($('#controls-list'), { vr: 'keys' }[inputDevice()] ?? inputDevice(), touchLayout.swapped); }
+    function showControls() {
+      const device = inputDevice();
+      renderControls($('#controls-list'), device === 'vr' ? 'keys' : device, {
+        swapped: touchLayout.swapped, tap: vehicle.driftMode === 'tap', overhead: !rendering.camera.isPerspectiveCamera,
+      });
+    }
     function updateJourneyUi() {
       const data = JOURNEYS[journey];
       document.body.dataset.journey = journey;
@@ -714,7 +717,7 @@ async function boot() {
       actions: { chooseCar, chooseCab, buyCar, testDrive: startTestDrive, useGear } });
     // Free drive's two buttons climb and descend in the helicopter, and jump
     // and sprint on foot (Space and Shift do, see Input), and are named for it
-    const driveButtons = { driving: [['Drift', 'Hold + steer'], ['Boost']], flying: [['Climb', 'Hold'], ['Descend']], walking: [['Jump', 'Hold to fly'], ['Sprint']] };
+    const driveButtons = { driving: [['Drift'], ['Boost']], flying: [['Climb', 'Hold'], ['Descend']], walking: [['Jump', 'Hold to fly'], ['Sprint']] };
     let driveMode = null, driveMachine = null, driveTap = null, driveJet = null;
     function updateDriveUi() {
       const free = game.started && game.mode === 'free', mode = free && vehicle.pilot ? 'flying' : free && vehicle.walker ? 'walking' : 'driving';
@@ -725,9 +728,7 @@ async function boot() {
       updateViewUi();
       ['handbrake', 'boost'].forEach((key, i) => {
         const button = $(`[data-drive-button="${key}"]`), [label, given] = driveButtons[mode][i];
-        // (drifting tapped rather than held, see setDriftMode)
-        // (and on foot, the jetpack's Hold to fly only with one)
-        const hint = mode === 'driving' && key === 'handbrake' && vehicle.driftMode === 'tap' ? 'Tap + steer' : mode === 'walking' && key === 'handbrake' && !trials.hasJetpack() ? 'Tap' : given;
+        const hint = mode === 'walking' && key === 'handbrake' && !trials.hasJetpack() ? 'Tap' : given;
         button.querySelector('span').textContent = label;
         // (and what the Drift button says when it has no drift to show: see renderRunHud)
         if (hint) { const small = button.querySelector('small'); small.textContent = hint; small.dataset.idle = hint; }
@@ -791,8 +792,8 @@ async function boot() {
         if (!game.started && bought) { if (carEntry(id).taxi) beginTaxi(); else beginFree(); }
         updateCarUi(); updateHud();
       }
-      const next = carEntry(id).taxi ? game.started ? ` · ${standbyText('taxi')}` : ' for shifts' : CARS[id].flies ? ` · ${flightHelp(CARS[id].kind, inputDevice())}` : '';
-      toast(`${carEntry(id).name} ${bought ? 'bought' : 'selected'}${next}`, bought ? 'goal' : '');
+      const next = carEntry(id).taxi ? game.started ? ` · ${standbyText('taxi')}` : ' for taxi shifts' : CARS[id].flies ? ` · ${flightHelp(CARS[id].kind, inputDevice())}` : '';
+      toast(`${carEntry(id).name} ${bought ? 'purchased' : 'selected'}${next}`, bought ? 'goal' : '');
     }
     // The whole garage is open but for a run under way
     function shopping() { return !game.started || game.mode === 'free' || runOver(); }
@@ -804,15 +805,16 @@ async function boot() {
     function chooseCab(id, bought = false) {
       if (!bought && !taxi.fleet.select(id)) return;
       garage.close(); updateCarUi();
-      if (runOver()) { garage.renderBank(`${carEntry(id).name} ${bought ? 'bought' : 'next shift'} · `); return; }
-      toast(`${carEntry(id).name} ${bought ? 'bought' : 'selected'} · ready for the next shift`, bought ? 'goal' : '');
+      const message = `${carEntry(id).name} ${bought ? 'purchased' : 'selected'}`;
+      if (runOver()) { garage.renderBank(`${message} · `); return; }
+      toast(`${message} for the next shift`, bought ? 'goal' : '');
     }
     function buyCar(id) {
       if ((!shopping() && !(game.mode === 'taxi' && carEntry(id).taxi)) || !taxi.fleet.buy(id)) return;
       audio.cue('goal');
       // (a cab bought is the next shift's: see TaxiFleet.buy)
       if (!shopping()) chooseCab(id, true);
-      else if (GEAR[id]) { trials.jetpack.stop(); settleRun(); leaveGarage(); if (!game.started) beginFree(); toast(`Jetpack bought · ${jetpackHelp(inputDevice())}`, 'goal'); updateCarUi(); }
+      else if (GEAR[id]) { trials.jetpack.stop(); settleRun(); leaveGarage(); if (!game.started) beginFree(); toast(`Jetpack purchased · ${jetpackHelp(inputDevice())}`, 'goal'); updateCarUi(); }
       else chooseCar(id, true);
     }
     // Owned gear, picked in the garage: how to use it
@@ -834,7 +836,7 @@ async function boot() {
       if (!game.started) beginFree();
       if (GEAR[id]) {
         trials.jetpack.start(id);
-        toast(`Jetpack · ${trials.jetpack.clock} on foot${cost ? ` · −${fleetMoney(cost)}` : ''} · ${jetpackHelp(inputDevice())}`);
+        toast(`Jetpack trial · ${trials.jetpack.clock}${cost ? ` · −${fleetMoney(cost)}` : ''} · ${jetpackHelp(inputDevice())}`);
         updateCarUi(); return;
       }
       trials.car.start(id);
@@ -855,7 +857,7 @@ async function boot() {
     // (closing it goes back to whatever opened it: the pause screen's row, or the results' button)
     let garageReturnFocus = null;
     function openCars() {
-      if (game.started && game.mode === 'demolition' && !runOver()) { toast('The garage is closed during a demolition run'); return; }
+      if (game.started && game.mode === 'demolition' && !runOver()) { toast('Garage unavailable during demolition runs'); return; }
       // (pausing focuses Resume, so note the focus first)
       const focus = document.activeElement;
       if (!holdForChooser()) return;
@@ -947,9 +949,9 @@ async function boot() {
         return;
       }
       if (name === 'autodrive') {
-        if (game.started && game.mode !== 'free') { toast('Autodrive requires Free drive'); return; }
-        if (!autodrive.enabled && (vehicle.pilot || vehicle.walker)) { toast('Autodrive requires a car'); return; }
-        if (!autodrive.enabled && !autodrive.canStart(vehicle)) { toast('Autodrive requires a street'); return; }
+        if (game.started && game.mode !== 'free') { toast('Autodrive is only available in Free drive'); return; }
+        if (!autodrive.enabled && (vehicle.pilot || vehicle.walker)) { toast('Get in a car to use Autodrive'); return; }
+        if (!autodrive.enabled && !autodrive.canStart(vehicle)) { toast('Move to a street to use Autodrive'); return; }
         const enabled = autodrive.toggle();
         revealTouchControls();
         // D-pad Up also begins the hidden code, so this shortcut must keep its progress.
@@ -1052,7 +1054,7 @@ async function boot() {
         game.needsRender = true;
       },
       onError(error) {
-        const message = error.name === 'NotAllowedError' ? 'VR permission was declined. Select Enter VR to try again.' : 'Could not enter VR. Try again in your headset browser.';
+        const message = error.name === 'NotAllowedError' ? 'VR access denied. Select Enter VR to try again.' : "Couldn't start VR. Try again in the headset's browser.";
         $('#vr-error').textContent = message; $('#vr-error').hidden = false;
       },
       onSupport: supported => headsetLayout(supported && headsetBrowser()),
@@ -1069,7 +1071,7 @@ async function boot() {
     }
     // WebXR needs a secure page, which a headset opening the dev server over
     // the local network is not; say so rather than hide Enter VR unexplained.
-    if (headsetBrowser() && !window.isSecureContext) { $('#vr-error').textContent = 'VR needs a secure page. Open City Driver over HTTPS to play in your headset.'; $('#vr-error').hidden = false; }
+    if (headsetBrowser() && !window.isSecureContext) { $('#vr-error').textContent = 'VR requires a secure connection. Open City Driver 2 over HTTPS.'; $('#vr-error').hidden = false; }
     const fullscreen = createFullscreen({ button: $('#fullscreen'), state: () => ({ started: game.started, paused: game.paused, vr: vr.active }), pause: () => setPaused(true), toast });
     $('#fullscreen').addEventListener('click', () => action('fullscreen'));
     const desktop = window.citydriverDesktop;
@@ -1179,7 +1181,7 @@ async function boot() {
     // (only a drive is paused: over results or a chooser, which hold it paused
     // already, pausing again opened the pause screen underneath and focused its Resume)
     $('#scene').addEventListener('webglcontextlost', event => { event.preventDefault(); graphicsLost = true; if (!game.paused) setPaused(true); toast(GRAPHICS_LOST); });
-    $('#scene').addEventListener('webglcontextrestored', () => { graphicsLost = false; game.needsRender = true; toast('Graphics restored. Resume when ready.'); });
+    $('#scene').addEventListener('webglcontextrestored', () => { graphicsLost = false; game.needsRender = true; toast('Graphics restored'); });
     const graphicsSettings = setupGraphicsSettings(graphics, renderer, { game, toast, toggleSoftShading: () => action('ambientOcclusion') });
     const skyControls = setupSkyControls(weather, { game, overlay: pauseOverlay, inHeadset, show() { applyWeather(); updateHud(); } });
     // (the review scripts': a weather and an hour, as if they had been so a while)
@@ -1201,7 +1203,7 @@ async function boot() {
     }
     // Free drive's tips, each shown once in the task card (see freeHudModel)
     const freeTips = new OnceHints({
-      chain: 'Stunts chain up · a crash loses it',
+      chain: 'Link stunts without crashing',
     }, 'citydriver-free-hints', storage);
     // (a headset's controls, for the first seconds of moving)
     const vrHint = () => vrHintTime >= 10 ? '' : headsetControls(vehicle.pilot ? 'flying' : vehicle.walker ? 'walking' : 'driving', game.mode === 'free');
@@ -1220,6 +1222,7 @@ async function boot() {
       if (vr?.active) vrStatus.hud(game.started && moving ? headsetHudModel(run, location, vrHint()) : null);
     }
     function updateViewUi() {
+      if (game.paused) showControls();
       // (a pinch out of the player's eyes goes on in the chase view: see TouchStick.move)
       if (!(rendering.chaseView || rendering.firstPersonView)) input.touchStick.releaseLook();
       cameraControls?.refresh();
@@ -1227,12 +1230,16 @@ async function boot() {
       $('#view').setAttribute('aria-label', `${rendering.viewLabel}. Change camera`);
       const thirdPerson = rendering.camera.isPerspectiveCamera, flying = document.body.dataset.flying === 'true', walking = document.body.dataset.walking === 'true';
       const verb = walking ? 'walk' : flying ? 'fly' : 'drive';
-      $('.stick-help-copy').firstChild.textContent = `${thirdPerson ? 'Drag here' : 'Drag anywhere'} to ${verb}${thirdPerson && verb === 'drive' ? ', down to brake' : ''}`;
+      if (!walking && !flying) {
+        const drift = $('#drift-state');
+        drift.dataset.idle = !thirdPerson && inputDevice() === 'touch' ? 'Hold to brake' : vehicle.driftMode === 'tap' ? 'Tap + steer' : 'Hold + steer';
+      }
+      $('.stick-help-copy').firstChild.textContent = thirdPerson && verb === 'drive' ? 'Drag up to drive, down to brake' : `${thirdPerson ? 'Drag here' : 'Drag anywhere'} to ${verb}`;
       // (the plane never stops in the air: let go, it cruises)
       const cruising = flying && carEntry(vehicle.carId).kind === 'plane';
-      $('.stick-help-line').textContent = thirdPerson ? 'Drag the other side to look' : walking ? 'Hold Sprint to run'
+      $('.stick-help-line').textContent = thirdPerson ? 'Drag on the other side to look' : walking ? 'Hold Sprint to run'
         : cruising ? 'Release to cruise' : flying ? 'Release to hover' : 'Release to stop';
-      $('#touch-stick').setAttribute('aria-label', walking ? 'Virtual joystick: push the way to walk, further to run' : thirdPerson ? 'Virtual joystick: push to accelerate, left and right to steer, down to brake or reverse, release to stop' : 'Virtual joystick');
+      $('#touch-stick').setAttribute('aria-label', walking ? 'Drag to walk. Hold Sprint to run.' : flying ? 'Drag to fly and turn.' : thirdPerson ? 'Drag up to accelerate, left or right to steer, and down to brake or reverse. Release to stop.' : 'Drag in the direction of travel. Release to stop.');
     }
     const menuActions = {
       start: () => vr.active ? beginTaxi() : start(), taxi: beginTaxi, demolition: beginDemolition, free: beginFree, resume: () => setPaused(false),
@@ -1258,7 +1265,7 @@ async function boot() {
         autodrive: autodrive.enabled, traffic: traffic.enabled, driftTap: vehicle.driftMode === 'tap', vibration, popups, routeGuide: taxiView.guide.enabled, streetMap: cityGuide.expanded, swapSides: touchLayout.swapped,
         weather: weather.mode, hour: clockText(weather.hour), units: unitSystem(), view: rendering.viewLabel, lookSensitivity: cameraPreferences.inputs.controller.sensitivity, comfort: comfort.enabled, graphics: graphics.auto ? 'Auto' : graphics.settings.label,
         rates: headsetRates(), rateChoice: graphics.rateChoice, frameRate: vr.session?.frameRate, sound: audio.enabled, mix: audio.preset,
-        career: careerText(), newCityArmed: armed('newCity'), leaveArmed: ['switchMode', 'otherRun', 'restart'].find(armed), testing: trials.car.active && !trials.car.over, standby: standbyJob() };
+        career: careerText(), saved: taxi.fleet.saved && taxi.career.saved, newCityArmed: armed('newCity'), leaveArmed: ['switchMode', 'otherRun', 'restart'].find(armed), testing: trials.car.active && !trials.car.over, standby: standbyJob() };
     }
     // What throws something away is asked twice, the second press within a few
     // seconds: a new city (the places found and the jump stars), and another
@@ -1463,7 +1470,7 @@ async function boot() {
       const say = (text, tone, weight) => { if (!news || weight >= news.weight) news = { text, tone, weight }; };
       for (const event of events) {
         // (the first hit from standby: the run begins with it)
-        if (event.kind === 'begin') { startRun('demolition'); say('Wreck everything · Avoid pedestrians', 'goal', 6); audio.cue('goal'); }
+        if (event.kind === 'begin') { startRun('demolition'); say('Smash cars and objects. Avoid pedestrians.', 'goal', 6); audio.cue('goal'); }
         else if (event.kind === 'smash' || event.kind === 'dent') { demolitionView.pop(event); audio.cue('smash', event); }
         else if (event.kind === 'wreck') {
           demolitionView.pop(event); audio.cue('wreck');
@@ -1506,7 +1513,10 @@ async function boot() {
         if (failedFrames !== MOST_FAILED) return;
         renderer.setAnimationLoop(null);
         try { openChooser()?.close(); setPaused(true); if (vr.active) void vr.toggle(); } catch { /* Whatever failed may fail these too. */ }
-        $('#error h2').textContent = 'The game stopped'; $('#error p').textContent = 'Something went wrong. Money and cars are saved. Select Try again to reload.';
+        $('#error h2').textContent = 'The game stopped unexpectedly';
+        $('#error p').textContent = taxi.fleet.saved
+          ? 'Cars and cash are saved. Select Try again to reload the game.'
+          : 'Recent changes may be lost. Select Try again to reload the game.';
         $('#error').hidden = false; $('#error button').focus();
       }
     }

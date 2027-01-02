@@ -121,7 +121,7 @@ try {
   // An error in every frame is reported once, and the player is told instead of being left with a still picture
   await page.evaluate(() => { window.__citydriver.audio.update = () => { throw new Error('a frame that fails'); }; });
   await page.locator('#error').waitFor({ state: 'visible' });
-  assert.match(await page.locator('#error').textContent(), /The game stopped.*Money and cars are saved/);
+  assert.match(await page.locator('#error').textContent(), /The game stopped unexpectedly.*Cars and cash are saved.*Try again/);
   assert.deepEqual(errors, ['a frame that fails']); assert.equal(await page.evaluate(() => window.__citydriver.paused), true);
   console.log('Shared menu commands, chooser transitions, HUD and results are independent of desktop text, attributes, styles and clicks.');
 } finally { await browser.close(); await server.close(); }

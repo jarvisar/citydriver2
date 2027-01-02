@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import { TaxiRun, STOP_SECONDS } from '../src/taxi-run.js';
 import { TaxiFleet } from '../src/taxi-fleet.js';
 import { TaxiCareer } from '../src/taxi-career.js';
-import { DemolitionRun, CHAIN_SECONDS } from '../src/demolition-run.js';
+import { DemolitionRun, CHAIN_SECONDS, CONTRACT_SECONDS, FINE } from '../src/demolition-run.js';
+import { DemolitionView } from '../src/demolition-view.js';
 import { garageModel, savingFor, wornPaint, shownPaint } from '../src/chooser-model.js';
 import { carPrice, testDrivePrice } from '../src/cars.js';
 import { menuControls, menuModel, WEATHER_CHOICES, cycleChoice } from '../src/menu-model.js';
@@ -46,7 +47,11 @@ test('menu choices and commands cover the title, pause modes, choosers and resul
   // Starting the run again is asked twice too, and the headset's rows ask as the page's buttons do
   menuControls(state({ mode: 'demolition' }), leaving).restart.activate(); assert.equal(asked[1][0], 'restart');
   assert.equal(menuControls(state({ mode: 'demolition', leaveArmed: 'restart' }), leaving).restart.label, 'Restart run?');
-  assert.equal(menuControls(state({ mode: 'free', newCityArmed: true }), leaving).restart.label, 'Are you sure? Money is kept, places start over.');
+  const newCity = state({ mode: 'free', newCityArmed: true }), restart = menuControls(newCity, leaving).restart;
+  assert.equal(restart.label, 'Start a new city?');
+  assert.equal(restart.note, 'Places and jump stars reset. Saved cars and cash carry over.');
+  assert.match(menuControls({ ...newCity, saved: false }, leaving).restart.note, /Unsaved progress will be lost/);
+  assert.equal(menuControls(state({ mode: 'free' }), leaving).restart.note, '');
   for (const [mode, rows] of [['taxi', ['Free drive', 'Demolition']], ['demolition', ['Restart run', 'Free drive', 'Taxi shift']]]) {
     const s = state({ mode }), items = menuModel(s, menuControls(s, leaving)).items;
     for (const label of rows) { const before = asked.length, done = calls.length; items.find(item => item.label === label).activate(); assert.equal(asked.length, before + 1, `${label} in a ${mode} run`); assert.equal(calls.length, done); }
@@ -68,9 +73,9 @@ test('menu choices and commands cover the title, pause modes, choosers and resul
   model = build(state({ over: true, chooser: 'map' }), { mapKey: 1 });
   assert.equal(model.id, 'map', 'a chooser can cover results'); model.items[0].activate(); assert.equal(calls.at(-1), 'back');
   for (const mode of ['taxi', 'demolition']) {
-    model = build(state({ mode, over: true }), { result: { heading: 'Time up', cash: '$500', name: 'Class D', next: 'Next rating', best: 'Best $600', found: '2 new places · +$150', promotion: 'Promoted · Cabbie' } });
-    assert.match(model.hint, /^Promoted · Cabbie\n2 new places · \+\$150\n/, 'what else the run brought');
-    assert.equal(model.title, 'Time up · $500');
+    model = build(state({ mode, over: true }), { result: { heading: "Time's up", cash: '$500', name: 'Class D', next: 'Next rating', best: 'Best $600', found: '2 new places · +$150', promotion: 'Promoted to Cabbie' } });
+    assert.match(model.hint, /^Promoted to Cabbie\n2 new places · \+\$150\n/, 'what else the run brought');
+    assert.equal(model.title, "Time's up · $500");
     assert.deepEqual(model.items.slice(0, 3).map(item => item.label), mode === 'taxi' ? ['Next shift', 'Free drive', 'Garage'] : ['Play again', 'Free drive', 'Garage']);
     assert.equal(model.items[2].disabled, false, 'the garage is open from either run\'s results');
     assert.equal(model.items[2].value, undefined, 'results keep the short action labels');
@@ -128,35 +133,37 @@ test('an unowned car opens its offer: buy it, test drive it or save for it, the 
   const [buy, drive, save, back] = model.items;
   assert.equal(buy.disabled, true, 'not yet'); assert.equal(buy.value, '$140,000 to go');
   assert.equal(drive.disabled, false); assert.equal(drive.value, 'Free · 2 min'); assert.equal(drive.primary, true, 'the test drive leads while the car is out of reach');
+  assert.match(garage.offer.note, /first 2-minute test drive in each vehicle is free/);
   drive.activate(); save.activate(); back.activate();
   assert.deepEqual(calls.slice(1), ['test:plane', 'save:plane', 'close']);
   fleet.testDrive('plane'); fleet.setGoal('plane');
   garage = build('plane');
   assert.equal(garage.offer.items[1].disabled, true, 'a second test drive costs money'); assert.equal(garage.offer.items[1].value, `$${testDrivePrice('plane').toLocaleString('en-US')} to go`);
+  assert.match(garage.offer.note, /2-minute test drive costs \$3,500/);
   assert.equal(garage.offer.items[2].toggle, true); garage.offer.items[2].activate(); assert.equal(calls.at(-1), 'save:null');
   assert.equal(garage.cars.find(car => car.id === 'plane').goal, true);
   fleet.credit(carPrice('plane'));
   garage = build('plane');
-  assert.equal(garage.offer.items[0].disabled, false); assert.equal(garage.offer.items[0].primary, true); assert.match(garage.offer.progress, /^Leaves/);
+  assert.equal(garage.offer.items[0].disabled, false); assert.equal(garage.offer.items[0].primary, true); assert.equal(garage.offer.progress, '$0 left after purchase');
   fleet.buy('plane');
   assert.equal(build('plane').offer, null, 'a car owned has no offer');
   fleet.credit(carPrice('jetpack')); fleet.buy('jetpack');
   const jetpack = build(null).gear.find(item => item.id === 'jetpack');
   assert.equal(jetpack.value, 'Owned'); jetpack.activate(); assert.equal(calls.at(-1), 'jetpack', 'owned gear says how to use it');
   const poorer = new TaxiFleet(), offer = garageModel({ carId: 'taxi', paint: null, ownPaint, fleet: poorer, offer: 'jetpack' }, garageActions(calls)).offer;
-  assert.equal(offer.items[1].label, 'Try it'); assert.match(offer.note, /on foot/);
+  assert.equal(offer.items[1].label, 'Start trial'); assert.match(offer.note, /first 2-minute trial is free.*only on foot/);
   poorer.enterKonami(); assert.ok(garageModel({ carId: 'taxi', paint: null, ownPaint, fleet: poorer }, garageActions(calls)).paints.some(item => item.id === 'rainbow' && !item.disabled), 'the code adds the rainbow');
 });
 
 test('saving for a car: the one chosen, else the cheapest still out of reach, and none once the garage is full', () => {
   const fleet = new TaxiFleet();
-  assert.equal(savingFor(fleet).id, 'hatchback'); assert.equal(savingFor(fleet).text, 'City Hatch in $2,000');
+  assert.equal(savingFor(fleet).id, 'hatchback'); assert.equal(savingFor(fleet).text, 'City Hatch · $2,000 to go');
   fleet.credit(2100);
   assert.equal(savingFor(fleet).id, 'sedan', 'one it can buy already is not a goal');
   fleet.setGoal('helicopter');
   assert.equal(savingFor(fleet).id, 'helicopter'); assert.equal(savingFor(fleet).chosen, true); assert.ok(savingFor(fleet).fraction > 0);
   fleet.setGoal(null); fleet.credit(2e6);
-  assert.deepEqual([savingFor(fleet).id, savingFor(fleet).short, savingFor(fleet).text], ['plane', 0, 'Plane · ready to buy'], 'all within reach, the dearest left');
+  assert.deepEqual([savingFor(fleet).id, savingFor(fleet).short, savingFor(fleet).text], ['plane', 0, 'Plane · Ready to buy'], 'all within reach, the dearest left');
   for (const car of garageModel({ carId: 'taxi', paint: null, ownPaint: () => '', fleet }, garageActions([])).cars) fleet.buy(car.id);
   assert.equal(savingFor(fleet).id, 'jetpack'); fleet.buy('jetpack');
   assert.equal(savingFor(fleet), null);
@@ -203,7 +210,7 @@ test('taxi HUD covers nearby fares, boarding, rating changes, group stops and ov
   const customer = run.customers.find(customer => customer.passengers > 1 && customer.id !== run.blockedPickup?.id);
   Object.assign(car, { s: customer.s, u: customer.u });
   let model = taxiHudModel(run, car);
-  assert.equal(model.title, `To ${customer.destination.name}`); assert.equal(model.detail, 'Stop to pick up'); assert.equal(model.timer, null);
+  assert.equal(model.title, `To ${customer.destination.name}`); assert.equal(model.detail, `Stop to pick up ${customer.passengers} riders`); assert.equal(model.timer, null);
   run.update(STOP_SECONDS / 2, car); model = taxiHudModel(run, car);
   assert.equal(model.detail, 'Boarding...'); assert.equal(model.stopProgress.visible, true);
   run.update(STOP_SECONDS / 2, car); assert.equal(run.status, 'driving');
@@ -214,6 +221,8 @@ test('taxi HUD covers nearby fares, boarding, rating changes, group stops and ov
     assert.match(model.nextStop, /^Next · /); assert.match(model.party, /aboard/);
     assert.equal(headsetHudModel(model).timer.fraction, fraction);
   }
+  run.fareLeft = .25;
+  assert.equal(taxiHudModel(run, car).timer.label, '1 second left to reach the stop');
   run.overtime = true; model = taxiHudModel(run, car);
   assert.equal(model.clockLabel, 'LAST RIDE'); assert.equal(model.stage, 'Last ride');
   Object.assign(car, { s: run.target.s, u: run.target.u }); model = taxiHudModel(run, car);
@@ -286,12 +295,31 @@ test('demolition HUD switches between contracts, chains and overtime without sta
   assert.equal(model.timer.fraction, null); assert.equal(model.navigation, null);
   assert.match(headsetHudModel(model).detail, /\+.*s/);
   run.smash(['bench']); model = demolitionHudModel(run, car);
-  assert.equal(model.timer.text, '1 hit'); assert.equal(model.timer.tone, 'chain'); assert.ok(model.timer.fraction > 0);
+  assert.equal(model.timer.text, '1 hit'); assert.equal(model.timer.label, '1 hit in the chain'); assert.equal(model.timer.tone, 'chain'); assert.ok(model.timer.fraction > 0);
   assert.equal(model.nextStop, '3 more for ×2');
   run.timeLeft = .01; run.update(.02); model = demolitionHudModel(run, car);
   assert.equal(model.clockLabel, 'LAST CHAIN'); assert.equal(model.clock, '');
   assert.equal(headsetHudModel(model).clock, '');
   run.update(CHAIN_SECONDS + 1); assert.equal(demolitionHudModel(run, car).running, false);
+});
+
+test('demolition shows short time bonuses and stops offering them in overtime', () => {
+  const view = Object.create(DemolitionView.prototype), amounts = [];
+  view.labels = { pop: label => amounts.push(label.amount) };
+  for (const seconds of [3, 1.234, .01, 0]) view.pop({ kind: 'contract', seconds });
+  assert.deepEqual(amounts, ['+3s', '+1.2s', '<0.1s', 'DONE']);
+
+  const previous = globalThis.document, goals = {}, summary = {}, run = new DemolitionRun();
+  run.start();
+  globalThis.document = { getElementById: id => ({ 'shift-goals': goals, 'goals-summary': summary })[id] };
+  try {
+    view.contracts(run);
+    assert.ok(goals.innerHTML.includes(`+${CONTRACT_SECONDS}s`)); assert.ok(summary.textContent.includes(`+${CONTRACT_SECONDS}s`));
+    run.overtime = true;
+    view.contracts(run);
+    assert.doesNotMatch(goals.innerHTML, /\+\d+s/); assert.match(summary.textContent, /No time bonus in overtime/);
+    assert.doesNotMatch(headsetHudModel(demolitionHudModel(run, player())).detail, /\+\d+s/);
+  } finally { if (previous === undefined) delete globalThis.document; else globalThis.document = previous; }
 });
 
 test('rendering the same HUD twice does not advance cash or hints, and desktop edits cannot change the headset model', () => {
@@ -331,12 +359,15 @@ test('location and result summaries are available before either interface render
   assert.equal(headsetHudModel(null, location).place, 'Harbor');
   const run = new TaxiRun(); run.start(car); run.cash = 600; run.timeLeft = .01; run.update(.02, car);
   const taxi = taxiResultModel(run, [{ place: { name: 'Museum' }, first: true }]);
-  assert.equal(taxi.cash, '$600'); assert.equal(taxi.best, 'Best $600', 'the license is said once'); assert.equal(taxi.found, '1 new place · +$100'); assert.match(taxi.next, /New best license/);
+  assert.equal(taxi.heading, "Time's up");
+  assert.equal(taxi.cash, '$600'); assert.equal(taxi.best, 'Best $600', 'the license is said once'); assert.equal(taxi.found, '1 new place · +$100'); assert.match(taxi.next, /Best license yet/);
   assert.equal(taxiResultModel({ ...run, cash: 100, summary: null }).best, 'Best $600 · Class D');
   const demolition = new DemolitionRun(); demolition.start(); demolition.score = 1e6; demolition.timeLeft = .01; demolition.update(.02);
   const result = demolitionResultModel(demolition);
+  assert.equal(result.heading, "Time's up");
+  assert.equal(demolitionResultModel({ score: -FINE }).next, '$60,000 more for Nuisance');
   assert.equal(result.cash, '$1,000,000'); assert.match(result.next, /New high score/); assert.equal(result.promotion, '');
-  demolition.paid = 1268; demolition.promotion = { text: 'Promoted · Regular · Signal Red livery' };
+  demolition.paid = 1268; demolition.promotion = { text: 'Promoted to Regular · Signal Red livery unlocked' };
   const told = demolitionResultModel(demolition, [{ first: true }, { first: false }]);
-  assert.equal(told.paid, '+$1,268 to the balance'); assert.equal(told.found, '2 new places · +$150'); assert.match(told.promotion, /^Promoted/);
+  assert.equal(told.paid, '$1,268 added to balance'); assert.equal(told.found, '2 new places · +$150'); assert.match(told.promotion, /^Promoted/);
 });

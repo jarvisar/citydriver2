@@ -25,19 +25,20 @@ export function setupTrials({ game, fleet, vehicle, onFoot, toast, bought, handB
     const still = Math.abs(vehicle.speed) < .8 && (!vehicle.pilot || vehicle.pilot.landed) && !vehicle.aloft;
     const news = car.update(dt, { inCar: inCar(), still });
     if (news === 'warn') toast(`Test drive · ${TEST_DRIVE_WARN} seconds left`);
-    else if (news === 'over') { onFoot.leaving = false; toast(`Test drive over · ${vehicle.pilot ? 'landing' : 'stopping'}`, 'slow'); }
-    else if (news === 'gone') { onFoot.dropParked(); toast(`Test drive over · ${name} back in the garage`); changed(); }
+    else if (news === 'over') { onFoot.leaving = false; toast(`Test drive ended · ${vehicle.pilot ? 'Landing' : 'Stopping'}`, 'slow'); }
+    else if (news === 'gone') { onFoot.dropParked(); toast(`Test drive ended · ${name} returned to the Garage`); changed(); }
     else if (news === 'done') {
       handBack(CARS[id].flies);
-      toast(`Back in the ${carEntry(game.carId).name} · ${name} ${short(id) ? `in ${fleetMoney(short(id))}` : 'ready to buy'}`);
+      const status = short(id) ? `${fleetMoney(short(id))} more for the ${name}` : `${name} ready to buy`;
+      toast(`Back in the ${carEntry(game.carId).name} · ${status}`);
     }
   }
   // (it cuts out when they're up: the parachute is still theirs)
   function stepJetpack(dt) {
     if (fleet.owned.has('jetpack')) { jetpack.stop(); return; }
     const news = jetpack.update(dt, { inCar: true, still: true });
-    if (news === 'warn') toast(`Jetpack · ${TEST_DRIVE_WARN} seconds left`);
-    else if (news === 'over') { toast(`Jetpack try over · ${fleetMoney(carPrice('jetpack'))} in the Garage`, 'slow'); changed(); }
+    if (news === 'warn') toast(`Jetpack trial · ${TEST_DRIVE_WARN} seconds left`);
+    else if (news === 'over') { toast(`Jetpack trial ended · Buy for ${fleetMoney(carPrice('jetpack'))} in the Garage`, 'slow'); changed(); }
   }
   // The card in the HUD (see freeHudModel): on foot the jetpack's, else the car's
   function card() {
@@ -45,7 +46,7 @@ export function setupTrials({ game, fleet, vehicle, onFoot, toast, bought, handB
     if (!trial.active) return null;
     const note = short(id) ? `${fleetMoney(short(id))} to go` : 'Ready to buy in the Garage';
     const shared = { clock: trial.clock, left: trial.left, fraction: trial.fraction, over: trial.over, price: fleetMoney(carPrice(id)) };
-    return flying ? { ...shared, stage: 'Jetpack try', label: 'Jetpack', note }
+    return flying ? { ...shared, stage: 'Jetpack trial', label: 'Jetpack', note }
       : { ...shared, label: carEntry(id).name, landing: Boolean(vehicle.pilot), own: carEntry(game.carId).name, note: carEntry(id).taxi ? 'No fares during a test drive' : note };
   }
   return { car, jetpack, ending, card,

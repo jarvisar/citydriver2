@@ -12,8 +12,6 @@ const metersHtml = meters => meters.map(({ label, level }) =>
 // With no garage color set, every car shows the finish it arrived in. The
 // default car has none of its own, so it shows the city's.
 const ownPaint = id => carEntry(id).plain ? ROUTE_PAINT.city : carEntry(id).paint;
-// (how far off the car being saved for is)
-const toGo = saving => saving.short ? `${saving.label} · ${fleetMoney(saving.short)} to go` : `${saving.label} · ready to buy`;
 
 // The garage dialog: the cars and the gear with their prices, an unowned one's
 // offer, the cabs' liveries and the paint. garageModel says what is in it, for
@@ -52,7 +50,7 @@ export function setupGarage({ game, fleet, career, vehicle, shopping, dress, toa
         `<button type="button" class="chooser-card car-card" data-car="${id}" aria-label="${label}" aria-current="false" style="--car-paint:${cardPaint(id)}">`
           + '<span class="car-price" hidden></span>' + carArt(id)
           + `<span class="chooser-card-copy"><span class="chooser-card-title">${label}</span>`
-          + `<span class="car-meters">${metersHtml(meters)}</span><span class="chooser-current">CURRENT CAR</span></span></button>`).join('')}</div>`).join('')
+          + `<span class="car-meters">${metersHtml(meters)}</span><span class="chooser-current">SELECTED</span></span></button>`).join('')}</div>`).join('')
       // (and the gear, the jetpack, under its own heading)
       + '<h3 id="garage-group-gear" class="garage-subheading" data-group="Gear">Gear</h3><div class="chooser-options car-options" role="group" aria-labelledby="garage-group-gear" data-group="Gear">'
       + gear.map(({ id, label, about }) => `<button type="button" class="chooser-card car-card gear-card" data-gear="${id}" aria-label="${label}">`
@@ -67,7 +65,8 @@ export function setupGarage({ game, fleet, career, vehicle, shopping, dress, toa
       choices().liveries.find(livery => livery.id === swatch.dataset.livery)?.activate();
       $('garage-liveries').querySelector(`[data-livery="${swatch.dataset.livery}"]`)?.focus();
     });
-    $('paint-note').textContent = `Paint applies to every car except cabs, which wear a livery. A new color is ${fleetMoney(PAINT_PRICE)}, and each car's own color is free.`;
+    $('paint-note').textContent = `A new color costs ${fleetMoney(PAINT_PRICE)} and applies to all Garage vehicles except cabs. Restore original colors for free. Use Livery for cabs.`;
+    $('custom-paint-hint').textContent = `On Custom, press A / Cross to change the color for ${fleetMoney(PAINT_PRICE)}.`;
     paintCards(); buildPaints();
   }
   // What the garage says about money: a price on each car the fleet doesn't
@@ -78,16 +77,16 @@ export function setupGarage({ game, fleet, career, vehicle, shopping, dress, toa
     // (in a shift it shows only the cabs and their liveries: see garageModel)
     dialog.dataset.shift = String(garage.shift); paintCards();
     $('garage-wallet').textContent = garage.summary;
-    $('garage-saving').textContent = garage.shift ? 'Cab changes apply to the next shift' : !saving ? 'All cars owned' : saving.short
-      ? `${saving.chosen ? 'Saving for' : 'Next:'} ${toGo(saving)}` : toGo(saving);
+    $('garage-saving').textContent = garage.shift ? 'Choose a cab for the next shift' : !saving ? 'All items owned'
+      : saving.chosen && saving.short ? `Saving for the ${saving.text}` : saving.text;
     for (const car of [...garage.cars, ...garage.gear]) {
       const card = shopCard(car.id), tag = card?.querySelector('.car-price');
       if (!card) continue;
       tag.hidden = Boolean(car.current); tag.textContent = car.owned ? car.shiftCab ? 'Shift cab' : 'Owned' : car.goal ? `Saving · ${car.value}` : car.value;
       card.dataset.owned = String(car.owned); card.dataset.affordable = String(car.affordable); card.dataset.shiftCab = String(Boolean(car.shiftCab));
-      card.setAttribute('aria-label', car.owned ? `${car.label}${car.shiftCab ? ', shift cab' : ''}` : `${car.label}, ${car.value}${car.affordable ? ', can buy now' : ''}`);
+      card.setAttribute('aria-label', car.owned ? `${car.label}, ${car.shiftCab ? 'shift cab' : 'owned'}` : `${car.label}, ${car.value}${car.affordable ? ', ready to buy' : ''}`);
       if (car.gear) card.querySelector('.gear-about').textContent = car.about;
-      else { card.setAttribute('aria-current', String(car.current)); card.querySelector('.chooser-current').textContent = garage.shift ? 'NEXT SHIFT' : 'CURRENT CAR'; }
+      else { card.setAttribute('aria-current', String(car.current)); card.querySelector('.chooser-current').textContent = garage.shift ? 'NEXT SHIFT' : 'SELECTED'; }
     }
     $('garage-liveries').innerHTML = garage.liveries.map(({ id, current, disabled, swatch, accessibilityLabel }) =>
       `<button type="button" class="paint-swatch garage-livery-swatch" role="radio" aria-checked="${current}" data-livery="${id}" data-locked="${disabled}"
@@ -103,13 +102,13 @@ export function setupGarage({ game, fleet, career, vehicle, shopping, dress, toa
   function renderBank(news = '') {
     const saving = savingFor(fleet);
     for (const label of document.querySelectorAll('[data-bank=balance]')) label.textContent = `${news}Balance ${fleetMoney(fleet.balance)}`;
-    for (const label of document.querySelectorAll('[data-bank=next]')) label.textContent = saving ? toGo(saving) : '';
+    for (const label of document.querySelectorAll('[data-bank=next]')) label.textContent = saving?.text ?? '';
     for (const bar of document.querySelectorAll('[data-bank=bar]')) bar.value = saving?.fraction ?? 1;
   }
 
   function renderOffer(offer) {
     const panel = $('garage-offer');
-    // (All cars sits in the heading, where it stays in reach however far the offer scrolls, in place of the balance the offer shows itself)
+    // Back stays in the header while the offer scrolls.
     panel.hidden = !offer; $('paint-shop').hidden = Boolean(offer); $('garage-sections').hidden = Boolean(offer);
     $('offer-back').hidden = !offer; $('garage-wallet').parentElement.hidden = Boolean(offer);
     if (!offer) { offerShown = null; return; }
@@ -186,7 +185,7 @@ export function setupGarage({ game, fleet, career, vehicle, shopping, dress, toa
     const id = inShift() ? fleet.selected : game.carId, saving = savingFor(fleet), ready = newToBuy();
     if (tileCar !== id) { tileCar = id; $('garage-tile-art').innerHTML = carArt(id); }
     $('garage-tile-art').style.setProperty('--car-paint', cardPaint(id));
-    $('garage-tile-next').textContent = saving ? toGo(saving) : 'All cars owned';
+    $('garage-tile-next').textContent = saving?.text ?? 'All items owned';
     $('garage-tile-progress').value = saving?.fraction ?? 1;
     $('garage-tile-badge').hidden = !ready.length; $('garage-tile-badge').textContent = ready.length > 1 ? `${ready.length} ready to buy` : 'Ready to buy';
   }
@@ -246,7 +245,7 @@ export function setupGarage({ game, fleet, career, vehicle, shopping, dress, toa
     if (value !== DEFAULT_PAINT && !color) return;
     if (!preview && !fleet.setPaint(color)) {
       showPaint(fleet.paint);
-      $('paint-current').textContent = `A new color is ${fleetMoney(PAINT_PRICE)}`;
+      $('paint-current').textContent = `A new color costs ${fleetMoney(PAINT_PRICE)}`;
       return;
     }
     showPaint(color);

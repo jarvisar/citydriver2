@@ -209,7 +209,7 @@ export const carPrice = id => typeof id === 'string' && Object.hasOwn(GARAGE_PRI
 // What the garage sells that isn't a vehicle, in its own section. The
 // jetpack works on foot (see Walker): until it is bought, a held jump in
 // the air does nothing more. The parachute stays free.
-export const GEAR = { jetpack: { name: 'Jetpack', get about() { return `Hold Jump in the air to fly, up to ${lengthText(90, 10)} over the street. Let go to drop and land on your feet.`; } } };
+export const GEAR = { jetpack: { name: 'Jetpack', get about() { return `Hold Jump to fly up to ${lengthText(90, 10)} above the street. Release to land.`; } } };
 export const SHOP_IDS = [...GARAGE_IDS, ...Object.keys(GEAR)];
 export const shopName = id => GEAR[id]?.name ?? carEntry(id).name;
 // A test drive lasts this long. The first of each car is free, and each
@@ -276,7 +276,7 @@ const METERS = [
   { label: 'Top speed', key: 'topSpeed', low: 23.6, high: 44.8 },
   { label: 'Acceleration', key: 'acceleration', low: 9.6, high: 23.7 },
   { label: 'Handling', key: 'grip', low: .72, high: 1.3 },
-  { label: 'Off road', key: 'offRoad', low: 14.2, high: 28.9 },
+  { label: 'Off-road', key: 'offRoad', low: 14.2, high: 28.9 },
 ];
 // The cabs are tuned past every road car, so on that scale all three pegged
 // every bar. They get one of their own from zero (the old Taxi fleet's), so
@@ -285,7 +285,7 @@ const CAB_METERS = [
   { label: 'Top speed', key: 'topSpeed', low: 0, high: 65 },
   { label: 'Acceleration', key: 'acceleration', low: 0, high: 54 },
   { label: 'Handling', key: 'grip', low: 0, high: 2.3 },
-  { label: 'Off road', key: 'offRoad', low: 0, high: 38 },
+  { label: 'Off-road', key: 'offRoad', low: 0, high: 38 },
 ];
 export function carMeters(id) {
   const { stats, taxi } = carEntry(id);

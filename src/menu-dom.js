@@ -37,6 +37,9 @@ export function renderMenuControls(controls) {
     const label = document.querySelector(selector);
     if (label.textContent !== controls[key].label) label.textContent = controls[key].label;
   }
+  const reset = document.getElementById('reset'), label = `Reset car (R)${controls.reset.value ? ' · ' + controls.reset.value : ''}`;
+  attribute(reset, 'title', label); attribute(reset, 'aria-label', label);
+  text('new-city-note', controls.restart.note ?? '');
   const endTest = document.getElementById('end-test');
   if (endTest.hidden !== !controls.endTest.shown) endTest.hidden = !controls.endTest.shown;
   for (const [id, key] of [['change-car', 'garage'], ['autodrive', 'autodrive'], ['traffic', 'traffic']]) {

@@ -44,7 +44,7 @@
 .world-map-place { width: 12px; height: 12px; border-radius: 50%; background: conic-gradient(#ef997e 0 25%, #94c9c7 0 50%, #d5a3cb 0 75%, #b5c798 0); box-shadow: 0 0 0 2px #17262f; }
 /* A jump's wedge, half landed (gold) and half not yet (teal), as the map draws them */
 .world-map-jump { width: 14px; height: 13px; background: linear-gradient(90deg, #5fd0c0 50%, #e3b02c 50%); clip-path: polygon(50% 0, 100% 100%, 0 100%); }
-.world-map-note { margin: 0 0 8px; font-size: 11px; line-height: 1.5; text-align: center; color: var(--city-muted); }
+.world-map-note { margin: 0 0 8px; font-size: 12px; line-height: 1.5; text-align: center; color: var(--city-muted); }
 .world-map-dialog .controller-hint { text-align: center; }
 /* The key sits beside the map wherever the screen is wider than it is tall. */
 @media (min-width: 900px) and (min-height: 480px), (orientation: landscape) and (min-width: 560px) {
@@ -59,4 +59,15 @@
   .world-map-dialog .chooser-heading { padding-bottom: 4px; }
   .world-map-legend { gap: 5px; font-size: 12px; }
   .world-map-note { display: none; }
+}
+/* Keep the legend still when a long place or jump name wraps. */
+@media (min-width: 560px) and (orientation: landscape) and (max-height: 420px) {
+  #app #world-map-dialog > .chooser-heading { margin-bottom: 8px; padding-block: 6px; }
+  .world-map-status {
+    position: absolute; z-index: 3; inset: 0 74px auto 112px; height: 56px; margin: 0;
+    display: grid; place-items: center; text-align: center; text-wrap: balance; pointer-events: none;
+  }
+  .world-map-legend { gap: 2px; margin-bottom: 0; }
+  #app .world-map-dialog > .controller-hint { margin: 8px 0 0; }
+  .world-map-dialog .dismiss-control-help { top: 50%; transform: translateY(-50%); }
 }

@@ -12,6 +12,9 @@ import { pressOnRelease } from './touch-stick.js';
 const MAP_SCALE = .36, SMALL_MAP = 180, MAP_KEY = 'citydriver-street-map';
 // A ramp, for the notebook's jumps
 const RAMP_ICON = '<svg viewBox="0 0 24 24" aria-hidden="true"><path d="M3 18h18V9Z" fill="currentColor"/></svg>';
+const STREET_MAP = 'Street map. The map rotates as you turn. The white arrow shows your position.';
+const RIDERS = 'Dots mark waiting passengers. From shortest to longest, trips are red, orange, yellow, and green. Numbers show group size.';
+const namesOf = new Intl.ListFormat('en-US');
 const EMPTY = [];
 export class CityGuide {
   constructor(notify, position) {
@@ -62,14 +65,14 @@ export class CityGuide {
   refreshNotebook() {
     const e = this.exploration, total = PLACE_TYPES.length;
     $('city-stamps').textContent = `${e.found.size} / ${total}`;
-    $('city-notebook-progress').textContent = e.found.size === total ? `All ${total} found.` : `${e.found.size} / ${total} found. Drive past a place or drop off a fare there to find it.`;
+    $('city-notebook-progress').textContent = e.found.size === total ? `All ${total} landmark types found.` : `${e.found.size} of ${total} landmark types found. Drive past a landmark or drop off a rider there to add it to the map.`;
     for (const row of document.querySelectorAll('[data-place-type]')) {
       const kind = CITY_PLACES[row.dataset.placeType], all = cityPlaces().filter(place => place.type === row.dataset.placeType);
       const names = all.filter(place => e.seen.has(place.id)).map(place => place.name), more = all.length - names.length;
       row.dataset.found = String(names.length > 0);
       row.querySelector('small').textContent = names.length ? [...names, more && `${names.length} of ${all.length}`].filter(Boolean).join(' · ') : kind.short;
       row.querySelector('.notebook-check').textContent = names.length ? '✓' : '○';
-      row.setAttribute('aria-label', `${kind.label}, ${names.length ? `found: ${names.join(' and ')}${more ? `, ${more} more in the city` : ''}` : 'not found yet'}`);
+      row.setAttribute('aria-label', `${kind.label}, ${names.length ? `found ${namesOf.format(names)}${more ? `, ${more} more in the city` : ''}` : 'not found yet'}`);
     }
   }
   // The city's named jumps (see JumpBook), how far each has been taken, and
@@ -81,22 +84,22 @@ export class CityGuide {
     if (!list.childElementCount && sites.length) list.innerHTML = sites.map(site => `<div class="notebook-place" data-jump="${site.id}" style="--place-color:${site.kind === 'river' ? '#e3b02c' : '#5fd0c0'}"><span class="notebook-stamp">${RAMP_ICON}</span><span><strong>${site.name}</strong><small></small></span><span class="notebook-check" aria-hidden="true"></span></div>`).join('');
     for (const row of list.children) {
       const site = sites.find(each => each.id === Number(row.dataset.jump)), best = book.best.get(site.id), stars = book.stars(site);
-      const where = site.kind === 'river' ? `The unfinished bridge by ${site.where}` : `By ${site.where}`;
+      const where = site.kind === 'river' ? `Unfinished bridge near ${site.where}` : `Near ${site.where}`;
       row.dataset.found = String(best !== undefined);
-      row.querySelector('small').textContent = best === undefined ? where : `${where} · best ${lengthText(best)}`;
+      row.querySelector('small').textContent = best === undefined ? where : `${where} · Best ${lengthText(best)}`;
       row.querySelector('.notebook-check').textContent = starText(stars);
-      row.setAttribute('aria-label', `${site.name}, ${where}: ${best === undefined ? 'not jumped yet' : `best ${lengthText(best)}, ${stars} of 3 stars`}`);
+      row.setAttribute('aria-label', `${site.name}. ${where}. ${best === undefined ? 'No landings yet' : `Best ${lengthText(best)}, ${stars} of 3 stars`}`);
     }
-    $('city-jumps-progress').textContent = sites.length ? `${book.landed} / ${sites.length} landed. Longer jumps earn more stars.` : 'This city has no named jumps.';
+    $('city-jumps-progress').textContent = sites.length ? `${book.landed} of ${sites.length} jump${sites.length === 1 ? '' : 's'} landed. Longer jumps earn more stars.` : 'This city has no named jumps.';
     const r = book.records, records = $('city-jump-records');
     records.hidden = !r.longest;
-    records.textContent = r.longest ? ['Best ever', lengthText(r.longest), `${r.air.toFixed(1)} s in the air`, r.turns ? `${r.turns * 360} spin` : ''].filter(Boolean).join(' · ') : '';
+    records.textContent = r.longest ? ['Personal bests', lengthText(r.longest), `${r.air.toFixed(1)} s in the air`, r.turns ? `${r.turns * 360} spin` : ''].filter(Boolean).join(' · ') : '';
   }
   // Every new place is news: the first of a kind stamps the notebook, and
   // another of a kind says how many there are
   announce(found) {
     const e = this.exploration, total = PLACE_TYPES.length, names = found.map(({ place }) => place.name);
-    const list = names.length > 1 ? `${names.slice(0, -1).join(', ')} and ${names.at(-1)}` : names[0];
+    const list = namesOf.format(names);
     const one = found.length === 1 ? found[0].place : null, label = one && CITY_PLACES[one.type].label;
     // (no label where the name already says it: Maple Library, Station Square)
     const kind = label && !one.name.toLowerCase().includes(label.split(' ').at(-1).toLowerCase()) ? label : '';
@@ -126,7 +129,7 @@ export class CityGuide {
     if (this.demolition?.running) { this.updateDemolition(draw); return; }
     attribute(this.canvas, 'title', 'Local street map');
     this.showGoal(null);
-    attribute(this.canvas, 'aria-label', `Local street map. Your heading is up; the white arrow is ${vehicle.walker ? 'you' : 'your car'}. Colored dots are places you have found. Yellow cars are cabs and the orange one the demolition truck: get in one to work.${this.onFoot?.parked ? ' The car in a teal ring is your own, where you left it.' : ''}`);
+    attribute(this.canvas, 'aria-label', `${STREET_MAP} Colored dots mark places found. ${this.taxi?.waiting ? RIDERS : 'Yellow cars are taxis. The orange truck is for demolition.'}${this.onFoot?.parked ? ' A teal ring marks your parked car.' : ''}`);
     if (this.expanded && draw) this.draw(vehicle);
   }
   // The panel under the map: { label, text, reward, count, fraction }, or null for none
@@ -144,8 +147,8 @@ export class CityGuide {
     this.showGoal(goal ? { label: 'Shift goal', text: goal.text, reward: `+$${goal.bonus}`, count: `${done} / ${goal.target}`, fraction: done / goal.target } : null);
     attribute(this.canvas, 'title', run.status === 'pickup' ? 'Nearby passengers' : 'Route to the drop-off');
     attribute(this.canvas, 'aria-label', run.status === 'pickup'
-      ? 'Local street map. Your heading is up; the white arrow is your car. Dots mark waiting passengers, red for short trips through orange and yellow to green for long ones; numbers show group size.'
-      : 'Local street map. Your heading is up; the white arrow is your car. Gold marks the current drop-off and the stretch of street to stop in; a dashed line leads to the next group stop.');
+      ? `${STREET_MAP} ${RIDERS}`
+      : `${STREET_MAP} Stop in the gold drop-off zone. A dashed line leads to the next stop on group trips.`);
     if (this.expanded && draw) this.draw(vehicle);
   }
   // A demolition run's map card keeps its next contract in view, as a taxi
@@ -153,9 +156,9 @@ export class CityGuide {
   // ask for (`targets`, set up in main.js)
   updateDemolition(draw = true) {
     const run = this.demolition, vehicle = this.position(), contract = run.contracts.find(each => !each.done);
-    this.showGoal(contract ? { label: 'Contract', text: contract.text, reward: `+${CONTRACT_SECONDS}s`, count: contractProgress(contract), fraction: contract.progress / contract.target } : null);
+    this.showGoal(contract ? { label: 'Contract', text: contract.text, reward: run.overtime ? '' : `+${CONTRACT_SECONDS}s`, count: contractProgress(contract), fraction: contract.progress / contract.target } : null);
     attribute(this.canvas, 'title', 'Local street map');
-    attribute(this.canvas, 'aria-label', 'Local street map. Your heading is up; the white arrow is your car. Orange dots mark what your contracts ask for.');
+    attribute(this.canvas, 'aria-label', `${STREET_MAP} Orange dots mark contract targets.`);
     if (this.expanded && draw) this.draw(vehicle);
   }
   render(car, origin) {

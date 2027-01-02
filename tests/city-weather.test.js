@@ -137,7 +137,7 @@ test('weather comes in spells that make sense, whatever the seed', () => {
     assert.equal(next.kind, on.blend < .4 ? on.next : next.kind);
   }
   const weather = new CityWeather(new THREE.Scene(), { seed: 5 });
-  assert.match(weather.outlook, /^[A-Z][a-z ]+ about \d+:\d\d [AP]M, then [a-z ]+$/); weather.setDayLength(0); assert.match(weather.outlook, / next, then /); weather.setMode('rain'); assert.equal(weather.outlook, '');
+  assert.match(weather.outlook, /^[A-Z][a-z ]+ around \d+:\d\d [AP]M, then [a-z ]+$/); weather.setDayLength(0); assert.match(weather.outlook, / next, then /); weather.setMode('rain'); assert.equal(weather.outlook, '');
   weather.dispose();
   for (const { steps } of Object.values(PATTERNS)) for (const [kind, least, most] of steps) assert.ok(WEATHERS[kind] && least <= most);
 });

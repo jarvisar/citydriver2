@@ -120,7 +120,7 @@ try {
   now = await shot('06-paused');
   check('Y pauses (it no longer leaves VR) and Resume is selected', now.vr && now.paused && now.menu === 'pause' && now.selected === 'Resume', now.selected);
   const beforeLook = await page.evaluate(() => window.__citydriver.rendering.vrCamera.camera.quaternion.toArray());
-  await aim('right', 'Stick look speed'); await press('right', 'trigger');
+  await aim('right', 'Look sensitivity'); await press('right', 'trigger');
   check('headset settings change stick look speed', await page.evaluate(() => window.__citydriver.rendering.cameraPreferences.inputs.controller.sensitivity === 1.25));
   check('look speed does not rotate tracked head orientation', await page.evaluate(before => window.__citydriver.rendering.vrCamera.camera.quaternion.toArray().every((value, i) => Math.abs(value - before[i]) < 1e-6), beforeLook));
   check('headset view changes leave screen preferences alone', await page.evaluate(() => {

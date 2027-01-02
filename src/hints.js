@@ -32,6 +32,7 @@ export function setupHints({ game, vehicle, traffic, taxi, demolition, autodrive
   }
   const free = () => game.started && game.mode === 'free';
   const driving = () => free() && !vehicle.pilot && !vehicle.walker;
+  const overheadTouch = () => device() === 'touch' && !looking();
 
   // The plane's stunts (see Plane): the roll after a while up in the air, and
   // the loop after the first roll
@@ -40,8 +41,8 @@ export function setupHints({ game, vehicle, traffic, taxi, demolition, autodrive
   function flew(stunt = null) {
     const { pilot } = vehicle;
     if (!pilot || !flying()) return;
-    if (!flight.has('roll') && pilot.aloft > 6 && !pilot.stunt) hint(`${button('roll')} to barrel roll`, flying, () => flight.tell('roll'));
-    else if (!flight.has('loop') && stunt === 'Barrel roll') hint(`Double-tap ${button('climb')} to loop the loop`, flying, () => flight.tell('loop'));
+    if (!flight.has('roll') && pilot.aloft > 6 && !pilot.stunt) hint(`${button('roll')} to do a barrel roll`, flying, () => flight.tell('roll'));
+    else if (!flight.has('loop') && stunt === 'Barrel roll') hint(`Double-tap ${button('climb')} to fly a loop`, flying, () => flight.tell('loop'));
   }
 
   // Jumps, after a landing: how to spin, once a jump has had the air for it,
@@ -52,19 +53,20 @@ export function setupHints({ game, vehicle, traffic, taxi, demolition, autodrive
     // (a player who spins or tricks already needs no telling)
     if (event.turns && !air.has('spin')) air.tell('spin');
     if (event.trick && !air.has('trick')) air.tell('trick');
-    const which = !air.has('spin') && event.air >= 1 ? 'spin' : air.has('spin') && !air.has('trick') && event.air >= .8 ? 'trick'
+    const spin = !air.has('spin') && !overheadTouch();
+    const which = spin && event.air >= 1 ? 'spin' : !spin && !air.has('trick') && event.air >= .8 ? 'trick'
       : !air.has('book') && event.jump?.stars ? 'book' : null;
     if (!which) return;
     // (held from the ground it does not spin: see Drift.spinning)
-    const text = which === 'spin' ? `In the air, press and hold ${button('drift')} and steer to spin`
-      : which === 'trick' ? `Tap ${button('drift')} as you leave a ramp for a trick and a turbo`
-      : 'Jumps and their stars are in the pause menu, under Places';
-    hint(text, () => driving() && !air.has(which), () => air.tell(which));
+    const text = which === 'spin' ? `After takeoff, hold ${button('drift')} and steer to spin`
+      : which === 'trick' ? `Tap ${button('drift')} at takeoff. Land the trick for a turbo.`
+      : 'Pause and select Places to see jump stars';
+    hint(text, () => driving() && !air.has(which) && (which !== 'book' || device() !== 'vr') && (which !== 'spin' || !overheadTouch()), () => air.tell(which));
   }
   // What a river jump wants, after falling short: most cars clear it flat out, the slow ones with their boost
   function fellShort() {
     if (air.has('river')) return;
-    hint(vehicle.stats.topSpeed < 31 ? `The river jump requires a long run-up. Hold ${button('boost')} all the way` : 'The river jump requires a long run-up at full speed',
+    hint(vehicle.stats.topSpeed < 31 ? `Take a long run-up. Hold ${button('boost')} to clear the river.` : 'Build up to full speed before the ramp to clear the river.',
       () => driving() && !air.has('river'), () => air.tell('river'));
   }
 
@@ -73,19 +75,21 @@ export function setupHints({ game, vehicle, traffic, taxi, demolition, autodrive
   // than blue sparks
   const drifts = new ToldHints('citydriver-drift-hints', storage);
   let fastTime = 0;
+  const canDrift = () => driving() && vehicle.drift && !overheadTouch();
   function drift(dt) {
-    if (!driving() || !vehicle.drift || drifts.has('drift')) return;
+    if (drifts.has('drift') || !canDrift()) return;
     if (vehicle.drifting) { drifts.tell('drift'); return; }
     fastTime += Math.abs(vehicle.speed) > 12 ? dt : 0;
     if (fastTime < 8) return;
-    hint(vehicle.driftMode === 'tap' ? `Tap ${button('drift')} while steering to drift · Tap again for a turbo` : `Hold ${button('drift')} and steer to drift · Let go for a turbo`,
-      () => driving() && !drifts.has('drift'), () => drifts.tell('drift'));
+    const mode = vehicle.driftMode, source = device();
+    hint(mode === 'tap' ? `Tap ${button('drift')} while steering to drift. Tap again for a turbo.` : `Hold ${button('drift')} and steer to drift. Release for a turbo.`,
+      () => canDrift() && mode === vehicle.driftMode && source === device() && !drifts.has('drift'), () => drifts.tell('drift'));
   }
   function turbo(stage) {
     if (!driving() || !vehicle.drift) return;
     // (a first turbo past blue, and there is nothing to tell)
     if (stage > 1) drifts.tell('stages');
-    if (!drifts.has('stages')) hint('Drift for longer: orange, then pink sparks, bigger turbos', () => driving() && !drifts.has('stages'), () => drifts.tell('stages'));
+    if (!drifts.has('stages')) hint('Drift longer for orange or pink sparks and a stronger turbo.', () => driving() && !drifts.has('stages'), () => drifts.tell('stages'));
   }
 
   // On foot, after a moment: the jetpack and the parachute are both on jump
@@ -97,11 +101,11 @@ export function setupHints({ game, vehicle, traffic, taxi, demolition, autodrive
     // (without it, a jump held in the air says where it is sold, once a visit)
     if (free() && walker && !hasJetpack() && !packAsked && walker.held && !walker.grounded && walker.time - walker.heldAt > .5) {
       packAsked = true;
-      hint(`The jetpack is in the Garage · ${fleetMoney(carPrice('jetpack'))}`, () => free() && !hasJetpack());
+      hint(`Buy a jetpack in the Garage for ${fleetMoney(carPrice('jetpack'))}`, () => free() && !hasJetpack());
     }
     if (!walkingFree()) { footTime = 0; return; }
     if ((footTime += dt) < 1.5) return;
-    hint(`Hold ${button('jump')} to fly the jetpack · Tap it high up for the parachute`, walkingFree, () => pack.tell());
+    hint(`Hold ${button('jump')} to fly. Tap it at altitude to open the parachute.`, walkingFree, () => pack.tell());
   }
 
   // A cab or the demolition truck going by: it can be taken, and what for
@@ -112,7 +116,7 @@ export function setupHints({ game, vehicle, traffic, taxi, demolition, autodrive
     if (!free() || vehicle.pilot || working() || !traffic.enabled || autodrive.enabled) return;
     for (const { job, car, s, u } of traffic.vehicles) {
       if (!job || jobs.has(job) || !car.visible || Math.hypot(s - vehicle.s, u - vehicle.u) > 25) continue;
-      hint(job === 'taxi' ? 'Cab nearby · Get in to start a taxi shift' : 'Demolition truck nearby · Get in to start a run',
+      hint(job === 'taxi' ? 'Cab nearby. Get in to pick up passengers.' : 'Demolition truck nearby. Get in and cause damage to start.',
         () => free() && !vehicle.pilot && !working() && !jobs.has(job), () => jobs.tell(job));
     }
   }
@@ -124,7 +128,7 @@ export function setupHints({ game, vehicle, traffic, taxi, demolition, autodrive
   function sirenOnBoost() {
     if (!inEmergency()) return;
     if (emergency.siren) siren.tell();
-    else hint(`Hold ${button('boost')} for the siren · Traffic pulls over`, inEmergency, () => siren.tell());
+    else hint(`Hold ${button('boost')} to sound the siren. Traffic will pull over.`, inEmergency, () => siren.tell());
   }
 
   // On a first drive with a mouse, how to look round with it (`mouse`: they have)

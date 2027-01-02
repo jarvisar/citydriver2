@@ -8,7 +8,7 @@ import { CITY_PLACES, PLACE_TYPES } from './world/city-places.js';
 
 const jumpName = (site, jumpBook) => {
   const best = jumpBook.best.get(site.id);
-  return [`${site.name} by ${site.where}`, best === undefined ? '' : `best ${lengthText(best)} ${starText(jumpBook.stars(site))}`].filter(Boolean).join(' · ');
+  return [`${site.name} near ${site.where}`, best === undefined ? '' : `Best ${lengthText(best)} ${starText(jumpBook.stars(site))}`].filter(Boolean).join(' · ');
 };
 
 // The city map: the dialog, its picture on the pause menu's tile, and a copy
@@ -17,7 +17,7 @@ export function setupCityMap({ game, vehicle, onFoot, cityGuide, jumpBook }) {
   const dialog = $('world-map-dialog'), canvas = $('world-map'), status = $('world-map-status'), tile = $('map-tile');
   // (made by `prepare`, while the game loads)
   let map = null;
-  const hereText = () => `You are in ${cityDistrict(vehicle.s, vehicle.u)}`;
+  const hereText = () => cityDistrict(vehicle.s, vehicle.u);
   // The city's named jumps, gold once landed (see JumpBook)
   // (a river jump is taken from either bank: a mark at each half)
   const jumps = () => jumpBook.sites.flatMap(site => (site.halves ?? [site]).map(from => ({ u: from.u, s: from.s, heading: from.heading, landed: jumpBook.best.has(site.id), site })));
@@ -43,10 +43,11 @@ export function setupCityMap({ game, vehicle, onFoot, cityGuide, jumpBook }) {
     // its heading, and the key when that sits below the map, are counted
     const canvas = within.querySelector('#world-map'), body = canvas.closest('.world-map-body'), key = body.lastElementChild;
     const below = getComputedStyle(body).gridTemplateColumns.split(' ').length < 2;
-    const chrome = within.offsetHeight - body.offsetHeight + (below ? key.offsetHeight + parseFloat(getComputedStyle(body).rowGap) : 0);
+    // After a rotation the old map can overflow the dialog. Count only the space outside the map.
+    const chrome = within.scrollHeight - body.offsetHeight + (below ? key.offsetHeight + parseFloat(getComputedStyle(body).rowGap) : 0);
     // (the dialog's most is a calc() of the app's box, measured by filling it for a moment)
     within.style.height = '100%';
-    const most = within.offsetHeight;
+    const most = within.clientHeight;
     within.style.height = '';
     const room = Math.max(140, most - chrome - 2);
     canvas.style.width = `${Math.floor(Math.min(canvas.parentElement.clientWidth, room * map.aspect))}px`;
@@ -71,7 +72,7 @@ export function setupCityMap({ game, vehicle, onFoot, cityGuide, jumpBook }) {
     paint(copy.image); copy.key++;
   }
   function drawTile() {
-    $('map-tile-found').textContent = `${cityGuide.exploration.found.size} of ${PLACE_TYPES.length} places found`;
+    $('map-tile-found').textContent = `${cityGuide.exploration.found.size} of ${PLACE_TYPES.length} landmark types`;
     map?.drawTile(tile, vehicle, onFoot.parked);
   }
   if (globalThis.ResizeObserver) new ResizeObserver(() => {

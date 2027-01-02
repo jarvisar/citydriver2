@@ -219,6 +219,12 @@ test('contracts: three a run, drawn by the runs played, harder with a better rat
   // Time won stops at the clock's cap
   const full = started(null, [contract('lamps', 1)]); full.timeLeft = MAX_SECONDS - 2; full.smash(['lamp']);
   assert.equal(full.timeLeft, MAX_SECONDS);
+  const partial = started(null, [contract('lamps', 1)]);
+  partial.timeLeft = MAX_SECONDS - 1.234;
+  partial.smash(['lamp']);
+  const capped = partial.drainEvents().find(event => event.kind === 'contract');
+  assert.equal(partial.timeLeft, MAX_SECONDS); assert.equal(capped.seconds, MAX_SECONDS - (MAX_SECONDS - 1.234));
+  assert.match(capped.text, /\+1\.2s$/);
   assert.equal(compactMoney(40000), '$40K'); assert.equal(compactMoney(1200000), '$1.2M');
 });
 

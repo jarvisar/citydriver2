@@ -7,6 +7,6 @@ export const JOURNEYS = {
     label: 'CITY DRIVER', routeNumber: '1',
     World: CitydriverWorld, route: citydriverRoute,
     sound: 'Sound on',
-    canvas: 'Drive with WASD or arrow keys.',
+    canvas: 'Drive with WASD or the arrow keys.',
   },
 };

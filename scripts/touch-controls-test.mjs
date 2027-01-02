@@ -113,8 +113,16 @@ try {
     for (const page_ of ['places', 'controls', 'settings', 'drive']) { await tap(`#pause-tab-${page_}`); assert.equal(await page.locator(`#pause-${page_}`).isVisible(), true, page_); }
     await page.screenshot({ path: `${out}/${name}-pause.png` });
 
+    await tap('#pause-tab-controls');
+    const driftHelp = page.locator('#controls-list dt:has-text("Drift") + dd').first();
+    assert.match(await driftHelp.textContent(), /Hold and steer/);
+    await tap('#drift-tap');
+    assert.match(await driftHelp.textContent(), /Tap while steering/);
+    await tap('#drift-tap');
+    assert.match(await driftHelp.textContent(), /Hold and steer/);
+
     // Swapped, the right side steers and the left looks round
-    await tap('#pause-tab-controls'); await tap('#swap-sides'); await tap('#resume');
+    await tap('#swap-sides'); await tap('#resume');
     await press(1, width - x, y); await move(1, width - x, y - 45); assert.ok((await drive()).y > .7, 'the right thumb drives'); await lift(1);
     await press(1, width * .2, height * .45); await move(1, width * .2 + 30, height * .45); assert.notEqual(await game(() => window.__citydriver.input.touchStick.lookPointer), null, 'and the left looks round'); await lift(1);
     assert.ok((await middle('[data-drive-button=boost]'))[0] < width / 2);

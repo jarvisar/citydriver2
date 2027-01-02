@@ -60,13 +60,13 @@ export function setupGraphicsSettings(graphics, renderer, { game, toast, toggleS
     $('effects-reload').hidden = !settings.effects || mirrored.drawn || !graphics.surfaceDetail;
     // Show the drawing buffer, which is what the quality level changes: it
     // explains a softer picture.
-    status.textContent = `${graphics.auto ? 'Auto · ' : ''}${settings.label} · ${renderer.domElement.width} × ${renderer.domElement.height} · soft shading ${settings.ambientOcclusion ? 'on' : 'off'}`;
+    status.textContent = `${graphics.auto ? 'Auto · ' : ''}${settings.label} · ${renderer.domElement.width} × ${renderer.domElement.height} · Soft shading ${settings.ambientOcclusion ? 'on' : 'off'}`;
   }
   graphics.onChange((settings, reason) => {
     // A frozen canvas keeps its old buffer until something asks for a frame.
     game.needsRender = true;
     refresh(settings);
-    if (reason === 'auto') toast(`Graphics · ${settings.label}${settings.ambientOcclusion ? '' : ' · soft shading off'}`);
+    if (reason === 'auto') toast(`Graphics · ${settings.label}${settings.ambientOcclusion ? '' : ' · Soft shading off'}`);
     // (its download failed. A browser can remember that until the page reloads.)
     if (reason === 'ambient-occlusion-failed') toast('Soft shading unavailable. Reload to try again.');
   });

@@ -1,4 +1,5 @@
 import { demolitionRank, money, contractProgress as progress, CONTRACT_SECONDS } from './demolition-run.js';
+import { timeBonusText } from './units.js';
 import { demolitionResultModel } from './result-model.js';
 import { demolitionHudModel } from './run-hud-model.js';
 import { renderRunHud } from './run-hud-dom.js';
@@ -10,7 +11,7 @@ const day = date => { const parsed = new Date(`${date}T12:00:00`); return Number
 // Hints for new players, each shown once in the task card's last line
 export const HINTS = {
   chain: 'Keep smashing to build a chain',
-  bank: 'Stop for a moment to bank the chain',
+  bank: 'Stop smashing to bank the chain',
   time: 'Takedowns and contracts add time',
 };
 const HINTS_KEY = 'citydriver-demolition-hints';
@@ -35,7 +36,7 @@ export class DemolitionView {
   pop(event) {
     const style = LABEL_STYLES[event.kind] ?? LABEL_STYLES.smash;
     const amount = event.kind === 'penalty' ? event.fine ? `−$${event.fine.toLocaleString('en-US')}` : 'CHAIN LOST'
-      : event.kind === 'banked' ? `+$${event.amount.toLocaleString('en-US')}` : event.kind === 'bonus' || event.kind === 'contract' ? event.seconds ? `+${event.seconds}s` : 'DONE' : `$${event.value.toLocaleString('en-US')}`;
+      : event.kind === 'banked' ? `+$${event.amount.toLocaleString('en-US')}` : event.kind === 'bonus' || event.kind === 'contract' ? event.seconds ? timeBonusText(event.seconds) : 'DONE' : `$${event.value.toLocaleString('en-US')}`;
     // (a blow in a chain says what it was multiplied by)
     const times = ['smash', 'dent', 'wreck'].includes(event.kind) && event.multiplier > 1 ? `×${event.multiplier}` : '';
     const caption = [style.caption, times].filter(Boolean).join(' ');
@@ -61,16 +62,17 @@ export class DemolitionView {
   }
   // The table as a list: place, damage, rating and day, `current` marked
   scoreList(scores, current = -1) {
-    if (!scores.length) return '<li class="demolition-score-empty">No runs yet</li>';
+    if (!scores.length) return '<li class="demolition-score-empty">No high scores yet</li>';
     return scores.map((entry, index) => `<li data-current="${index === current}"><span>${index + 1}</span><strong>${money(entry.score)}</strong>`
       + `<span class="demolition-score-rank">${demolitionRank(entry.score).badge}</span><small>${day(entry.date)}</small></li>`).join('');
   }
   // The pause screen's contracts, in the taxi goals' list
   contracts(run) {
     const contracts = run.status === 'idle' ? [] : run.contracts ?? [];
+    const bonus = run.overtime ? '' : ` · +${CONTRACT_SECONDS}s`;
     $('shift-goals').innerHTML = contracts.map(contract => `<li data-done="${contract.done}"><span class="goal-check" aria-hidden="true">${contract.done ? '✓' : '○'}</span>`
-      + `<span class="goal-copy"><strong>${contract.text}</strong><small>${contract.done ? 'Done' : `${progress(contract)} · +${CONTRACT_SECONDS}s`}</small></span></li>`).join('');
-    text('goals-summary', contracts.length ? `${run.contractsDone} of ${contracts.length} · Each adds ${CONTRACT_SECONDS} seconds` : '');
+      + `<span class="goal-copy"><strong>${contract.text}</strong><small>${contract.done ? 'Done' : `${progress(contract)}${bonus}`}</small></span></li>`).join('');
+    text('goals-summary', contracts.length ? `${run.contractsDone} of ${contracts.length} complete${run.overtime ? ' · No time bonus in overtime' : `${bonus} each`}` : '');
   }
   // The pause screen's table
   scores(run) {
@@ -80,8 +82,10 @@ export class DemolitionView {
   }
   results(run, found = []) {
     const model = demolitionResultModel(run, found), { rank } = model, summary = run.summary, records = run.records;
+    const duration = clock(Math.round(run.elapsed));
     $('demolition-result-title').firstChild.textContent = model.heading;
-    $('demolition-result-time').textContent = clock(Math.round(run.elapsed));
+    $('demolition-result-title').setAttribute('aria-label', `${model.heading}. Run length ${duration}`);
+    $('demolition-result-time').textContent = duration;
     $('demolition-result-score').textContent = model.cash;
     $('demolition-result-rank').dataset.license = rank.id;
     $('demolition-rank-badge').textContent = rank.badge;

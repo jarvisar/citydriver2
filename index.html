@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#20323d" />
-    <meta name="description" content="Free 3D taxi driving game in your browser. Pick up passengers in a new generated island city every time, beat the clock and earn cash, or wreck the city in a demolition truck. Works on desktop, mobile and VR." />
+    <meta name="description" content="Play City Driver 2 for free in your browser. Race the clock in a taxi, smash through the city in a demolition truck, or explore the island at your own pace." />
     <title>City Driver 2 - Free 3D Taxi Driving Game in Your Browser</title>
     <meta name="author" content="Jarvizar" />
     <link rel="canonical" href="https://citydriver.jarvisar.com/" />
@@ -12,14 +12,14 @@
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="City Driver 2" />
     <meta property="og:title" content="City Driver 2 - Free 3D Taxi Driving Game" />
-    <meta property="og:description" content="Drive a taxi or a demolition truck around a generated island city. Plays in the browser on desktop, mobile and VR." />
+    <meta property="og:description" content="Drive a taxi or a demolition truck through a new island city each time you play. Supports desktop, mobile, and VR browsers." />
     <meta property="og:url" content="https://citydriver.jarvisar.com/" />
     <meta property="og:image" content="https://citydriver.jarvisar.com/screenshots/desktop.jpg" />
     <meta property="og:image:width" content="1280" />
     <meta property="og:image:height" content="800" />
     <meta name="twitter:card" content="summary_large_image" />
     <meta name="twitter:title" content="City Driver 2 - Free 3D Taxi Driving Game" />
-    <meta name="twitter:description" content="Drive a taxi or a demolition truck around a generated island city. Plays in the browser on desktop, mobile and VR." />
+    <meta name="twitter:description" content="Drive a taxi or a demolition truck through a new island city each time you play. Supports desktop, mobile, and VR browsers." />
     <meta name="twitter:image" content="https://citydriver.jarvisar.com/screenshots/desktop.jpg" />
     <!-- Keep startup styles inline so the page is covered before the game module loads. -->
     <style>
@@ -79,7 +79,7 @@
         "@type": "VideoGame",
         "name": "City Driver 2",
         "url": "https://citydriver.jarvisar.com/",
-        "description": "Free 3D taxi driving game. Pick up passengers in a new generated island city every time, or wreck the city in a demolition truck.",
+        "description": "A free 3D driving game set in a new island city each time you play. Pick up passengers, complete demolition contracts, or explore the city.",
         "image": "https://citydriver.jarvisar.com/screenshots/desktop.jpg",
         "genre": ["Driving"],
         "gamePlatform": ["Web browser", "Windows", "macOS", "Linux"],
@@ -116,13 +116,14 @@
   </head>
   <body>
     <main id="app">
-      <div id="loading" class="loading" role="status"><span class="loading-bar" aria-hidden="true"></span><span id="loading-status">Loading City Driver...</span></div>
+      <div id="loading" class="loading" role="status"><span class="loading-bar" aria-hidden="true"></span><span id="loading-status">Loading City Driver 2...</span></div>
       <noscript>
         <h1>City Driver 2</h1>
-        <p>A free 3D taxi driving game built with Three.js. Every visit generates a new island city with a harbor, a river, parks and seven districts. Pick up passengers and get them to their stop before time runs out, or wreck the city in a demolition truck. City Driver 2 needs JavaScript and WebGL to run.</p>
+        <p>City Driver 2 requires JavaScript and WebGL 2. Enable JavaScript and reload the page to play.</p>
+        <p>Drive a taxi, take on demolition contracts, or explore the island in this free 3D driving game. Each visit creates a new city with a harbor, a river, parks, and seven districts.</p>
         <p><a href="https://jarvisar.com/">More games and apps by Jarvizar</a></p>
       </noscript>
-      <canvas id="scene" aria-label="A generated low-poly island city. Drive with WASD or the arrow keys."></canvas>
+      <canvas id="scene" aria-label="Drive with WASD or the arrow keys."></canvas>
       <div id="menu-view-fade" aria-hidden="true"></div>
       <div class="vignette" aria-hidden="true"></div>
       <header class="topbar">
@@ -138,7 +139,7 @@
       </header>
       <div id="fps-counter" hidden>FPS: ...</div>
       <div id="taxi-hud" class="taxi-hud" hidden>
-        <div class="taxi-clock-box"><span id="taxi-clock-label">TIME</span><strong id="taxi-clock" aria-label="Shift seconds remaining">90</strong></div>
+        <div class="taxi-clock-box"><span id="taxi-clock-label">TIME</span><strong id="taxi-clock" aria-label="Seconds left in the shift">90</strong></div>
         <div class="taxi-score"><strong id="taxi-cash">$0</strong><span id="taxi-fares">0 fares</span></div>
       </div>
       <section id="taxi-task" class="taxi-task" hidden aria-label="Current task">
@@ -167,7 +168,7 @@
       <section id="taxi-results" class="taxi-results" hidden role="dialog" aria-modal="true" aria-labelledby="taxi-result-title">
         <div class="taxi-result-card">
           <div class="taxi-result-summary">
-            <h2 id="taxi-result-title">Time up<span id="taxi-result-shift" aria-label="Shift length">0:00</span></h2>
+            <h2 id="taxi-result-title">Time's up<span id="taxi-result-shift">0:00</span></h2>
             <strong id="taxi-result-cash">$0</strong>
             <div id="taxi-result-license" class="taxi-license"><span id="taxi-license-badge" class="taxi-license-badge" aria-hidden="true">-</span><span class="taxi-license-copy"><strong id="taxi-license-name">No license</strong><small id="taxi-license-next"></small></span></div>
             <ul id="taxi-result-stats" class="taxi-result-stats" aria-label="Shift statistics"></ul>
@@ -184,7 +185,7 @@
       <section id="demolition-results" class="taxi-results demolition-results" hidden role="dialog" aria-modal="true" aria-labelledby="demolition-result-title">
         <div class="taxi-result-card">
           <div class="taxi-result-summary">
-            <h2 id="demolition-result-title">Time up<span id="demolition-result-time" aria-label="Run length">0:00</span></h2>
+            <h2 id="demolition-result-title">Time's up<span id="demolition-result-time">0:00</span></h2>
             <strong id="demolition-result-score">$0</strong>
             <div id="demolition-result-rank" class="taxi-license demolition-rank"><span id="demolition-rank-badge" class="taxi-license-badge" aria-hidden="true">-</span><span class="taxi-license-copy"><strong id="demolition-rank-name">Fender bender</strong><small id="demolition-rank-next"></small></span></div>
             <ul id="demolition-result-stats" class="taxi-result-stats" aria-label="Run statistics"></ul>
@@ -199,8 +200,8 @@
         </div>
       </section>
       <aside id="city-guide" class="city-guide" aria-label="Street map">
-        <div class="city-guide-header"><span>PLACES <b id="city-stamps" title="Kinds of place found">0 / 37</b></span><div class="city-guide-actions"><button type="button" id="city-map-open" aria-haspopup="dialog" title="City map (M / View / Share)"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2V6Zm6-2v14m6-12v14" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>City map</span></button><button type="button" id="city-map-toggle" aria-expanded="true" aria-controls="city-map" aria-label="Hide map" title="Hide map (N)"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 10 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div></div>
-        <canvas id="city-map" width="208" height="144" role="img" aria-label="Local street map. Your heading is up; the white arrow is your car. Colored dots are places you have found."></canvas>
+        <div class="city-guide-header"><span>PLACES <b id="city-stamps" title="Landmark types found">0 / 37</b></span><div class="city-guide-actions"><button type="button" id="city-map-open" aria-haspopup="dialog" title="City map (M / View / Share)"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m3 6 6-2 6 2 6-2v14l-6 2-6-2-6 2V6Zm6-2v14m6-12v14" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span>City map</span></button><button type="button" id="city-map-toggle" aria-expanded="true" aria-controls="city-map" aria-label="Hide map" title="Hide map (N)"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 10 5 5 5-5" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></button></div></div>
+        <canvas id="city-map" width="208" height="144" role="img" aria-label="Street map. The map rotates as you turn. The white arrow shows your position. Colored dots mark places found."></canvas>
         <div id="map-goal" class="map-goal" hidden>
           <span id="map-goal-label" class="map-goal-label"></span><span id="map-goal-reward" class="map-goal-reward"></span>
           <p id="map-goal-text"></p>
@@ -223,7 +224,7 @@
           </div>
           <button id="enter-vr" class="start-button vr-entry menu-secondary" type="button" hidden><svg class="vr-icon" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M3.8 7.5h16.4a1.8 1.8 0 0 1 1.8 1.8v5.4a1.8 1.8 0 0 1-1.8 1.8h-3.6a2 2 0 0 1-1.7-.9l-1.2-1.8a2 2 0 0 0-3.4 0l-1.2 1.8a2 2 0 0 1-1.7.9H3.8A1.8 1.8 0 0 1 2 14.7V9.3a1.8 1.8 0 0 1 1.8-1.8Z" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></svg><span class="vr-entry-label">Enter VR</span></button>
         </div>
-        <span class="controller-hint">D-pad / stick: choose · A / Cross: select · RT / R2: drive</span>
+        <span class="controller-hint">D-pad or stick to navigate · A / Cross to select · RT / R2 to drive</span>
       </section>
       <div id="pause-overlay" class="pause-overlay" role="dialog" aria-modal="true" aria-labelledby="pause-heading" hidden>
         <div class="pause-content">
@@ -262,7 +263,7 @@
               <section class="pause-panel" aria-labelledby="drive-heading">
                 <h3 id="drive-heading">Free drive</h3>
                 <button type="button" id="end-run" class="panel-button"><span>End shift</span></button>
-                <button type="button" id="restart-run" class="panel-button"><span class="panel-button-label">Restart run</span></button>
+                <button type="button" id="restart-run" class="panel-button" aria-labelledby="restart-label" aria-describedby="new-city-note"><span id="restart-label" class="panel-button-label">Restart run</span><small id="new-city-note"></small></button>
                 <button type="button" id="autodrive" class="panel-button panel-toggle" aria-pressed="false" title="Autodrive (H / D-pad Up while driving)"><span class="panel-button-label">Autodrive</span><span class="panel-switch" aria-hidden="true"></span></button>
                 <button type="button" id="traffic" class="panel-button panel-toggle" aria-pressed="true"><span class="panel-button-label">Traffic</span><span class="panel-switch" aria-hidden="true"></span></button>
                 <button type="button" id="end-test" class="panel-button" hidden><span>End test drive</span></button>
@@ -283,9 +284,9 @@
           <div id="pause-places" class="pause-tab" role="tabpanel" aria-labelledby="pause-tab-places" hidden>
             <section class="pause-panel notebook-panel" aria-labelledby="notebook-heading">
               <h3 id="notebook-heading">Places</h3>
-              <p id="city-notebook-progress">Drive past a place or drop off a fare there to find it.</p>
+              <p id="city-notebook-progress">Drive past a landmark or drop off a rider there to add it to the map.</p>
               <div id="city-notebook" aria-label="Places found"></div>
-              <p class="weather-note">Found places and jump stars last until a new city is loaded. The balance and cars are kept.</p>
+              <p class="weather-note">Starting a new city resets places and jump stars. Saved cars and cash carry over.</p>
             </section>
             <section class="pause-panel jumps-panel" aria-labelledby="jumps-heading">
               <h3 id="jumps-heading">Jumps</h3>
@@ -302,20 +303,20 @@
             <section class="pause-panel" aria-labelledby="control-options-heading">
               <h3 id="control-options-heading">Options</h3>
               <div class="touch-options">
-                <button type="button" id="swap-sides" class="panel-button panel-toggle" aria-pressed="false" title="Steer with the right thumb, with the buttons on the left"><span class="panel-button-label">Swap sides</span><span class="panel-switch" aria-hidden="true"></span></button>
+                <button type="button" id="swap-sides" class="panel-button panel-toggle" aria-pressed="false" title="Move the joystick to the right and the buttons to the left"><span class="panel-button-label">Swap sides</span><span class="panel-switch" aria-hidden="true"></span></button>
                 <div class="button-size"><span id="button-size-label">Button size</span><div class="graphics-levels" role="radiogroup" aria-labelledby="button-size-label"><button type="button" role="radio" aria-checked="false" data-button-size="small">Small</button><button type="button" role="radio" aria-checked="true" data-button-size="medium">Medium</button><button type="button" role="radio" aria-checked="false" data-button-size="large">Large</button></div></div>
               </div>
-              <button type="button" id="drift-tap" class="panel-button panel-toggle" aria-pressed="false" title="Tap Drift to start a drift and tap it again for the turbo, instead of holding it"><span class="panel-button-label">Tap to drift</span><span class="panel-switch" aria-hidden="true"></span></button>
-              <button type="button" id="vibration" class="panel-button panel-toggle" aria-pressed="true" title="Controller, headset and phone vibration: drift sparks, turbos, crashes and hard landings"><span class="panel-button-label">Vibration</span><span class="panel-switch" aria-hidden="true"></span></button>
+              <button type="button" id="drift-tap" class="panel-button panel-toggle" aria-pressed="false" title="Tap once to drift and again to use the turbo"><span class="panel-button-label">Tap to drift</span><span class="panel-switch" aria-hidden="true"></span></button>
+              <button type="button" id="vibration" class="panel-button panel-toggle" aria-pressed="true" title="Vibrate on drift sparks, turbos, crashes, and hard landings"><span class="panel-button-label">Vibration</span><span class="panel-switch" aria-hidden="true"></span></button>
             </section>
           </div>
           <div id="pause-settings" class="pause-tab" role="tabpanel" aria-labelledby="pause-tab-settings" hidden>
             <section class="pause-panel graphics-panel" aria-labelledby="graphics-heading">
               <h3 id="graphics-heading">Display</h3>
-              <button type="button" id="fullscreen" class="panel-button panel-toggle" title="Fullscreen (F, or this switch)" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="panel-button-label">Fullscreen</span><span class="panel-switch" aria-hidden="true"></span></button>
-              <button type="button" id="street-map" class="panel-button panel-toggle" aria-pressed="true" title="The street map while driving (N)"><span class="panel-button-label">Street map</span><span class="panel-switch" aria-hidden="true"></span></button>
-              <button type="button" id="route-guide" class="panel-button panel-toggle" aria-pressed="true" title="Arrows on the road to the drop-off in a taxi shift"><span class="panel-button-label">Route guide</span><span class="panel-switch" aria-hidden="true"></span></button>
-              <button type="button" id="popups" class="panel-button panel-toggle" aria-pressed="true" title="Pay, time and stunt labels rising over the car"><span class="panel-button-label">Popups</span><span class="panel-switch" aria-hidden="true"></span></button>
+              <button type="button" id="fullscreen" class="panel-button panel-toggle" title="Toggle fullscreen (F)" aria-pressed="false"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M9 4H4v5m11-5h5v5M4 15v5h5m11-5v5h-5" stroke="currentColor" stroke-width="1.5" stroke-linecap="round" stroke-linejoin="round"/></svg><span class="panel-button-label">Fullscreen</span><span class="panel-switch" aria-hidden="true"></span></button>
+              <button type="button" id="street-map" class="panel-button panel-toggle" aria-pressed="true" title="Show the street map while driving (N)"><span class="panel-button-label">Street map</span><span class="panel-switch" aria-hidden="true"></span></button>
+              <button type="button" id="route-guide" class="panel-button panel-toggle" aria-pressed="true" title="Show arrows on the road to each taxi drop-off"><span class="panel-button-label">Route guide</span><span class="panel-switch" aria-hidden="true"></span></button>
+              <button type="button" id="popups" class="panel-button panel-toggle" aria-pressed="true" title="Show earnings, time bonuses, and stunts above the car"><span class="panel-button-label">Popups</span><span class="panel-switch" aria-hidden="true"></span></button>
               <div class="button-size units-choice"><span id="units-label">Units</span><div class="graphics-levels" role="radiogroup" aria-labelledby="units-label"><button type="button" role="radio" aria-checked="true" data-units="imperial">Imperial</button><button type="button" role="radio" aria-checked="false" data-units="metric">Metric</button></div></div>
               <button type="button" id="camera-toggle" class="panel-button graphics-toggle" aria-expanded="false" aria-controls="camera-settings"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="5" width="18" height="14" rx="3" stroke="currentColor" stroke-width="1.5"/><circle cx="12" cy="12" r="3" stroke="currentColor" stroke-width="1.5"/></svg><span class="panel-button-label">Camera<small id="camera-summary">Third-person view</small></span><svg class="settings-chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 10 5 5 5-5" stroke="currentColor" stroke-width="1.8"/></svg></button>
               <div id="camera-settings" class="graphics-settings camera-settings" hidden>
@@ -325,7 +326,7 @@
                   <input id="camera-distance" class="graphics-slider" type="range" min="45" max="600" step="5" value="100" aria-describedby="camera-profile-note">
                 </div>
                 <button id="camera-recenter" class="panel-button" type="button"><span>Recenter camera</span><span class="panel-button-value">Q</span></button>
-                <button id="auto-center" class="panel-button panel-toggle" type="button" aria-pressed="false" title="Brings the view back ahead a moment after looking around, while moving"><span class="panel-button-label">Auto-center</span><span class="panel-switch" aria-hidden="true"></span></button>
+                <button id="auto-center" class="panel-button panel-toggle" type="button" aria-pressed="false" title="Recenter the camera after looking around while driving"><span class="panel-button-label">Auto-center</span><span class="panel-switch" aria-hidden="true"></span></button>
                 <p id="camera-profile-note" class="weather-note"></p>
                 <div class="camera-input-controls">
                   <label class="weather-setting" for="camera-source"><span>Look controls</span><select id="camera-source"><option value="mouse">Mouse</option><option value="touch">Touch</option><option value="controller">Controller</option></select></label>
@@ -335,9 +336,9 @@
                   </div>
                   <button id="invert-look-x" class="panel-button panel-toggle" type="button" aria-pressed="false"><span class="panel-button-label">Invert horizontal look</span><span class="panel-switch" aria-hidden="true"></span></button>
                   <button id="invert-look" class="panel-button panel-toggle" type="button" aria-pressed="false"><span class="panel-button-label">Invert vertical look</span><span class="panel-switch" aria-hidden="true"></span></button>
-                  <button id="mouse-look" class="panel-button panel-toggle" type="button" aria-pressed="false" title="Off: click the view to look around with the mouse"><span class="panel-button-label">Mouse look</span><span class="panel-switch" aria-hidden="true"></span></button>
+                  <button id="mouse-look" class="panel-button panel-toggle" type="button" aria-pressed="false" title="When off, click the game to look around with the mouse"><span class="panel-button-label">Mouse look</span><span class="panel-switch" aria-hidden="true"></span></button>
                   <button id="reset-look" class="panel-button" type="button">Reset look controls</button>
-                  <p class="weather-note">Adjusts looking only. Steering, flight controls and headset tracking stay the same.</p>
+                  <p class="weather-note">Camera settings don't affect steering, flight controls, or headset tracking.</p>
                 </div>
               </div>
               <button type="button" id="graphics-toggle" class="panel-button graphics-toggle" aria-expanded="false" aria-controls="graphics-settings"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><rect x="3" y="4" width="18" height="13" rx="2" stroke="currentColor" stroke-width="1.5"/><path d="M8 21h8m-4-4v4" stroke="currentColor" stroke-width="1.5"/></svg><span class="panel-button-label">Graphics<small id="graphics-summary">Auto</small></span><svg class="settings-chevron" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 10 5 5 5-5" stroke="currentColor" stroke-width="1.8"/></svg></button>
@@ -360,12 +361,12 @@
                 <div class="pixel-density-control">
                   <label for="view-distance">View distance <output id="view-distance-value" for="view-distance">Auto</output></label>
                   <input type="range" id="view-distance" class="graphics-slider" min="0" max="5" step="1" value="0" aria-describedby="view-distance-note">
-                  <p id="view-distance-note" class="weather-note">First and third person. A shorter distance is hazier and draws less.</p>
+                  <p id="view-distance-note" class="weather-note">Shorter distances add haze and can improve performance in first- and third-person views.</p>
                 </div>
                 <div class="pixel-density-control">
                   <label for="effects">Effects <output id="effects-value" for="effects">Auto</output></label>
                   <input type="range" id="effects" class="graphics-slider" min="0" max="3" step="1" value="0" aria-describedby="effects-note">
-                  <p id="effects-note" class="weather-note">Reflections of the city in wet streets and water, and light in rain, snow, and mist. First and third person.<span id="effects-reload" hidden> Reload the page to see the reflections.</span></p>
+                  <p id="effects-note" class="weather-note">First- and third-person views show reflections on wet roads and water, plus light beams in rain, snow, and mist.<span id="effects-reload" hidden> Reload the page to see the reflections.</span></p>
                 </div>
                 <button type="button" id="soft-shading" class="panel-toggle" aria-pressed="true">Soft shading<span class="panel-switch" aria-hidden="true"></span></button>
                 <p id="graphics-status" class="graphics-status" role="status"></p>
@@ -398,18 +399,18 @@
       <dialog id="world-map-dialog" class="chooser world-map-dialog" aria-labelledby="world-map-heading">
         <div class="chooser-heading"><h2 id="world-map-heading" class="garage-title">City map</h2><button type="button" id="close-world-map" class="icon-button" aria-label="Close city map"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div>
         <div class="world-map-body">
-          <div class="world-map-frame"><canvas id="world-map" role="img" aria-label="Map of the whole city, north up. Each district is its own color and each neighborhood is named; sand is the grounds of the city's venues, colored dots are places you have found, the white arrow is you, and a car in a teal ring is your own car where you left it."></canvas></div>
+          <div class="world-map-frame"><canvas id="world-map" role="img" aria-label="City map with north at the top. Colors show districts. Tan areas mark landmark grounds. Dots mark places found, and triangles mark jumps. The white arrow shows your position. A teal ring marks your parked car."></canvas></div>
           <div class="world-map-key">
             <p id="world-map-status" class="world-map-status" role="status"></p>
             <ul id="world-map-legend" class="world-map-legend" aria-label="Districts"></ul>
-            <p class="world-map-note">Hover or tap the map to see names. Percentages show each district's share of the city.</p>
+            <p class="world-map-note">Hover or tap to see names. District percentages are based on city blocks.</p>
           </div>
         </div>
-        <span class="controller-hint">B / Circle or View / Share: close</span>
+        <span class="controller-hint">Press B / Circle or View / Share to close</span>
       </dialog>
       <dialog id="car-dialog" class="chooser" aria-labelledby="car-heading">
-        <div class="chooser-heading"><div class="garage-heading"><h2 id="car-heading" class="garage-title">Garage</h2><p class="garage-wallet"><strong id="garage-wallet"></strong><span id="garage-saving"></span></p></div><div class="garage-heading-actions"><button type="button" id="offer-back" class="offer-back" hidden><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m14 6-6 6 6 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>All cars</button><button id="close-cars" class="icon-button" aria-label="Close garage"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div></div>
-        <span class="controller-hint">D-pad / stick: choose · A / Cross: select · B / Circle: close<br>Custom paint: A / Cross to change color</span>
+        <div class="chooser-heading"><div class="garage-heading"><h2 id="car-heading" class="garage-title">Garage</h2><p class="garage-wallet"><strong id="garage-wallet"></strong><span id="garage-saving"></span></p></div><div class="garage-heading-actions"><button type="button" id="offer-back" class="offer-back" hidden><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m14 6-6 6 6 6" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg>Back</button><button id="close-cars" class="icon-button" aria-label="Close garage"><svg viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="m7 7 10 10M17 7 7 17" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button></div></div>
+        <span class="controller-hint">D-pad or stick to navigate · A / Cross to select · B / Circle to go back<span class="paint-hint"><br><span id="custom-paint-hint"></span></span></span>
         <section id="paint-shop" class="paint-shop" aria-labelledby="paint-heading">
           <div class="paint-shop-heading">
             <h3 id="paint-heading">Paint</h3>
@@ -419,7 +420,7 @@
             <div id="paint-swatches" class="paint-swatches" role="radiogroup" aria-labelledby="paint-heading"></div>
             <label id="paint-custom-well" class="paint-custom" title="Custom color"><input type="color" id="paint-custom" aria-label="Custom color" value="#d96143"><span class="paint-custom-chip" aria-hidden="true"></span><span class="paint-custom-label">Custom</span></label>
           </div>
-          <p id="paint-note" class="paint-note">Paint applies to all cars.</p>
+          <p id="paint-note" class="paint-note"></p>
         </section>
         <div id="garage-sections"></div>
         <section id="garage-offer" class="garage-offer" aria-labelledby="offer-name" hidden>
@@ -440,7 +441,7 @@
           </div>
         </section>
       </dialog>
-      <div id="error" class="error" hidden role="alert"><h2>Unable to start the game</h2><p>The game could not finish loading. Select Try again to reload.</p><button onclick="location.reload()">Try again</button></div>
+      <div id="error" class="error" hidden role="alert"><h2>The game couldn't start</h2><p>Select Try again to reload the game.</p><button onclick="location.reload()">Try again</button></div>
     </main>
     <script>
       const failedStartup = error => {

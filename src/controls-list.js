@@ -1,28 +1,41 @@
 // The pause menu's Controls page, for whatever the player is holding. Each
 // row is the keys or buttons, then what they do. (README.md has the full table.)
+const drift = tap => tap ? 'Tap while steering to drift. Tap again for a turbo.' : 'Hold and steer to drift. Release for a turbo.';
+const jumps = (key, overhead = false) => {
+  const rows = [[key, 'Tap at takeoff to do a trick']];
+  if (!overhead) rows.push([key, 'After takeoff, hold and steer to spin']);
+  return rows;
+};
+const jump = key => [[key, 'Jump. Tap again to flip.'], [key, 'Hold to fly with the jetpack'], [key, 'Tap high above the ground to open the parachute']];
+const land = 'Land. Press again in flight to jump out.';
+const boost = 'Hold to boost. Emergency vehicles also sound a siren.';
 const LISTS = {
   keys: [
-    ['Driving', [['W A S D', 'Drive and steer'], ['Shift', 'Boost, siren in emergency vehicles'], ['Space', 'Hold and steer to drift, let go for a turbo'], ['E', 'Get out, get in'], ['R', 'Reset car']]],
-    ['Jumping a car', [['Space', 'Tap when leaving a ramp for a trick'], ['Space', 'Hold in the air and steer to spin']]],
-    ['Camera', [['Mouse', 'Look around'], ['Wheel', 'Zoom'], ['V', 'Change view'], ['C', 'Hold to look behind'], ['Q', 'Recenter']]],
-    ['On foot', [['W A S D', 'Walk'], ['Shift', 'Sprint'], ['Space', 'Jump, again to flip'], ['Space', 'Hold in the air for the jetpack'], ['Space', 'Tap high up for the parachute']]],
-    ['Flying', [['W A S D', 'Fly and turn'], ['Space', 'Climb'], ['Shift', 'Descend'], ['E', 'Land, again to jump out'], ['A D', 'Double-tap to roll (plane)'], ['Space', 'Double-tap to loop (plane)']]],
-    ['Menus', [['Esc', 'Pause'], ['G', 'Garage'], ['M', 'City map'], ['N', 'Street map'], ['H', 'Autodrive'], ['F', 'Fullscreen'], ['O', 'Soft shading']]],
+    ['Driving', [['W S', 'Accelerate and brake'], ['A D', 'Steer'], ['Shift', boost], ['Space', drift], ['E', 'Get in or out'], ['R', 'Reset car'], ['H', 'Autodrive']]],
+    ['Jumps', jumps('Space')],
+    ['Camera', [['Mouse', 'Look around'], ['Mouse wheel', 'Zoom'], ['V', 'Change view'], ['C', 'Hold to look behind'], ['Q', 'Recenter camera']]],
+    ['On foot', [['W A S D', 'Walk'], ['Shift', 'Sprint'], ...jump('Space')]],
+    ['Flying', [['W A S D', 'Fly and turn'], ['Space', 'Climb'], ['Shift', 'Descend'], ['E', land], ['A D', 'Double-tap either key to roll the plane'], ['Space', 'Double-tap to loop the plane']]],
+    ['Menus and display', [['P Esc', 'Pause'], ['G', 'Garage'], ['M', 'City map'], ['N', 'Street map'], ['F', 'Fullscreen'], ['O', 'Soft shading']]],
   ],
   pad: [
-    ['Driving', [['RT LT', 'Gas, brake'], ['Left stick', 'Steer'], ['A', 'Boost, siren in emergency vehicles'], ['X', 'Hold and steer to drift, let go for a turbo'], ['Y', 'Get out, get in'], ['D-pad down', 'Reset car'], ['D-pad up', 'Autodrive']]],
-    ['Jumping a car', [['X', 'Tap when leaving a ramp for a trick'], ['X', 'Hold in the air and steer to spin']]],
-    ['Camera', [['Right stick', 'Look around'], ['D-pad left, right', 'Zoom'], ['B', 'Change view'], ['R3', 'Recenter, hold to look behind']]],
-    ['On foot', [['Left stick', 'Walk'], ['RT', 'Sprint'], ['A', 'Jump, again to flip'], ['A', 'Hold in the air for the jetpack'], ['A', 'Tap high up for the parachute']]],
-    ['Flying', [['RT LT', 'Faster, slower'], ['LB', 'Climb'], ['RB', 'Descend'], ['Y', 'Land, again to jump out'], ['Left stick', 'Flick twice sideways to roll (plane)'], ['LB', 'Double-tap to loop (plane)']]],
+    ['Driving', [['RT LT', 'Accelerate and brake'], ['Left stick', 'Steer'], ['A', boost], ['X', drift], ['Y', 'Get in or out'], ['D-pad down', 'Reset car'], ['D-pad up', 'Autodrive']]],
+    ['Jumps', jumps('X')],
+    ['Camera', [['Right stick', 'Look around'], ['D-pad left/right', 'Zoom'], ['B', 'Change view'], ['R3', 'Press to recenter. Hold to look behind.']]],
+    ['On foot', [['Left stick', 'Walk'], ['RT', 'Sprint'], ...jump('A')]],
+    ['Flying', [['RT LT', 'Speed up and slow down'], ['Left stick', 'Steer'], ['LB', 'Climb'], ['RB', 'Descend'], ['Y', land], ['Left stick', 'Flick left or right twice to roll the plane'], ['LB', 'Double-tap to loop the plane']]],
     ['Menus', [['Menu', 'Pause'], ['View', 'City map'], ['LB RB', 'Switch tabs'], ['A', 'Select'], ['B', 'Back']]],
   ],
-  touch: [
-    ['Driving', [['Left thumb', 'Drag to drive and steer, let go to stop'], ['Pull down', 'Brake, then reverse'], ['Boost', 'Hold, siren in emergency vehicles'], ['Drift', 'Hold and steer, let go for a turbo'], ['Get out', 'Walk around, or get in another car']]],
-    ['Jumping a car', [['Drift', 'Tap when leaving a ramp for a trick'], ['Drift', 'Hold in the air and steer to spin']]],
-    ['Camera', [['Right thumb', 'Drag to look around'], ['Pinch', 'Zoom'], ['Camera button', 'Change view'], ['Map', 'Tap for the city map']]],
-    ['On foot', [['Left thumb', 'Drag to walk'], ['Sprint', 'Hold'], ['Jump', 'Tap, again to flip'], ['Jump', 'Hold in the air for the jetpack'], ['Jump', 'Tap high up for the parachute']]],
-    ['Flying', [['Left thumb', 'Fly and turn'], ['Climb', 'Hold'], ['Descend', 'Hold'], ['Get out', 'Land, again to jump out'], ['Left thumb', 'Flick twice sideways to roll (plane)'], ['Climb', 'Double-tap to loop (plane)']]],
+  touch: overhead => [
+    ['Driving', [
+      ...(overhead ? [['Overhead view', 'Drag anywhere to drive. Release to stop.'], ['Drift', 'Hold to brake']]
+        : [['Left thumb', 'Drag to steer and accelerate. Release to stop.'], ['Drag down', 'Brake, then reverse'], ['Drift', drift]]),
+      ['Boost', boost], ['Get out', 'Leave the vehicle'], ['Get in', 'Enter a nearby vehicle'],
+    ]],
+    ['Jumps', jumps('Drift', overhead)],
+    ['Camera and map', [...(overhead ? [] : [['Right thumb', 'Drag to look around']]), ['Pinch', 'Zoom'], ['Camera button', 'Change view'], ['Street map', 'Tap to open the city map']]],
+    ['On foot', [[overhead ? 'Anywhere' : 'Left thumb', 'Drag to walk'], ['Sprint', 'Hold to run'], ...jump('Jump')]],
+    ['Flying', [[overhead ? 'Anywhere' : 'Left thumb', 'Fly and turn'], ['Climb', 'Hold to climb'], ['Descend', 'Hold to descend'], ['Get out', 'Land. Tap again to jump out in flight.'], [overhead ? 'Anywhere' : 'Left thumb', 'Flick left or right twice to roll the plane'], ['Climb', 'Double-tap to loop the plane']]],
   ],
 };
 
@@ -35,18 +48,18 @@ const BUTTONS = {
   boost: { keys: 'Shift', pad: 'A', vr: 'the right grip', touch: 'Boost' },
   climb: { keys: 'Space', pad: 'LB', vr: 'the left grip', touch: 'Climb' },
   lookBehind: { keys: 'C', pad: 'R3' },
-  takeOff: { keys: 'Hold W', pad: 'RT', vr: 'Right trigger', touch: 'Push the stick up' },
-  roll: { keys: 'Double-tap A or D', pad: 'Flick the left stick twice', vr: 'Flick the left stick twice', touch: 'Flick the stick twice sideways' },
+  takeOff: { keys: 'Hold W', pad: 'Hold RT', vr: 'Hold the right trigger', touch: 'Push the stick up' },
+  roll: { keys: 'Double-tap A or D', pad: 'Flick the left stick twice to one side', vr: 'Flick the left stick twice to one side', touch: 'Flick left or right twice' },
 };
 export const buttonName = (button, device) => BUTTONS[button][device];
 
 // How to fly what flies, by its `kind` (the plane needs a run at it first)
 export function flightHelp(kind, device) {
-  const climb = { keys: 'Space / Shift: climb / descend', pad: `${kind === 'plane' ? 'Left stick' : 'LB / RB'}: climb / descend`,
-    vr: 'Right stick: climb / descend', touch: 'Hold Climb or Descend' }[device];
+  const climb = { keys: 'Space to climb, Shift to descend', pad: 'LB to climb, RB to descend',
+    vr: 'Use the right stick to climb or descend', touch: 'Hold Climb or Descend' }[device];
   return kind === 'plane' ? `${buttonName('takeOff', device)} to take off · ${climb}` : climb;
 }
-export const jetpackHelp = device => `Get out and hold ${buttonName('jump', device)} in the air to fly`;
+export const jetpackHelp = device => `On foot, hold ${buttonName('jump', device)} to fly`;
 // A headset's controls, under its HUD at the start of a drive (`free`: in free drive)
 export const headsetControls = (mode, free) => mode === 'walking' ? 'Left stick: walk · Right stick: look · Left grip: jump · Right grip: sprint · Y: get in · B: pause'
   : `${mode === 'flying' ? 'Triggers: forward, back · Left stick: turn · Right stick or grips: up, down' : 'Right trigger: gas · Left trigger: brake · Left stick: steer · Grips: drift, boost'}${free ? ' · Y: get out' : ''} · B: pause`;
@@ -54,10 +67,12 @@ export const headsetControls = (mode, free) => mode === 'walking' ? 'Left stick:
 const OTHER = { 'Left thumb': 'Right thumb', 'Right thumb': 'Left thumb' };
 
 // (letters and named buttons are keycaps, and a thumb or a stick is words)
-const cap = (key, device) => device === 'touch' ? `<b>${key}</b>` : /^(Mouse|Wheel|.*stick|D-pad.*)$/.test(key) ? `<b>${key}</b>` : key.split(' ').map(each => `<kbd>${each}</kbd>`).join('');
+const cap = (key, device) => device === 'touch' || /^(Mouse.*|.*stick|D-pad.*)$/.test(key) ? `<b>${key}</b>` : key.split(' ').map(each => `<kbd>${each}</kbd>`).join('');
 // `swapped`: the touch controls the other way about
-export function renderControls(list, device, swapped = false) {
-  if (list.dataset.device === device && list.dataset.swapped === String(swapped)) return;
-  list.dataset.device = device; list.dataset.swapped = String(swapped);
-  list.innerHTML = LISTS[device].map(([heading, rows]) => `<section><h4>${heading}</h4><dl>${rows.map(([keys, does]) => `<div><dt>${cap(swapped && OTHER[keys] || keys, device)}</dt><dd>${does}</dd></div>`).join('')}</dl></section>`).join('');
+export function renderControls(list, device, { swapped, tap, overhead }) {
+  const layout = `${device}-${swapped}-${tap}-${overhead}`;
+  if (list.dataset.layout === layout) return;
+  list.dataset.layout = layout; list.dataset.device = device;
+  const sections = device === 'touch' ? LISTS.touch(overhead) : LISTS[device];
+  list.innerHTML = sections.map(([heading, rows]) => `<section><h4>${heading}</h4><dl>${rows.map(([keys, does]) => `<div><dt>${cap(swapped && OTHER[keys] || keys, device)}</dt><dd>${typeof does === 'function' ? does(tap) : does}</dd></div>`).join('')}</dl></section>`).join('');
 }

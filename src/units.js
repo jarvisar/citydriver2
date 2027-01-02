@@ -31,6 +31,8 @@ export const onUnitsChange = listener => { listeners.push(listener); };
 const whole = value => Math.round(value).toLocaleString('en-US');
 export const speedNumber = metersPerSecond => Math.round(Math.abs(metersPerSecond) * 3600 / SYSTEMS[id].large);
 export const speedUnit = () => SYSTEMS[id].speed;
+// A bonus can be fractional when it brings the clock up to its limit.
+export const timeBonusText = seconds => seconds < .1 ? '<0.1s' : `+${Math.round(seconds * 10) / 10}s`;
 // A distance to go: "850 ft", "0.4 mi"
 export function distanceText(meters) {
   const { small, large, units, most, steps } = SYSTEMS[id], value = meters / small;

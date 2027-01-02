@@ -1,6 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
-import { TaxiRun, STOP_SECONDS, RATINGS, FARE_BANDS, METERS_PER_SECOND_EARNED, MOODS, arrivalRating, deliverySeconds, pickupSeconds,
+import { TaxiRun, MAX_SHIFT_SECONDS, STOP_SECONDS, RATINGS, FARE_BANDS, METERS_PER_SECOND_EARNED, MOODS, arrivalRating, deliverySeconds, pickupSeconds,
   streakSeconds, fareBand, legLimit, timeScale, TIME_FLOOR, TIPS } from '../src/taxi-run.js';
 import { TAXI_LICENSES, taxiLicense } from '../src/taxi-license.js';
 const cityLayout = (s, u) => ({ s, u });
@@ -10,6 +10,23 @@ function board(run, car, customer) {
   Object.assign(car, { s: customer.s, u: customer.u, speed: 0 });
   run.update(STOP_SECONDS, car); assert.equal(run.status, 'driving');
 }
+test('pickup and drop-off messages show only the time added at the shift limit', () => {
+  const run = new TaxiRun(), car = player();
+  run.start(car);
+  run.timeLeft = MAX_SHIFT_SECONDS - 1.25 + STOP_SECONDS;
+  board(run, car, run.customers.find(c => c.passengers === 1 && c.id !== run.blockedPickup?.id));
+  const pickup = run.drainEvents().find(event => event.kind === 'pickup');
+  assert.equal(run.timeLeft, MAX_SHIFT_SECONDS);
+  assert.equal(pickup.seconds, 1.25);
+  assert.match(pickup.text, /\+1\.3s$/);
+  Object.assign(car, { s: run.target.s, u: run.target.u });
+  run.update(STOP_SECONDS, car);
+  const paid = run.drainEvents().find(event => event.kind === 'paid');
+  assert.equal(run.timeLeft, MAX_SHIFT_SECONDS);
+  assert.ok(Math.abs(paid.seconds - STOP_SECONDS) < 1e-9);
+  assert.match(paid.text, /\+0\.5s$/);
+});
+
 function offers() {
   const run = new TaxiRun(), car = player(), found = new Map();
   for (const center of [0, -500, 500, -20000, 400000, 7000]) for (const offset of [-250, 0, 250]) {
@@ -61,14 +78,14 @@ test('a rider whose clock runs out jumps out, and ratings reset each shift', () 
   board(run, car, solo); run.drainEvents();
   run.fareLeft = .01; run.update(.02, car);
   assert.equal(run.status, 'pickup'); assert.equal(run.failed, 1); assert.equal(run.cash, 0);
-  assert.deepEqual(run.drainEvents().map(e => e.text), [`Too slow · Rider jumped out · $${solo.fare} lost`]);
+  assert.deepEqual(run.drainEvents().map(e => e.text), [`Too slow · 1 rider got out · $${solo.fare} lost`]);
   const group = run.customers.find(c => c.passengers > 2 && c.id !== run.blockedPickup?.id);
   assert.ok(group, 'a party of three or four waits nearby');
   board(run, car, group);
   Object.assign(car, { s: run.target.s, u: run.target.u }); run.update(STOP_SECONDS, car); run.drainEvents();
   const owed = run.remainingFare + run.tips;
   run.fareLeft = .01; run.update(.02, car);
-  assert.deepEqual(run.drainEvents().map(e => e.text), [`Too slow · ${group.passengers - 1} riders jumped out · $${owed} lost`]);
+  assert.deepEqual(run.drainEvents().map(e => e.text), [`Too slow · ${group.passengers - 1} riders got out · $${owed} lost`]);
   assert.equal(run.cash, 0, 'the rider already dropped off paid into the lost group fare');
   assert.equal(Object.values(run.ratings).reduce((a, b) => a + b, 0), 1);
   run.start(car); assert.deepEqual(run.ratings, { speedy: 0, normal: 0, slow: 0 });
@@ -117,7 +134,7 @@ test('Speedy arrivals in a row add time; a slower arrival or a lost rider ends t
   });
   assert.deepEqual(streaks, [0, 1, 2, 3, 4, 0, 0]);
   const streak = deliver(.9);
-  assert.equal(streak.streak, 1); assert.match(streak.text, /^Speedy! · Streak 2 · ((Smooth ride|Double pay) \+\$\d+ · )?\+\$\d+ · \+\d+s$/);
+  assert.equal(streak.streak, 1); assert.match(streak.text, /^Speedy! · Streak 2 · ((Smooth ride|Double fare) \+\$\d+ · )?\+\$\d+ · \+\d+s$/);
   board(run, car, run.customers.find(c => c.id !== run.blockedPickup?.id));
   run.fareLeft = .01; run.update(.02, car); assert.equal(run.streak, 0, 'a rider who jumps out ends the streak');
 });
@@ -132,7 +149,7 @@ test('a rider aboard when time runs out still gets there, and the shift ends wit
   run.goals = [{ id: 'fares', stat: 'delivered', tier: 0, target: 1, bonus: 150, text: 'Deliver 1 fare', progress: 0, done: false }];
   run.timeLeft = .01; run.update(.02, car);
   assert.equal(run.status, 'driving'); assert.equal(run.overtime, true); assert.equal(run.timeLeft, 0);
-  assert.deepEqual(run.drainEvents().map(e => e.text), ['Time up · last ride']);
+  assert.deepEqual(run.drainEvents().map(e => e.text), ["Time's up. Finish this ride."]);
   // Each stop pays as usual but adds no time; the last ends the shift
   let paid = 0;
   while (run.status === 'driving') {
@@ -177,7 +194,7 @@ test('a lone rider may want something of the ride, and it changes the pay', () =
   };
   const plain = pay(null), hurry = pay('hurry');
   // Speedy, a rider in a hurry pays the fare twice, and says so. Any slower, they pay what anyone would
-  assert.equal(hurry.event.rating, 'speedy'); assert.equal(hurry.event.paid, 2 * hurry.fare); assert.equal(hurry.event.brief, `Double pay +$${hurry.fare}`);
+  assert.equal(hurry.event.rating, 'speedy'); assert.equal(hurry.event.paid, 2 * hurry.fare); assert.equal(hurry.event.brief, `Double fare +$${hurry.fare}`);
   const late = mood => pay(mood, run => { run.legElapsed = run.currentStop.limit * .7; }, .7);
   assert.equal(late('hurry').event.paid, late(null).event.paid);
   // A thrill seeker doubles stunt tips

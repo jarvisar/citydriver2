@@ -41,9 +41,9 @@ test('every shift draws three distinct goals, seeded by the shift number and ste
 
 test('goals track the shift, bank their bonus with the fleet once, and leave the score alone', () => {
   const disk = storage(), run = new TaxiRun(disk), car = player(); run.start(car);
-  run.goals = [{ id: 'fares', stat: 'delivered', tier: 0, target: 2, bonus: 150, text: 'Deliver 2 fares', progress: 0, done: false },
-    { id: 'combo', stat: 'combo', tier: 0, target: 3, bonus: 100, text: 'Chain a ×3 stunt combo', progress: 0, done: false },
-    { id: 'tips', stat: 'tips', tier: 2, target: 100000, bonus: 500, text: 'Bank $100000 in tips', progress: 0, done: false }];
+  run.goals = [{ id: 'fares', stat: 'delivered', tier: 0, target: 2, bonus: 150, text: 'Complete 2 fares', progress: 0, done: false },
+    { id: 'combo', stat: 'combo', tier: 0, target: 3, bonus: 100, text: 'Reach ×3 on a stunt combo', progress: 0, done: false },
+    { id: 'tips', stat: 'tips', tier: 2, target: 100000, bonus: 500, text: 'Earn $100000 in tips', progress: 0, done: false }];
   deliver(run, car, solo(run)); run.drainEvents();
   assert.equal(run.goals[0].progress, 1); assert.equal(run.goals[0].done, false);
   assert.equal(run.fleet.balance, run.cash, 'nothing extra banks before a goal completes');
@@ -51,7 +51,7 @@ test('goals track the shift, bank their bonus with the fleet once, and leave the
   const events = run.drainEvents();
   assert.equal(events[0].kind, 'paid', 'the fare still announces first');
   const goal = events.find(e => e.kind === 'goal');
-  assert.equal(goal.text, 'Goal · Deliver 2 fares · +$150'); assert.equal(goal.bonus, 150);
+  assert.equal(goal.text, 'Goal · Complete 2 fares · +$150'); assert.equal(goal.bonus, 150);
   assert.equal(run.goals[0].done, true); assert.equal(run.goalCash, 150);
   assert.equal(run.fleet.balance, run.cash + 150, 'the bonus goes to the fleet bank');
   assert.equal(run.delivered, 2);

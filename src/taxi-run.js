@@ -3,6 +3,7 @@ import { nearestLanePose, waterAt } from './world/city-route.js';
 import { navGraph, routeDistance } from './world/nav-graph.js';
 import { nearbyPlaces, cityPlaces, dropOffStretch } from './city-exploration.js';
 import { randomAt } from './world/route.js';
+import { timeBonusText } from './units.js';
 import { TaxiFleet } from './taxi-fleet.js';
 import { TaxiCareer } from './taxi-career.js';
 import { shiftGoals, goalProgress } from './taxi-goals.js';
@@ -153,9 +154,9 @@ export function partySize(seed) {
 // left), thrill seekers (double stunt tips) or nervous (half the fare again
 // for no crashes).
 export const MOODS = {
-  hurry: { label: 'In a hurry', rule: 'Double pay if Speedy', clock: .7, speedy: 1 },
-  thrill: { label: 'Thrill seeker', rule: 'Stunts tip double', tips: 2 },
-  nervous: { label: 'Nervous', rule: '+50% for no crashes', smooth: .5 },
+  hurry: { label: 'In a hurry', rule: 'Double fare for Speedy', clock: .7, speedy: 1 },
+  thrill: { label: 'Thrill seeker', rule: 'Double stunt tips', tips: 2 },
+  nervous: { label: 'Nervous', rule: '+50% for a smooth ride', smooth: .5 },
 };
 // Whether a special rider was satisfied: Speedy, a stunt tip, or no crash
 export const pleased = (mood, { rating, tips, shaken }) => mood === 'hurry' ? rating === 'speedy' : mood === 'thrill' ? tips > 0 : mood === 'nervous' ? !shaken : false;
@@ -552,7 +553,7 @@ export class TaxiRun {
       this.combo = 1; this.comboTime = 0;
       return;
     }
-    if (event.landing === 'hard' && this.fare.mood === 'nervous' && !this.shaken) { this.shaken = true; this.events.push({ kind: 'shaken', tone: 'slow', text: 'Hard landing · no smooth-ride bonus' }); }
+    if (event.landing === 'hard' && this.fare.mood === 'nervous' && !this.shaken) { this.shaken = true; this.events.push({ kind: 'shaken', tone: 'slow', text: 'Hard landing · 50% bonus lost' }); }
     if (this.crashCooldown > 0 || !this.onTheWay(player)) return;
     const turns = Math.abs(event.turns ?? 0);
     this.jumps++;
@@ -597,8 +598,8 @@ export class TaxiRun {
   // shift begins with it (from standby), which the event says.
   board(passenger, first = false) {
     this.fare = passenger; this.fareLeft = passenger.stops[0].limit; this.legElapsed = 0; this.tipMark = Infinity; this.held = 0; this.status = 'driving'; this.boarding = null; this.shaken = false;
-    const seconds = Math.round(pickupSeconds(passenger.passengers) * timeScale(this.elapsed));
-    this.timeLeft = Math.min(MAX_SHIFT_SECONDS, this.timeLeft + seconds);
+    const seconds = Math.min(MAX_SHIFT_SECONDS - this.timeLeft, Math.round(pickupSeconds(passenger.passengers) * timeScale(this.elapsed)));
+    this.timeLeft += seconds;
     this.stopIndex = 0; this.onboard = passenger.passengers;
     this.customers = this.customers.filter(customer => customer !== passenger);
     this.servedCustomers.set(passenger.id, this.elapsed + 60);
@@ -611,7 +612,7 @@ export class TaxiRun {
     const stunt = this.crazyStop ? this.reward('Crazy stop', TIPS.crazyStop, false) : 0; this.ring = null;
     const who = passenger.passengers > 1 ? `${passenger.passengers} riders aboard` : `${passenger.name} aboard`;
     // (`brief` is what the card and the labels over the cab leave unsaid: see TaxiView.pop)
-    this.events.push({ kind: 'pickup', seconds, stunt, first, text: `${stunt ? `Crazy stop +$${stunt} · ` : ''}${who} · +${seconds}s`, brief: '' });
+    this.events.push({ kind: 'pickup', seconds, stunt, first, text: `${stunt ? `Crazy stop +$${stunt} · ` : ''}${who}${seconds ? ` · ${timeBonusText(seconds)}` : ''}`, brief: '' });
   }
   // Standby's step: the pickup half of a shift with no clock. Stopping in a
   // ring begins the shift, keeping the fares that were waiting.
@@ -642,7 +643,7 @@ export class TaxiRun {
       // With riders aboard when time runs out, the shift ends after their ride
       if (this.status !== 'driving') { this.finish(); return; }
       this.overtime = true; this.revision++;
-      this.events.push({ kind: 'overtime', tone: 'slow', text: 'Time up · last ride' });
+      this.events.push({ kind: 'overtime', tone: 'slow', text: "Time's up. Finish this ride." });
     }
     this.comboTime -= dt; if (this.comboTime <= 0) this.combo = 1;
     this.crashCooldown = Math.max(0, this.crashCooldown - dt);
@@ -657,7 +658,7 @@ export class TaxiRun {
       // in Crazy Taxi. A pileup can report crashes every tick, so stunts stay
       // suspended until the cab is clear.
       if (this.crashCooldown === 0 && this.combo > 1) this.events.push({ kind: 'crash', text: `Crash · ×${this.combo} combo lost` });
-      if (this.fare.mood === 'nervous' && !this.shaken) { this.shaken = true; this.events.push({ kind: 'shaken', tone: 'slow', text: 'Crash · no smooth-ride bonus' }); }
+      if (this.fare.mood === 'nervous' && !this.shaken) { this.shaken = true; this.events.push({ kind: 'shaken', tone: 'slow', text: 'Crash · 50% bonus lost' }); }
       this.combo = 1; this.comboTime = 0; this.crashCooldown = .8;
     }
     this.lookAhead();
@@ -686,8 +687,8 @@ export class TaxiRun {
       this.failed++; this.status = 'pickup'; this.fare = null; this.hold = 0; this.onboard = 0; this.stopIndex = 0; this.tips = 0; this.held = 0; this.combo = 1;
       this.streak = 0; this.ring = null; this.revision++; this.makeCustomers(player);
       this.blockedPickup = this.customerAt(player);
-      const who = riders === 1 ? 'Rider' : `${riders} riders`;
-      this.events.push({ kind: 'missed', tone: 'slow', text: `Too slow · ${who} jumped out · $${lost} lost`, lost });
+      const who = riders === 1 ? '1 rider' : `${riders} riders`;
+      this.events.push({ kind: 'missed', tone: 'slow', text: `Too slow · ${who} got out · $${lost} lost`, lost });
       if (this.overtime) this.finish();
       return;
     }
@@ -718,10 +719,11 @@ export class TaxiRun {
       // The whole route's time is paid when the fare ends, with the Speedy
       // streak on top; riders stepping out earlier add a small rating bonus.
       const streak = last ? streakSeconds(this.streak) : 0;
-      const seconds = this.overtime ? 0 : Math.round((last ? deliverySeconds(this.fare.length, rating) + streak : rating.riderSeconds) * timeScale(this.elapsed));
+      const bonusTime = Math.round((last ? deliverySeconds(this.fare.length, rating) + streak : rating.riderSeconds) * timeScale(this.elapsed));
+      const seconds = this.overtime ? 0 : Math.min(MAX_SHIFT_SECONDS - this.timeLeft, bonusTime);
       this.ratings[rating.id]++;
       this.deliveredPassengers += stop.passengers; this.onboard -= stop.passengers;
-      this.timeLeft = Math.min(MAX_SHIFT_SECONDS, this.timeLeft + seconds);
+      this.timeLeft += seconds;
       if (paid) { this.cash += paid; this.bank(paid); }
       const group = this.fare.passengers > 1;
       if (last) {
@@ -733,8 +735,8 @@ export class TaxiRun {
       }
       const lead = !group ? '' : last ? 'Group complete · ' : `Stop ${this.stopIndex + 1} of ${this.fare.passengers} · `;
       const verdict = rating.id === 'speedy' ? `${rating.label}!` : rating.label;
-      const text = [`${lead}${verdict}`, streak && `Streak ${this.streak}`, stunt && `Crazy stop +$${stunt}`, smooth && `Smooth ride +$${smooth}`, double && `Double pay +$${double}`, paid && `+$${paid}`, seconds && `+${seconds}s`];
-      const brief = smooth ? `Smooth ride +$${smooth}` : double ? `Double pay +$${double}` : '';
+      const text = [`${lead}${verdict}`, streak && `Streak ${this.streak}`, stunt && `Crazy stop +$${stunt}`, smooth && `Smooth ride +$${smooth}`, double && `Double fare +$${double}`, paid && `+$${paid}`, seconds && timeBonusText(seconds)];
+      const brief = smooth ? `Smooth ride +$${smooth}` : double ? `Double fare +$${double}` : '';
       this.events.push({ kind: last ? 'paid' : 'dropoff', text: text.filter(Boolean).join(' · '), brief, paid, bonus, seconds, streak, streakOf: streak ? this.streak : 0, stunt,
         rating: rating.id, passengers: stop.passengers, destination: stop.destination });
       if (group) this.boost = Math.min(1, this.boost + .25);

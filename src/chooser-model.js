@@ -6,7 +6,7 @@ export const fleetMoney = amount => `$${amount.toLocaleString('en-US')}`;
 const isCab = id => Boolean(carEntry(id).taxi);
 const GROUP_NAMES = Object.fromEntries(GARAGE_GROUPS);
 // Said wherever the player is short of money, so every mode reads as a way to the next car
-export const EARN_TEXT = 'Taxi shifts, demolition runs, stunt chains, and new places add to the balance.';
+export const EARN_TEXT = 'Earn money from fares, demolition runs, stunt chains, and discoveries.';
 
 // What the player is saving for: the car (or gear) they chose to save for,
 // else the cheapest one they can't buy yet, else the dearest of those they
@@ -17,7 +17,7 @@ export function savingFor(fleet) {
   const id = unowned.includes(fleet.goal) ? fleet.goal : unowned.find(id => carPrice(id) > fleet.balance) ?? unowned.at(-1);
   const price = carPrice(id), short = Math.max(0, price - fleet.balance), label = shopName(id);
   return { id, label, price, short, chosen: id === fleet.goal, fraction: Math.min(1, fleet.balance / price),
-    text: short ? `${label} in ${fleetMoney(short)}` : `${label} · ready to buy` };
+    text: `${label} · ${short ? `${fleetMoney(short)} to go` : 'Ready to buy'}` };
 }
 
 // What a car out of the garage wears, wherever it is driven: a cab the livery,
@@ -80,12 +80,12 @@ function liveryModel(fleet, career, { chooseLivery }) {
   return {
     liveries: LIVERIES.map(livery => {
       const unlocked = career.unlocked(livery.id), required = DRIVER_RANKS[rankIndex(livery.rank)].name;
-      return { id: livery.id, label: livery.name, accessibilityLabel: unlocked ? `${livery.name} livery` : `${livery.name} livery: unlocks at ${required} rank`,
+      return { id: livery.id, label: livery.name, accessibilityLabel: unlocked ? `${livery.name} livery` : `Reach ${required} to unlock the ${livery.name} livery`,
         current: fleet.livery === livery.id, disabled: !unlocked, swatch: livery.color ?? CARS.taxi.paint,
         value: unlocked ? '' : required, group: 'Cab livery', activate: () => chooseLivery(livery.id) };
     }),
-    liveryName: [liveryById(fleet.livery).name, next ? `Next: ${next.name} at ${DRIVER_RANKS[rankIndex(next.rank)].name} rank` : 'All liveries unlocked'].join(' · '),
-    career: [rank.name, `${fleetMoney(career.earnings)} career`, `${career.fares} fare${career.fares === 1 ? '' : 's'}`,
+    liveryName: [liveryById(fleet.livery).name, next ? `Reach ${DRIVER_RANKS[rankIndex(next.rank)].name} to unlock ${next.name}` : 'All liveries unlocked'].join(' · '),
+    career: [rank.name, `${fleetMoney(career.earnings)} earned`, `${career.fares} fare${career.fares === 1 ? '' : 's'}`,
       rank.next ? `${fleetMoney(rank.next.earnings - career.earnings)} to ${rank.next.name}` : 'Top rank'].join(' · '),
   };
 }
@@ -95,16 +95,18 @@ function liveryModel(fleet, career, { chooseLivery }) {
 function offerModel(id, fleet, { buyCar, testDrive, saveFor, closeOffer }, car, shift = false) {
   const price = carPrice(id), short = Math.max(0, price - fleet.balance), cost = fleet.testDriveCost(id), goal = fleet.goal === id;
   const minutes = TEST_DRIVE_SECONDS / 60, testShort = shift ? 0 : Math.max(0, cost - fleet.balance);
-  const test = shift ? 'Free drive only' : cost === 0 ? 'Free' : fleetMoney(cost), trying = car.gear ? 'Try it' : 'Test drive';
+  const test = shift ? 'Unavailable' : cost === 0 ? 'Free' : fleetMoney(cost), trying = car.gear ? 'Start trial' : 'Test drive';
+  const trial = car.gear ? 'trial' : 'test drive';
+  const terms = cost === 0 ? `The first ${minutes}-minute ${trial}${car.gear ? '' : ' in each vehicle'} is free.`
+    : `Each additional ${minutes}-minute ${trial} costs ${fleetMoney(cost)}.`;
+  const remaining = short ? '' : `${fleetMoney(fleet.balance - price)} left after purchase`;
   return { ...car, price: fleetMoney(price), short, fraction: Math.min(1, fleet.balance / price),
-    progress: short ? `${fleetMoney(fleet.balance)} of ${fleetMoney(price)} · ${fleetMoney(short)} to go` : `Leaves a balance of ${fleetMoney(fleet.balance - price)}`,
+    progress: short ? `${fleetMoney(fleet.balance)} of ${fleetMoney(price)} · ${fleetMoney(short)} to go` : remaining,
     // (the headset's line under the name: the rows say what is still to go)
-    summary: `${fleetMoney(price)} · ${short ? `balance ${fleetMoney(fleet.balance)}` : `leaves ${fleetMoney(fleet.balance - price)}`}`,
+    summary: `${fleetMoney(price)} · ${short ? `Balance ${fleetMoney(fleet.balance)}` : remaining}`,
     canBuy: !short, buy: `Buy · ${fleetMoney(price)}`, test, trying, canTest: !shift && !testShort, goal, canSave: Boolean(short || goal),
-    note: shift ? 'A cab bought now is used from the next shift. Test drives are only in Free drive.' : car.gear ? cost === 0 ? `The first try is free. It lasts ${minutes} minutes, counted only on foot.`
-      : `Free try used. Another costs ${fleetMoney(cost)} for ${minutes} minutes on foot.`
-      : cost === 0 ? `The first test drive of each car is free and lasts ${minutes} minutes. Stunts pay as usual.`
-        : `Free test drive used. Another costs ${fleetMoney(cost)} for ${minutes} minutes.`,
+    note: shift ? 'Buy this cab for the next shift. Test drives are unavailable during a shift.'
+      : `${terms} ${car.gear ? 'The timer runs only on foot.' : 'Stunts still earn money.'}`,
     earn: short ? EARN_TEXT : '',
     items: [
       { id: 'offer-buy', label: 'Buy', value: short ? `${fleetMoney(short)} to go` : fleetMoney(price), disabled: Boolean(short), primary: !short, activate: () => buyCar(id) },

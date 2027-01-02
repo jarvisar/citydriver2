@@ -76,7 +76,7 @@ A test drive is two minutes in the car, free the first time for each car. After 
 
 Save for this pins a car. Garage in the pause menu, the garage header and both results screens show how far off it is, and free drive says so once when you can afford it. A dot on the pause button and on Garage in the main menu marks anything new you can afford until you open the garage. Without a pinned car they show the cheapest one you can't buy yet.
 
-The jetpack is sold under the cars, in its own Gear section. Without it, holding jump in the air does nothing more than a jump. The parachute is still free, since it's what you have when you bail out of an aircraft. Its free try is two minutes too, but the clock only runs while you're on foot. When it runs out mid-flight you drop, and a tap of jump still opens the parachute.
+The jetpack is under Gear in the Garage. Select Start trial to try it for two minutes. The first trial is free. The timer runs only on foot. If the trial ends in midair, the jetpack shuts off. Tap Jump to open the parachute when high enough above the ground. The parachute is free.
 
 Paint costs $100 a color, the rainbow included. Going back to each car's own color is free, and so is picking the color you already have. Paint is saved with the fleet now, since it costs money. The custom color picker only charges when you let go of it, and closing the garage on a color you were still picking puts the old one back.
 

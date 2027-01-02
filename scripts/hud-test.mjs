@@ -136,6 +136,18 @@ try {
     await page.evaluate(() => window.__citydriver.beginFree());
     await page.waitForTimeout(400);
     await inspect(page, `${name}-free`); if (touch) await inspectTouch(page, `${name}-free`);
+    if (name === 'small-phone') {
+      await page.evaluate(() => window.__citydriver.action('map'));
+      const dialog = page.locator('#world-map-dialog');
+      await dialog.waitFor({ state: 'visible' });
+      for (const size of [{ width: height, height: width }, { width, height }]) {
+        await page.setViewportSize(size);
+        await page.waitForFunction(() => {
+          const dialog = document.querySelector('#world-map-dialog');
+          return dialog.scrollHeight <= dialog.clientHeight + 1 && dialog.scrollWidth <= dialog.clientWidth + 1;
+        }, null, { timeout: 5000 });
+      }
+    }
     await page.close();
     console.log(`${name}: passed`);
   }

@@ -123,7 +123,7 @@ export class OnFoot {
       if (this.leaving) return '';
       this.leaving = true;
       // (nothing flying sets down on the water)
-      return pilot?.water && !pilot.landed ? 'Find somewhere to land' : '';
+      return pilot?.water && !pilot.landed ? "Can't land on water" : '';
     }
     if (!v.walker.standing || this.boarding) return '';
     const target = this.target();

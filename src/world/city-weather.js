@@ -299,7 +299,7 @@ export class CityWeather {
   get outlook() {
     if (this.mode !== 'auto') return '';
     const [next, after] = this.forecast.ahead(this.time), quarter = hour => clockText(Math.round(hour * 4) / 4 % 24);
-    return `${WEATHERS[next.kind].label}${this.pace ? ` about ${quarter(hourAt(this.daySeconds(next.time)))}` : ' next'}, then ${WEATHERS[after.kind].label.toLowerCase()}`;
+    return `${WEATHERS[next.kind].label}${this.pace ? ` around ${quarter(hourAt(this.daySeconds(next.time)))}` : ' next'}, then ${WEATHERS[after.kind].label.toLowerCase()}`;
   }
   get wetting() { return Math.max(clamp(this.sky.rain * 1.7), this.sky.mist * .22, this.sky.snow * .3, this.snowCover > this.sky.snow ? this.snowCover * .7 : 0); }
   update(time, vehicle, origin = 0) {

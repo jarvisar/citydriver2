@@ -9,6 +9,7 @@ import { renderRunHud } from './run-hud-dom.js';
 import { goalProgress } from './taxi-goals.js';
 import { DestinationArrow, markerCone } from './destination-arrow.js';
 import { lookYaw, glance } from './world/pedestrian-reactions.js';
+import { timeBonusText } from './units.js';
 import { FloatingLabels } from './floating-labels.js';
 import { RouteGuide } from './route-guide.js';
 import { $, hide, clock, OnceHints } from './hud-dom.js';
@@ -59,9 +60,9 @@ const SPARE_RIDERS = 48;
 const PLACED_A_FRAME = 2, PLACED_NEAR = 80;
 // Hints for new drivers, each shown once in the instruction line and saved
 export const HINTS = {
-  rings: 'Stop in any ring · green pays most',
+  rings: 'Stop in any ring. Green pays more.',
   drive: 'Follow the green arrow', guide: 'Follow the blue arrows',
-  group: 'Each rider has their own stop',
+  group: 'Each rider has a separate stop',
   tips: 'Drifts and jumps earn tips',
 };
 const HINT_SECONDS = 7, HINTS_KEY = 'citydriver-taxi-hints';
@@ -154,7 +155,7 @@ export class TaxiView {
     // (a run of Speedy arrivals is counted on its label)
     if (event.paid) this.labels.pop({ amount: `+$${event.paid.toLocaleString('en-US')}`, caption: `${RATINGS.find(rating => rating.id === event.rating)?.label.toUpperCase() ?? ''}${event.streakOf ? ` STREAK ${event.streakOf}` : ''}`, colour: RATING_COLOURS[event.rating] ?? '#fff8e7' });
     else if (event.kind === 'dropoff') this.labels.pop({ amount: RATINGS.find(rating => rating.id === event.rating)?.label ?? '', colour: RATING_COLOURS[event.rating] ?? '#fff8e7' });
-    if (event.seconds > 0) this.labels.pop({ amount: `+${event.seconds}s`, colour: '#8ff0b0' });
+    if (event.seconds > 0) this.labels.pop({ amount: timeBonusText(event.seconds), colour: '#8ff0b0' });
     return event.kind === 'tip' || event.stunt > 0 || Boolean(event.paid) || event.kind === 'dropoff' || event.seconds > 0;
   }
   // Every waiting fare gets a badge: a dollar sign in the ring's color, as in
@@ -337,8 +338,10 @@ export class TaxiView {
   results(run, found = []) {
     const model = taxiResultModel(run, found), { license } = model;
     const summary = run.summary, career = run.career, beaten = id => Boolean(summary?.beaten.includes(id));
+    const duration = clock(Math.round(run.elapsed));
     $('taxi-result-title').firstChild.textContent = model.heading;
-    $('taxi-result-shift').textContent = `Shift ${clock(Math.round(run.elapsed))}`; $('taxi-result-shift').dataset.new = String(beaten('shift'));
+    $('taxi-result-title').setAttribute('aria-label', `${model.heading}. Shift length ${duration}`);
+    $('taxi-result-shift').textContent = duration; $('taxi-result-shift').dataset.new = String(beaten('shift'));
     $('taxi-result-cash').textContent = model.cash;
     $('taxi-result-license').dataset.license = license.id;
     $('taxi-license-badge').textContent = license.badge;
@@ -360,11 +363,11 @@ export class TaxiView {
     if (rank) {
       const span = rank.next ? rank.next.earnings - rank.earnings : 1, into = rank.next ? career.earnings - rank.earnings : 1;
       career$.dataset.promoted = String(Boolean(summary?.promoted));
-      $('taxi-career-rank').textContent = summary?.promoted ? `Promoted · ${rank.name}` : rank.name;
+      $('taxi-career-rank').textContent = summary?.promoted ? `New rank · ${rank.name}` : rank.name;
       $('taxi-career-next').textContent = rank.next ? `${money(rank.next.earnings - career.earnings)} to ${rank.next.name}` : 'Top rank';
       const bar = $('taxi-career-progress'); bar.max = span; bar.value = Math.min(span, into);
       bar.setAttribute('aria-label', `${rank.name} rank, ${money(career.earnings)} career earnings`);
-      $('taxi-career-livery').textContent = summary?.liveries.length ? `Livery unlocked · ${summary.liveries.map(livery => livery.name).join(', ')}` : '';
+      $('taxi-career-livery').textContent = summary?.liveries.length ? `${summary.liveries.length === 1 ? 'Livery' : 'Liveries'} unlocked · ${summary.liveries.map(livery => livery.name).join(', ')}` : '';
     }
     $('taxi-result-best').textContent = [model.best, model.found].filter(Boolean).join(' · ');
     $('taxi-results').hidden = false;

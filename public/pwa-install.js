@@ -21,7 +21,7 @@
   function showHelp() {
     help.textContent = ios
       ? 'In Safari, tap Share, then Add to Home Screen.'
-      : 'Open your browser menu and choose Install app or Add to Home screen.';
+      : 'In the browser menu, select Install app or Add to Home screen.';
     help.hidden = false;
     button.setAttribute('aria-expanded', 'true');
   }

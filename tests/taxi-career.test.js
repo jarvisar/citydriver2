@@ -78,10 +78,10 @@ test('a rank tipped over by a place found in the shift is still the shift\'s pro
   run.start(car); run.cash = 1000; run.bank(1000); assert.deepEqual(run.drainEvents(), [], 'not there yet');
   // (as main.js pays for a place)
   run.career.earn(600); run.finish();
-  assert.equal(run.summary.promoted, true); assert.equal(run.summary.before.id, 'rookie'); assert.equal(run.summary.text, 'Promoted · Cabbie · Checker Cream livery');
+  assert.equal(run.summary.promoted, true); assert.equal(run.summary.before.id, 'rookie'); assert.equal(run.summary.text, 'Promoted to Cabbie · Checker Cream livery unlocked');
   // and one a fare brings is said as it is paid, for a shift that is left before its results
   run.start(car); run.career.earnings = DRIVER_RANKS[2].earnings - 10; run.bank(50);
-  assert.deepEqual(run.drainEvents().map(event => [event.kind, event.text]), [['promotion', 'Promoted · Regular · Signal Red livery']]);
+  assert.deepEqual(run.drainEvents().map(event => [event.kind, event.text]), [['promotion', 'Promoted to Regular · Signal Red livery unlocked']]);
 });
 
 test('two tabs on one career keep both tabs\' earnings', () => {

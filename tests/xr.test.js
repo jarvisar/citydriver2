@@ -63,7 +63,7 @@ test('every headset menu fits its canvas, with its header actions clear of the t
   };
   const fleet = new TaxiFleet(), career = new TaxiCareer(); fleet.enterKonami();
   const garage = (shift, offer = null) => garageModel({ carId: 'coast', paint: null, ownPaint: () => '#123456', fleet, career, shift, offer }, nothing);
-  const result = { heading: 'Time up', cash: '$12,345', name: 'Class A license', best: 'Best $16,000 · Legend', next: 'New high score!', paid: '+$1,268 to the balance', found: '12 new places · +$900', promotion: 'Promoted · Regular · Signal Red livery' };
+  const result = { heading: "Time's up", cash: '$12,345', name: 'Class A license', best: 'Best $16,000 · Legend', next: 'New high score!', paid: '$1,268 added to balance', found: '12 new places · +$900', promotion: 'Promoted to Regular · Signal Red livery unlocked' };
   for (const [name, model] of Object.entries({
     title: build({ started: false, paused: false }), free: build({}), 'taxi standby': build({ standby: 'taxi' }), 'demolition standby': build({ standby: 'demolition' }), shift: build({ mode: 'taxi' }), demolition: build({ mode: 'demolition' }),
     'shift over': build({ mode: 'taxi', over: true }, { result }), 'run over': build({ mode: 'demolition', over: true }, { result }), garage: build({ chooser: 'garage' }, { garage: garage(false) }), 'shift garage': build({ chooser: 'garage', mode: 'taxi' }, { garage: garage(true) }),
@@ -117,7 +117,7 @@ test('pointing: a resting pointer leaves the selection alone, moving onto a row 
   assert.equal(model.items[1].pressed, 1, 'a pull of the trigger presses the row pointed at');
   // A new menu under a trigger already held (the gas pedal) waits for a release.
   status.update(null);
-  const results = { id: 'taxi-results', title: 'Time up', items: [item('Play again', { primary: true }), item('Free drive')] };
+  const results = { id: 'taxi-results', title: "Time's up", items: [item('Play again', { primary: true }), item('Free drive')] };
   source.gamepad.buttons[0].value = 1; status.update(results); point('Free drive');
   assert.equal(results.items[1].pressed, undefined);
   source.gamepad.buttons[0].value = 0; point('Free drive'); source.gamepad.buttons[0].value = 1; point('Free drive');
@@ -168,7 +168,7 @@ test('a headset message too long for its line is folded onto two, and stays up a
   const drawn = [], ctx = new VRStatus(new THREE.PerspectiveCamera(), new THREE.Group()); ctx.build();
   Object.defineProperty(ctx.hudPanel.ctx, 'fillText', { value: text => drawn.push(text), configurable: true });
   const model = { free: true, heading: 'N', stage: 'Taxi shift', title: 'Find a passenger', detail: 'Stop in a ring to start', distance: '', cash: '$0', place: 'Downtown' };
-  for (const text of ['Hold the left grip to fly the jetpack · Tap it high up for the parachute', 'Drift for longer: orange, then pink sparks, bigger turbos']) {
+  for (const text of ['Hold the left grip to fly. Tap it at altitude to open the parachute.', 'Drift longer for orange or pink sparks and a stronger turbo.']) {
     for (const taxi of [model, { heading: 'N', place: 'Downtown', cash: '$0' }]) {
       drawn.length = 0; ctx.toast(text, '', 5000); ctx.hudSignature = ''; ctx.hud(taxi);
       const lines = drawn.filter(line => text.includes(line) && line.length > 3); assert.equal(lines.length, 2, drawn.join(' | '));

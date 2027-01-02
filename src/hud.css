@@ -371,6 +371,9 @@ body[data-controller=true] .city-guide[data-expanded=true] { width: 256px; }
   #app #stick-help { position: fixed; left: var(--ui-left); right: auto; top: auto; bottom: calc(var(--ui-bottom) + var(--stick-size) + 18px); transform: none; }
 }
 @media (any-pointer: coarse) and (max-height: 560px) { :root { --stick-size: 124px; } }
+@media (any-pointer: coarse) and (max-height: 340px) {
+  #app #stick-help { bottom: calc(var(--ui-bottom) + var(--stick-size) + 12px); padding-block: 5px; }
+}
 /* (waiting, clear of Drift on the narrowest) */
 @media (any-pointer: coarse) and (max-width: 350px) { body:not([data-driving-help-expired=true]) #app .touch-controls:has(#stick-help:not([hidden])) #touch-stick:not(.active) { scale: .76; transform-origin: 0 100%; } body:not([data-driving-help-expired=true]) #app[data-swapped=true] .touch-controls:has(#stick-help:not([hidden])) #touch-stick:not(.active) { transform-origin: 100% 100%; } }
 /* Swapped (see touch-layout.js), the right thumb steers and the buttons mirror */

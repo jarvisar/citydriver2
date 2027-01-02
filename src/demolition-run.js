@@ -9,7 +9,7 @@
 
 import { randomAt } from './world/route.js';
 import { Save } from './save.js';
-import { lengthText } from './units.js';
+import { lengthText, timeBonusText } from './units.js';
 
 // The truck, in site-work orange (see CARS.demolition)
 export const DEMOLITION_CAR = 'demolition';
@@ -58,7 +58,7 @@ export const PRICES = {
 export const PIECE_NAMES = {
   bin: 'Litter bin', chair: 'Cafe chair', table: 'Cafe table', sign: 'Street sign', bench: 'Bench', lantern: 'Park lantern',
   stall: 'Market stall', lamp: 'Lamp post', tree: 'Tree', signal: 'Traffic light', shelter: 'Bus shelter', mast: 'Signal gantry',
-  'news-boxes': 'News stand', 'bike-rack': 'Bike rack', 'post-box': 'Post box', cabinet: 'Utility box', hydrant: 'Fire hydrant',
+  'news-boxes': 'Newsstand', 'bike-rack': 'Bike rack', 'post-box': 'Post box', cabinet: 'Utility box', hydrant: 'Fire hydrant',
   ball: 'Ball', lounger: 'Sun lounger', net: 'Tennis net', flag: 'Flagpole', hoop: 'Basketball hoop', column: 'Poster column', booth: 'Ticket booth',
   cone: 'Traffic cone', barrier: 'Barrier',
 };
@@ -86,13 +86,13 @@ export const carDamage = (price, closing) => closing < DENT_SPEED ? 0 : Math.max
 // the three is always a tier harder.
 export const CONTRACT_SECONDS = 10, CONTRACTS_PER_RUN = 3;
 export const CONTRACTS = [
-  { id: 'trees', stat: 'tree', targets: [3, 5, 8], text: n => `Fell ${n} trees`, short: 'Trees' },
-  { id: 'lamps', stat: 'lamp', targets: [4, 7, 12], text: n => `Flatten ${n} lamp posts`, short: 'Lamp posts' },
+  { id: 'trees', stat: 'tree', targets: [3, 5, 8], text: n => `Knock down ${n} tree${n > 1 ? 's' : ''}`, short: 'Trees' },
+  { id: 'lamps', stat: 'lamp', targets: [4, 7, 12], text: n => `Knock down ${n} lamp post${n > 1 ? 's' : ''}`, short: 'Lamp posts' },
   { id: 'signals', stat: 'signals', targets: [1, 3, 5], text: n => `Knock down ${n} traffic light${n > 1 ? 's' : ''}`, short: 'Traffic lights' },
-  { id: 'shelters', stat: 'shelter', targets: [1, 2, 3], text: n => `Crush ${n} bus shelter${n > 1 ? 's' : ''}`, short: 'Bus shelters' },
-  { id: 'parked', stat: 'parkedWrecks', targets: [2, 4, 7], text: n => `Write off ${n} parked cars`, short: 'Parked cars' },
-  { id: 'takedowns', stat: 'takedowns', targets: [1, 2, 4], text: n => `${n} takedown${n > 1 ? 's' : ''}`, short: 'Takedowns' },
-  { id: 'chain', stat: 'bestChain', targets: [8, 14, 22], text: n => `A ${n} hit chain`, short: 'Chain' },
+  { id: 'shelters', stat: 'shelter', targets: [1, 2, 3], text: n => `Smash ${n} bus shelter${n > 1 ? 's' : ''}`, short: 'Bus shelters' },
+  { id: 'parked', stat: 'parkedWrecks', targets: [2, 4, 7], text: n => `Wreck ${n} parked car${n > 1 ? 's' : ''}`, short: 'Parked cars' },
+  { id: 'takedowns', stat: 'takedowns', targets: [1, 2, 4], text: n => `Get ${n} takedown${n > 1 ? 's' : ''}`, short: 'Takedowns' },
+  { id: 'chain', stat: 'bestChain', targets: [8, 14, 22], text: n => `Chain ${n} hits`, short: 'Chain' },
   { id: 'bank', stat: 'bestBank', targets: [40000, 120000, 300000], text: n => `Bank ${compactMoney(n)} in one chain`, short: 'Best bank', money: true },
 ];
 export const contractTier = rank => Math.min(2, Math.floor(rank / 2));
@@ -230,7 +230,7 @@ export class DemolitionRun {
       const seconds = this.overtime ? 0 : Math.min(CONTRACT_SECONDS, MAX_SECONDS - this.timeLeft);
       this.timeLeft += seconds; this.bonusSeconds += seconds;
       this.events.push({ kind: 'contract', contract, seconds, x: at?.x ?? 0, y: at?.y ?? 0, z: at?.z ?? 0,
-        text: `Contract done · ${contract.text}${seconds ? ` · +${seconds}s` : ''}` });
+        text: `Contract complete · ${contract.text}${seconds ? ` · ${timeBonusText(seconds)}` : ''}` });
     }
   }
   // The car put back on the road costs time, but not once the clock has run out. Returns the seconds.
@@ -323,7 +323,7 @@ export class DemolitionRun {
     if (bail) { this.chain = 0; this.pot = 0; this.chainTime = 0; }
     if (!fine && !lost) return;
     this.events.push({ kind: 'penalty', fine, lost, by, x: at?.x ?? 0, y: at?.y ?? 0, z: at?.z ?? 0,
-      text: `${bail ? 'Pedestrian!' : 'Pedestrian hit'}${fine ? ` −${money(fine)}` : ''}${lost ? ` · ${money(lost)} chain lost` : ''}` });
+      text: `Pedestrian hit${fine ? ` −${money(fine)}` : ''}${lost ? ` · ${money(lost)} chain lost` : ''}` });
   }
   // The chain is over: its pot joins the score, and may lift the run's rating
   bank() {
@@ -336,7 +336,7 @@ export class DemolitionRun {
     this.chain = 0; this.pot = 0; this.chainTime = 0;
     const rank = this.rank;
     this.events.push({ kind: 'banked', amount, pay, chain, multiplier, rank: rank.rank > before.rank ? rank : null,
-      text: chain > 1 ? `${chain} hit chain · +${money(amount)}` : `+${money(amount)}` });
+      text: chain > 1 ? `${chain}-hit chain · +${money(amount)}` : `+${money(amount)}` });
     // (past the best run on the table, once)
     if (!this.beatBest && this.previousBest > 0 && this.score > this.previousBest) {
       this.beatBest = true; this.events.push({ kind: 'record', text: 'New high score!' });
@@ -353,7 +353,7 @@ export class DemolitionRun {
     // Time up mid-chain: the chain plays on, as a combo does in Tony Hawk's,
     // and the run ends when it banks or is lost
     if (!this.chain) this.finish();
-    else if (!this.overtime) { this.overtime = true; this.events.push({ kind: 'overtime', text: 'Time up · keep the chain going' }); }
+    else if (!this.overtime) { this.overtime = true; this.events.push({ kind: 'overtime', text: "Time's up. Keep the chain going." }); }
   }
   // A jump landed keeps a chain going, as a stunt does in Burnout's Stunt Run
   // (see CarAir): its wait starts again. A spin out doesn't.
@@ -361,7 +361,7 @@ export class DemolitionRun {
     if (!this.running || !this.chain || event.landing === 'spun' || event.landing === 'splash') return;
     this.chainTime = Math.max(this.chainTime, chainSeconds(this.multiplier));
     // (a drop off something, onto a car, is kept quietly)
-    if (event.distance >= AIR_NEWS) this.events.push({ kind: 'progress', text: `Air · ${lengthText(event.distance)} · chain ×${this.multiplier} kept` });
+    if (event.distance >= AIR_NEWS) this.events.push({ kind: 'progress', text: `Jump · ${lengthText(event.distance)} · ×${this.multiplier} chain continues` });
   }
   finish() {
     this.bank();

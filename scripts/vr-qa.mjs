@@ -204,7 +204,7 @@ try {
       check(`${label} toggle responds`, before !== after, { before, after }); await pick(label);
     }
     const before = await page.evaluate(() => window.__citydriver.rendering.cameraPreferences.inputs.controller.sensitivity);
-    await pick('Stick look speed'); check('stick sensitivity changes', await page.evaluate(before => window.__citydriver.rendering.cameraPreferences.inputs.controller.sensitivity !== before, before));
+    await pick('Look sensitivity'); check('stick sensitivity changes', await page.evaluate(before => window.__citydriver.rendering.cameraPreferences.inputs.controller.sensitivity !== before, before));
     const rates = await page.evaluate(() => [...window.__citydriver.vr.session.supportedFrameRates]);
     await pick('Refresh rate'); check('chosen refresh rate is applied', await page.evaluate(rates => rates.includes(window.__citydriver.graphics.rateChoice) && window.__citydriver.vr.session.frameRate === window.__citydriver.graphics.rateChoice, rates));
     const mode = await page.evaluate(() => window.__citydriver.graphics.mode);

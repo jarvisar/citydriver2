@@ -93,7 +93,7 @@ export class StuntChain {
     if (!this.chain) return 0;
     const amount = this.pot, chain = this.chain, multiplier = this.multiplier;
     this.chain = 0; this.pot = 0; this.chainTime = 0; this.last = null; this.repeats.clear();
-    this.events.push({ kind: 'banked', amount, chain, multiplier, text: chain > 1 ? `${chain} stunt chain · +$${amount.toLocaleString('en-US')}` : `+$${amount.toLocaleString('en-US')}` });
+    this.events.push({ kind: 'banked', amount, chain, multiplier, text: chain > 1 ? `${chain}-stunt chain · +$${amount.toLocaleString('en-US')}` : `+$${amount.toLocaleString('en-US')}` });
     return amount;
   }
   // Lost, with nothing paid: a crash, a spin out, someone run over

@@ -3,16 +3,16 @@
 // draw it (the build itself allows none). Outside a page, the tests and
 // scripts, the stages simply run on.
 export const LOADING_STAGES = {
-  coast: 'Generating coastline...', streets: 'Generating streets...', junctions: 'Generating junctions...',
+  coast: 'Generating coastline...', streets: 'Generating streets...', junctions: 'Building intersections...',
   waterfront: 'Generating waterfront...', pavements: 'Generating lots...',
-  bridges: 'Generating bridges...', furniture: 'Placing street props...', buildings: 'Generating buildings...',
-  skyline: 'Loading skyline...', graphics: 'Compiling shaders...',
+  bridges: 'Generating bridges...', furniture: 'Adding street details...', buildings: 'Generating buildings...',
+  skyline: 'Loading skyline...', graphics: 'Preparing graphics...',
 };
 
 export function startupErrorMessage(error) {
   return /Error creating WebGL context|WebGL 1 is not supported/i.test(error?.message ?? '')
-    ? 'WebGL 2 required. Update your browser and enable hardware acceleration.'
-    : 'The game could not finish loading. Select Try again to reload.';
+    ? 'City Driver 2 requires WebGL 2. Update your browser and enable hardware acceleration.'
+    : 'Select Try again to reload the game.';
 }
 
 export function loadingStage(stage) {

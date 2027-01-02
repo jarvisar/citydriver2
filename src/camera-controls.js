@@ -18,7 +18,7 @@ export function setupCameraControls(rendering, { action, chooseView, changed, in
     const [least, most] = perspective ? [CAMERA_ZOOM_MIN, CAMERA_ZOOM_MAX] : [OVERHEAD_ZOOM_MIN, OVERHEAD_ZOOM_MAX];
     view.value = String(rendering.viewIndex);
     $('camera-summary').textContent = rendering.viewLabel;
-    $('camera-profile-note').textContent = `View and distance are saved separately for driving and walking. Now: ${rendering.cameraMode === 'walking' ? 'walking' : 'driving'}.`;
+    $('camera-profile-note').textContent = `The game saves this view and distance for ${rendering.cameraMode === 'walking' ? 'walking' : 'driving'} only.`;
     distance.min = String(least * 100); distance.max = String(most * 100);
     distance.value = String(Math.round(zoom * 100)); distance.disabled = firstPerson;
     $('camera-distance-value').textContent = `${zoom.toFixed(2).replace(/0$/, '')}×`;

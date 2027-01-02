@@ -2,7 +2,7 @@
   "id": "./",
   "name": "City Driver",
   "short_name": "City Driver",
-  "description": "Free 3D taxi driving game in a generated island city.",
+  "description": "Drive a taxi, complete demolition contracts, or explore the island in this free 3D driving game.",
   "lang": "en-US",
   "start_url": "./",
   "scope": "./",
@@ -15,14 +15,14 @@
       "sizes": "1280x800",
       "type": "image/jpeg",
       "form_factor": "wide",
-      "label": "A taxi run in the chase view"
+      "label": "A taxi shift in third-person view"
     },
     {
       "src": "screenshots/mobile.jpg",
       "sizes": "540x960",
       "type": "image/jpeg",
       "form_factor": "narrow",
-      "label": "A taxi run with touch driving controls"
+      "label": "A taxi shift with touch controls"
     }
   ],
   "icons": [

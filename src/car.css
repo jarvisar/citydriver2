@@ -47,7 +47,7 @@
 .paint-custom[data-active=true] { border-style: solid; border-color: var(--ink); box-shadow: 0 0 0 1px var(--ink); }
 .paint-custom[data-active=true] .paint-custom-chip { background: var(--swatch); }
 .paint-custom:hover .paint-custom-chip { transform: scale(1.1); }
-.paint-note { margin: 11px 0 0; font-size: 11px; line-height: 1.6; opacity: .62; }
+.paint-note { margin: 11px 0 0; font-size: 12px; line-height: 1.6; opacity: .62; }
 .garage-subheading { margin: 0 0 10px; font-size: 9px; font-weight: 700; letter-spacing: 2.1px; text-transform: uppercase; opacity: .72; }
 body[data-journey=city] .paint-shop { background: #fff6; }
 
@@ -79,13 +79,15 @@ body[data-journey=city] .paint-shop { background: #fff6; }
 #garage-sections > .garage-subheading { margin-top: 20px; }
 #garage-sections > .garage-subheading:first-child { margin-top: 0; }
 /* In a taxi shift the garage is just the cabs and their liveries, for the next shift */
-#car-dialog[data-shift=true] :is(#paint-shop, #garage-sections > [data-group]:not([data-group=Cabs])) { display: none; }
+#car-dialog .controller-hint { text-wrap: balance; }
+#car-dialog:has(#paint-shop[hidden]) .paint-hint,
+#car-dialog[data-shift=true] :is(.paint-hint, #paint-shop, #garage-sections > [data-group]:not([data-group=Cabs])) { display: none; }
 /* The cabs' liveries, under their heading. Rank unlocks them, so a locked one
    stays in view, dimmed, as the road ahead. */
 .garage-livery { margin: 0 0 12px; padding: 12px 14px; border: 1px solid var(--city-edge); border-radius: 6px; background: #151b20; box-shadow: var(--city-sunk); }
 .garage-livery-heading { display: flex; align-items: baseline; justify-content: space-between; flex-wrap: wrap; gap: 2px 12px; margin: 0 0 8px; }
 .garage-livery-heading > span:first-child { color: var(--city-gold); font-family: var(--city-display); font-size: 13px; font-weight: 600; letter-spacing: 1.5px; text-transform: uppercase; text-shadow: var(--city-engrave); }
-#garage-livery-name { color: var(--city-muted); font-size: 12px; }
+#garage-livery-name { text-wrap: balance; color: var(--city-muted); font-size: 12px; }
 .garage-livery-swatch { min-width: 44px; min-height: 44px; }
 .garage-livery-swatch .paint-chip { width: 30px; height: 30px; }
 .garage-livery-swatch[data-locked=true] { cursor: default; }
@@ -177,10 +179,10 @@ body[data-journey=city] .paint-shop { background: #fff6; }
   .car-price { top: 6px; right: 6px; }
   /* (room over the car for its price) */
   .car-card .car-art { padding-top: 18px; }
-  .gear-card .gear-about { margin-top: 4px; font-size: 11px; line-height: 1.4; }
+  .gear-card .gear-about { margin-top: 4px; line-height: 1.4; }
   .car-card:not([aria-current=true]) .chooser-current { display: none; }
 }
-@media (max-width: 350px) {
+@media (max-width: 400px) {
   .car-card .car-meters { display: block; }
   .car-card .car-meter { display: grid; grid-template-columns: 66px minmax(0, 1fr); gap: 5px; margin-top: 3px; }
 }

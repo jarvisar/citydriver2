@@ -81,7 +81,7 @@ export class TaxiCareer {
     const before = driverRank(earnings), after = this.rank;
     if (after.index <= before.index) return null;
     const liveries = LIVERIES.filter(livery => rankIndex(livery.rank) > before.index && rankIndex(livery.rank) <= after.index);
-    return { before, after, liveries, text: [`Promoted · ${after.name}`, ...liveries.map(livery => `${livery.name} livery`)].join(' · ') };
+    return { before, after, liveries, text: `Promoted to ${after.name} · ${liveries.map(livery => livery.name).join(', ')} ${liveries.length === 1 ? 'livery' : 'liveries'} unlocked` };
   }
   // Closes a shift: totals grow, records fall, and a rank may be earned. The
   // summary drives the results screen, so it names every record beaten and
